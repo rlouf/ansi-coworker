@@ -25,11 +25,14 @@ routing: version
 .PHONY: prepare-live test-live check-hooks
 
 check-hooks: version
-	@set -e; profile=$$(mktemp -d); trap 'rm -rf "$$profile"' EXIT; \
-	HOME="$$profile" ansi plugins install ./plugins/linear-github --no-connect >/dev/null && \
-	HOME="$$profile" ansi plugins show linear-github --json | \
-	$(PYTHON) -c 'import json, sys; h=json.load(sys.stdin)["hooks"]; sys.exit(not (h["before-call"] and h["after-call"]))' || \
-	{ echo "Build ansi with MCP call hooks as described in docs/runtime.md."; exit 1; }
+	@set -e; cd live; profile=$$(mktemp -d); trap 'rm -rf "$$profile"' EXIT; \
+	export HOME="$$profile"; \
+	for plugin in linear-reads linear-github; do \
+		ansi plugins install "../plugins/$$plugin" --no-connect >/dev/null && \
+		ansi plugins show "$$plugin" --json | \
+		$(PYTHON) -c 'import json, sys; h=json.load(sys.stdin)["hooks"]; sys.exit(not (h["before-call"] and h["after-call"]))' || \
+		{ echo "Build ansi with MCP call hooks as described in docs/runtime.md."; exit 1; }; \
+	done
 
 prepare-live:
 	mkdir -p live/reference

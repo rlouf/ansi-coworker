@@ -10,8 +10,9 @@ the originating issue or executes a delegated code change.
 
 From the checkout, use Python 3.11+, [uv](https://docs.astral.sh/uv/), Make,
 Git and [ansi with MCP call hooks](runtime.md#build-ansi-with-mcp-call-hooks).
-The full suite exercises the optional GitHub plugin. Linear alone still
-works with [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
+The full suite exercises both optional read plugins. The webhook listener
+and replies still work on [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0)
+when both read plugins are omitted.
 
 ```sh
 make test-live
@@ -75,36 +76,67 @@ a verified person and durable retry state.
 
 For additional context, ansi mounts read tools during a turn. The listener
 never uses these tools to scan for work. Use a dedicated host account
-with a clean `~/.ansi` profile. **Existing plugins named `linear` and `linear-github`
-in that profile are available to the liaison.** Check `ansi plugins list`
-before starting. All allowed requesters, readers of the resulting threads
+with a clean `~/.ansi` profile. **Existing plugins named `linear-reads` and
+`linear-github` in that profile are available to the liaison.** Check
+`(cd live && ansi plugins list)` before starting. All allowed requesters, readers of the resulting threads
 and the model provider must be allowed to see the connected data. The
 agent uses shared credentials and cannot verify each reader's membership.
 
 ## Connect Linear reads
 
-Install ansi's [bundled Linear plugin](https://github.com/rlouf/ansi/blob/v0.10.0/plugins/linear/plugin.yaml)
-in the runtime account. This opens a separate OAuth flow against
-`https://mcp.linear.app/mcp`. Connect a dedicated Linear identity with
-access limited to the intended team and shareable data. Skip this step if
-you cannot scope that identity safely.
+Use [the pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks) and
+the [linear-reads plugin](../plugins/linear-reads/plugin.yaml) in this
+checkout. It connects directly to `https://mcp.linear.app/mcp` with the
+`read` OAuth scope. The receiver keeps its own app credentials for
+webhooks, replies and approved project creation.
+
+**Use a dedicated Linear reader account.** ansi stores MCP accounts by
+server hostname. A profile that already uses `mcp.linear.app` can reuse
+that account even when the plugin has a different name. Restrict the
+reader to data everyone in the pilot may see. Skip this connection if
+you cannot scope that account safely.
+
+After setting up the host, review the [policy](../src/ansi_linear/bridge/linear_policy.py)
+and install from the repository root. Inspect accounts before connecting.
 
 ```sh
-ansi plugins install linear
-ansi plugins show linear
-(cd live && ansi plugins doctor linear)
+make check-hooks
+(cd live && ansi plugins install ../plugins/linear-reads --no-connect)
+(cd live && ansi plugins accounts linear-reads)
 ```
 
-Check the account and the `read` scope. The server honors that account's
-permissions. The receiver's team selection and actor list do **not** narrow
-what it can read. The listener supplies the verified team and issue IDs so
-the [skill](../live/skills/answer/SKILL.md) can scope queries. These IDs
-guide the model. The connected account enforces access.
+On a clean profile, run the first command below and authorize the reader
+in the browser. Skip that command if the correct account is already
+connected. If you see a personal account, switch to a clean runtime
+profile before continuing.
+
+```sh
+(cd live && ansi plugins connect linear-reads)
+(cd live && ansi plugins show linear-reads)
+(cd live && ansi plugins doctor linear-reads)
+```
+
+Verify the reader, both hooks and the [eight read tools](../plugins/linear-reads/HELP.md).
+The liaison has no grant for the bundled `linear` plugin. When upgrading,
+sync the runtime and live extras again, install `linear-reads` as shown
+above and restart the runtime. An existing `linear` install can stay in place.
+
+The [shared host checks](../src/ansi_linear/bridge/read_policy.py) require
+an active root liaison session before dispatch and the same request when
+the result returns. Stop, revocation and superseded turns withhold late
+results. The host checks issue and team IDs against the installation and
+thread stored by the receiver.
+
+| Reads | What limits them |
+| --- | --- |
+| `get_issue`, `list_comments` | The issue that started this request. |
+| `list_issues`, `list_projects`, `list_documents` | The installed team ID. Issue and project queries exclude subteams. |
+| `get_project`, `get_document`, `list_teams` | The reader account's visibility. These tools lack a team ID filter. |
 
 After registering the app, try **@ansi What are the open issues in this
 team's export project? Link to the issues.** Check the links and confirm
-the agent replied in the original thread. The app keeps its own credentials
-outside ansi. Disconnecting one OAuth connection leaves the other intact.
+the agent replied in the original thread. No read can approve a project
+or post a reply.
 
 ## Connect GitHub
 
@@ -326,8 +358,10 @@ Avoid sharing raw journal entries.
   run `ansi-linear uninstall` to revoke the current refresh token and
   disable local delivery. Remove the app in Linear's integrations settings
   and run `ansi plugins remove linear-bridge` in the dedicated profile.
-  If you connected Linear reads, run `ansi plugins disconnect linear`
-  and `ansi plugins remove linear` in that same profile.
+  For Linear reads, run `(cd live && ansi plugins remove linear-reads)`.
+  To forget the dedicated reader account as well, run
+  `ansi plugins disconnect mcp.linear.app` in the dedicated profile.
+  This affects other plugins using that account.
   If you connected GitHub, also run `ansi plugins remove linear-github`,
   revoke the GitHub credential, unset `GITHUB_PERSONAL_ACCESS_TOKEN` and
   remove any private token file.

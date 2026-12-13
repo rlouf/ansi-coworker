@@ -7,7 +7,7 @@ The first SDK install needs network access to the public dependencies.
 
 ## Build ansi with MCP call hooks
 
-GitHub reads, `make test-live` and `make test-github` use the host checks
+Linear and GitHub reads, `make test-live` and `make test-github` use the host checks
 in [ansi PR #62](https://github.com/rlouf/ansi/pull/62). Build the same
 revision as the [Python SDK](../pyproject.toml) with Rust 1.91+.
 These commands put both `ansi` and `ansi-runtime` on your current shell's
@@ -25,8 +25,8 @@ make check-hooks
 In each new runtime or test terminal, repeat the `PATH` export with the same
 source directory. Keep the checkout for [Linux guest setup](https://github.com/rlouf/ansi/blob/487cfbd4ca74082a6027f1b5146d9a99099ce718/crates/shell/LINUX.md).
 The development build and the published release both report `ansi 0.10.0`.
-`make check-hooks` checks the manifest in a temporary profile, without
-connecting to GitHub or changing your plugins.
+`make check-hooks` installs and inspects both read manifests in a temporary
+profile without connecting to either service or changing your plugins.
 
 ## Check the workspace without a model
 

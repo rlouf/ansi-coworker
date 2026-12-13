@@ -7,7 +7,6 @@ import signal
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import mcp_fixture
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from fixture import (
@@ -137,13 +136,25 @@ class RuntimeExample(Example):
 
     @asynccontextmanager
     async def github_calls(self, env):
-        """Hold one scripted turn open and use its real mounted tool actions."""
-        from ansi import Runtime
-
         self.env.update(env)
         await self.ansi(
             "plugins", "install", "../plugins/linear-github", "--no-connect"
         )
+        tools = {
+            "get_file_contents",
+            "get_commit",
+            "issue_read",
+            "list_pull_requests",
+            "pull_request_read",
+        }
+        async with self.mounted_calls("linear-github", tools) as call:
+            yield call
+
+    @asynccontextmanager
+    async def mounted_calls(self, plugin, tools):
+        """Hold one scripted turn open and use its real mounted tool actions."""
+        from ansi import Runtime
+
         self.running, self.release = asyncio.Event(), asyncio.Event()
         await self.deliver(event("paused"))
         await self.activity("thought", "paused")
@@ -158,17 +169,8 @@ class RuntimeExample(Example):
                     (actor,) = [
                         name for name in await ns.list("") if name.startswith("p-")
                     ]
-                    base = f"{actor}/.actions/linear-github"
-                    self.assertEqual(
-                        set(await ns.list(base)),
-                        {
-                            "get_file_contents",
-                            "get_commit",
-                            "issue_read",
-                            "list_pull_requests",
-                            "pull_request_read",
-                        },
-                    )
+                    base = f"{actor}/.actions/{plugin}"
+                    self.assertEqual(set(await ns.list(base)), tools)
 
                     async def call(name, arguments):
                         async with asyncio.timeout(10):
@@ -281,73 +283,6 @@ class RuntimeTest(RuntimeExample):
             print(
                 f"\n{request['type']} #{request['cursor']} -> {attempt['type']} #{attempt['cursor']} -> liaison.update #{update['cursor']} -> response ({row['thread']})"
             )
-
-    async def test_standard_mcp_read_grants(self):
-        # Use the actual bundled Linear manifest, substituting only a local
-        # transport for OAuth and the hosted MCP endpoint in this test profile.
-        await self.ansi("plugins", "install", "linear", "--no-connect")
-        spec = json.loads(await self.ansi("plugins", "show", "linear", "--json"))
-        self.assertEqual(spec["mcp"], "https://mcp.linear.app/mcp")
-        self.assertEqual(spec["scopes"], ["read"])
-        self.assertEqual({tool["permission"] for tool in spec["tools"]}, {"read"})
-        names = {tool["tool"] for tool in spec["tools"]}
-        self.assertTrue(
-            {"get_issue", "list_comments", "list_projects", "get_project"} <= names
-        )
-
-        async def linear_mcp(request):
-            msg = await request.json()
-            if "id" not in msg:
-                return web.Response(status=202)
-            if msg["method"] == "initialize":
-                result = {
-                    "protocolVersion": msg["params"]["protocolVersion"],
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "local", "version": "1"},
-                }
-            else:
-                self.assertEqual(msg["method"], "tools/list")
-                result = {
-                    "tools": [
-                        {
-                            "name": name,
-                            "inputSchema": {"type": "object", "properties": {}},
-                        }
-                        for name in sorted(names | {"save_issue"})
-                    ]
-                }
-            return web.json_response(
-                {"jsonrpc": "2.0", "id": msg["id"], "result": result}
-            )
-
-        app = web.Application()
-        app.router.add_post("/mcp", linear_mcp)
-        api = TestServer(app)
-        await api.start_server()
-        self.addAsyncCleanup(api.close)
-        manifest = self.root / "home/.ansi/plugins/linear/plugin.yaml"
-        manifest.write_text(
-            manifest.read_text().replace(
-                "mcp: https://mcp.linear.app/mcp\nauth:\n  scopes: [read]",
-                f"mcp: {api.make_url('/mcp')}\nauth: none",
-            )
-        )
-        self.assertNotIn("https://", manifest.read_text())
-        self.env.update(mcp_fixture.install(self.root))
-        await self.ansi(
-            "plugins", "install", "../plugins/linear-github", "--no-connect"
-        )
-        for plugin, count in (("linear", len(names)), ("linear-github", 5)):
-            status = json.loads(await self.ansi("plugins", "doctor", plugin, "--json"))
-            self.assertTrue(status["ok"], status)
-            self.assertEqual(status["plugins"][0]["enabled_tools"], count)
-        await self.deliver(event("plugins"))
-        await self.activity("thought", "plugins")
-        async with self.runtime():
-            await self.activity("response", "plugins")
-        self.assertIn("(/tools/linear/help)", self.mounted)
-        self.assertIn("(/tools/linear-github/help)", self.mounted)
-        self.assertNotIn("save_issue", self.mounted)
 
     async def test_early_prompt_waits_for_create(self):
         await self.deliver(event(prompt="early"))

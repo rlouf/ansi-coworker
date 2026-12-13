@@ -1,0 +1,19 @@
+name: linear-reads
+version: 1
+description: Look up Linear context during an active liaison request.
+mcp: https://mcp.linear.app/mcp
+auth:
+  scopes: [read]
+hooks:
+  before-call: ansi-linear-read-policy
+  after-call: ansi-linear-read-policy
+  env: [ANSI_LINEAR_STATE_DIR, ANSI_LINEAR_WORKSPACE]
+tools:
+  get_issue: read
+  list_comments: read
+  list_issues: read
+  list_projects: read
+  get_project: read
+  list_teams: read
+  list_documents: read
+  get_document: read
