@@ -19,3 +19,6 @@ config/local.toml
 *.key
 *.sock
 workspace/packing-list/
+
+# Read-only source snapshot for the live question-answering agent
+live/reference/
