@@ -10,14 +10,15 @@ so you can verify the answer yourself.
 | --- | --- |
 | [Connect a test team](docs/linear.md) | Install an app with its own icon and identity. Signed webhooks wake ansi. The agent answers in the original thread with read-only access to the sample. |
 | [Connect Linear reads](docs/linear.md#connect-linear-reads) | Look up issues, comments, projects, teams and documents through this repository’s [read-only plugin](plugins/linear-reads/plugin.yaml) and Linear’s hosted MCP server. |
-| [Connect GitHub](docs/linear.md#connect-github) | Inspect source, commits, issues and pull requests in one repository through GitHub’s official MCP server. Requires a read token. |
+| [Connect GitHub](docs/linear.md#connect-github) | Inspect one repository through [github-reads](plugins/github-reads/plugin.yaml) and GitHub’s official MCP server. Requires a read token. |
 | [Watch a pull request](docs/linear.md#watch-a-pull-request) | Reply `watch PR #42` in a Linear agent thread. The connected GitHub user's comments, inline comments and submitted reviews wake ansi. Summaries go back to that thread. |
 | [Create a Linear project](docs/linear.md#create-a-linear-project) | Ask ansi to draft a project, review the name and overview, then choose **Create project** in the thread. |
-| [Test the bridge locally](docs/linear.md#test-before-installing) | Run `make test-live` with the real ansi listener, a scripted model and a local stand-in for Linear. |
+| [Test the integration locally](docs/linear.md#test-before-installing) | Run `make test-live` with the real ansi listener, a scripted model and local stand-ins for Linear and GitHub. |
 | [Try it offline](#try-it-offline) | Simulate a question, a delegated change and a later reply using just Python and Make. |
 
-Signed webhooks wake ansi. The listener routes the conversation and the
-receiver sends replies as the Linear app. Both [MCP connections](docs/linear.md#choose-data-sources)
+Signed webhooks wake ansi. [liaison-listener](plugins/liaison-listener/plugin.yaml)
+routes the conversation and the receiver sends replies as the Linear app.
+Both [MCP connections](docs/linear.md#choose-data-sources)
 are optional and read-only. Only the receiver can create a project after
 the requester approves the draft. The offline exercise runs in a separate
 workspace and never connects to Linear.
@@ -25,6 +26,8 @@ workspace and never connects to Linear.
 For either MCP plugin and the live integration tests, [build the pinned ansi revision](docs/runtime.md#build-ansi-with-mcp-call-hooks).
 It includes [ansi PR #62](https://github.com/rlouf/ansi/pull/62). The
 published v0.10.0 release works for the offline exercise and routing checks.
+Upgrading an existing checkout? Follow the [plugin rename steps](docs/linear.md#upgrade-an-existing-installation)
+before restarting the runtime.
 
 ## Try it offline
 
@@ -87,6 +90,6 @@ The [host package](src/ansi_linear) generates the events. The
 `linear.reply`, then emits `liaison.update`. The [skill](workspace/skills/linear/SKILL.md)
 describes how to ask and wait in a particular thread. The [event schemas](workspace/events)
 define the normalized payloads. The [live workspace](live) uses
-its own schemas and a [trusted host listener](plugins/linear-bridge).
+its own schemas and a [trusted host listener](plugins/liaison-listener).
 
 Licensed under [Apache 2.0](LICENSE).

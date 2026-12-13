@@ -1,4 +1,4 @@
-name: linear-github
+name: github-reads
 version: 1
 description: Read one repository through GitHub's official MCP server during an active request.
 mcp:

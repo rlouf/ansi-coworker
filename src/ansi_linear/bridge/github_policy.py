@@ -97,4 +97,4 @@ def accept_result(result):
 
 
 def main():
-    run("linear-github", allowed, accept_result)
+    run("github-reads", allowed, accept_result)

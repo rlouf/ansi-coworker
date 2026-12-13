@@ -1,6 +1,6 @@
-name: linear-bridge
+name: liaison-listener
 version: 1
-description: Route verified Linear prompts and collect committed answers.
+description: Route Linear requests and GitHub PR feedback to the liaison and collect replies.
 listener:
   command: ["ansi-linear", "listen"]
   http: false

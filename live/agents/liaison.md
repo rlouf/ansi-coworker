@@ -8,7 +8,7 @@ subscribes:
 session: "linear-{organization_id}-{issue_id}"
 plugins:
   linear-reads: [read]
-  linear-github: [read]
+  github-reads: [read]
 skills: [answer]
 limits:
   steps: 10

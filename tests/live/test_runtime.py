@@ -99,7 +99,7 @@ class RuntimeExample(Example):
             "ANSI_LINEAR_WORKSPACE": str(WORKSPACE),
         }
         await self.ansi(
-            "plugins", "install", "../plugins/linear-bridge", "--no-connect"
+            "plugins", "install", "../plugins/liaison-listener", "--no-connect"
         )
         await self.ansi("doctor")
         self.assertIn(b"event:liaison.update", await self.ansi("agents", "graph"))
@@ -142,9 +142,7 @@ class RuntimeExample(Example):
     @asynccontextmanager
     async def github_calls(self, env):
         self.env.update(env)
-        await self.ansi(
-            "plugins", "install", "../plugins/linear-github", "--no-connect"
-        )
+        await self.ansi("plugins", "install", "../plugins/github-reads", "--no-connect")
         tools = {
             "get_file_contents",
             "get_commit",
@@ -152,7 +150,7 @@ class RuntimeExample(Example):
             "list_pull_requests",
             "pull_request_read",
         }
-        async with self.mounted_calls("linear-github", tools) as call:
+        async with self.mounted_calls("github-reads", tools) as call:
             yield call
 
     @asynccontextmanager
