@@ -30,6 +30,25 @@ CREATE TABLE IF NOT EXISTS inbox (
     event TEXT UNIQUE, matched TEXT UNIQUE, finished INTEGER DEFAULT 0,
     attempt TEXT UNIQUE, received REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS github_watches (
+    id INTEGER PRIMARY KEY, repo TEXT NOT NULL COLLATE NOCASE, number INTEGER NOT NULL,
+    thread TEXT NOT NULL REFERENCES threads, actor TEXT NOT NULL, since INTEGER NOT NULL,
+    UNIQUE(repo, number)
+);
+CREATE TABLE IF NOT EXISTS github_feedback (
+    request TEXT PRIMARY KEY REFERENCES inbox,
+    watch INTEGER REFERENCES github_watches ON DELETE SET NULL, metadata TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS feedback_by_watch ON github_feedback(watch);
+-- Removing a watch stops its queued and active feedback, including pending
+-- answers. A later watch on the same PR cannot revive the old requests.
+CREATE VIEW IF NOT EXISTS work_items AS
+SELECT i.rowid AS sequence, i.*, t.issue, t.started, f.metadata AS feedback,
+       w.repo AS watched_repo,
+       (t.stopped OR (i.mode='github' AND w.id IS NULL)) AS stopped
+FROM inbox i JOIN threads t USING(thread)
+LEFT JOIN github_feedback f USING(request)
+LEFT JOIN github_watches w ON w.id=f.watch AND w.thread=i.thread;
 CREATE TABLE IF NOT EXISTS outbox (
     id TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
     kind TEXT NOT NULL, body TEXT NOT NULL, remote TEXT,

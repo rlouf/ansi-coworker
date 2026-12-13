@@ -33,26 +33,10 @@ class RuntimeExample(Example):
             text = "ready"
         else:
             trigger = json.loads(content[content.index('{"id":') :])
-            payload = trigger["payload"]
-            self.assertEqual(payload["mode"], "advice")
-            self.turns.append(payload["request_id"])
-            if payload["agent_session_id"] == "plugins":
-                self.assertEqual(payload["team_id"], "team")
-                self.assertEqual(payload["github_repo"], "sample/repo")
+            if trigger["payload"]["agent_session_id"] == "plugins":
                 self.mounted = json.dumps(data["messages"])
-            if payload["agent_session_id"] == "paused":
-                self.running.set()
-                await asyncio.wait_for(self.release.wait(), 25)
-            body = {
-                QUESTION: "No output. The loop in main runs zero times.",
-                FOLLOWUP: "No, there is no newline.",
-                "What if I ask in another thread?": "This is the second thread.",
-                PROJECT_REQUEST: OVERVIEW,
-            }[payload["body"]]
-            answer = {"body": body}
-            if payload["body"] == PROJECT_REQUEST:
-                self.assertTrue(payload["can_propose_project"])
-                answer["project"] = PROJECT
+            self.turns.append(trigger["payload"]["request_id"])
+            answer = await self.answer(trigger)
             text = json.dumps(answer)
         chunk = {
             "id": "local",
@@ -71,6 +55,27 @@ class RuntimeExample(Example):
             content_type="text/event-stream",
             text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n",
         )
+
+    async def answer(self, trigger):
+        payload = trigger["payload"]
+        self.assertEqual(payload["mode"], "advice")
+        if payload["agent_session_id"] == "plugins":
+            self.assertEqual(payload["team_id"], "team")
+            self.assertEqual(payload["github_repo"], "sample/repo")
+        if payload["agent_session_id"] == "paused":
+            self.running.set()
+            await asyncio.wait_for(self.release.wait(), 25)
+        body = {
+            QUESTION: "No output. The loop in main runs zero times.",
+            FOLLOWUP: "No, there is no newline.",
+            "What if I ask in another thread?": "This is the second thread.",
+            PROJECT_REQUEST: OVERVIEW,
+        }[payload["body"]]
+        answer = {"body": body}
+        if payload["body"] == PROJECT_REQUEST:
+            self.assertTrue(payload["can_propose_project"])
+            answer["project"] = PROJECT
+        return answer
 
     async def asyncSetUp(self):
         await super().asyncSetUp()

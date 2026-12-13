@@ -8,12 +8,12 @@ import time
 
 from aiohttp import web
 
-from . import projects
+from . import github, projects
 from .state import disable, enqueue, transaction
 
 
-def verify(raw, signature, secret):
-    expected = hmac.digest(secret.encode(), raw, hashlib.sha256).hex()
+def signed_json(raw, signature, secret, prefix=""):
+    expected = prefix + hmac.digest(secret.encode(), raw, hashlib.sha256).hex()
     if not hmac.compare_digest(expected.encode(), signature.encode()):
         raise web.HTTPUnauthorized()
     try:
@@ -22,6 +22,11 @@ def verify(raw, signature, secret):
         raise web.HTTPBadRequest() from None
     if not isinstance(event, dict):
         raise web.HTTPBadRequest()
+    return event
+
+
+def verify(raw, signature, secret):
+    event = signed_json(raw, signature, secret)
     timestamp = event.get("webhookTimestamp")
     if type(timestamp) != int or abs(int(time.time() * 1000) - timestamp) > 60_000:
         raise web.HTTPUnauthorized()
@@ -147,6 +152,8 @@ def record(db, config, app, event):
         (key, thread, actor, body, activity, time.time()),
     ).rowcount
     if not inserted:
+        return
+    if not created and github.command(db, config.github, key, thread, actor, body):
         return
     projects.receive(db, config, key, thread, actor, body, created)
     if created:

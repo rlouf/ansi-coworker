@@ -2,7 +2,8 @@
 
 This guide connects one Linear OAuth app, one test team and one dedicated
 ansi runtime on a Linux host. Linear displays the final `agentActivityCreate`
-response in the session's thread. You can also enable [project creation](#create-a-linear-project)
+response in the session's thread. You can also enable [PR wakeups](#watch-a-pull-request)
+and [project creation](#create-a-linear-project)
 for selected people. The bridge never posts a separate comment, updates
 the originating issue or executes a delegated code change.
 
@@ -180,8 +181,8 @@ Check for both `before-call` and `after-call` in the output. The
 the schemas and implements the five reads under `/tools/linear-github/`.
 The local server receives ansi's caller metadata. The token is available
 to the server and the trusted host policy. **After token rotation, restart
-the runtime with the new environment.** The server can stay connected
-across calls.
+the runtime and, if PR wakeups are enabled, the receiver with the new
+environment.** The server can stay connected across calls.
 
 The [host policy](../src/ansi_linear/bridge/github_policy.py) uses
 [ansi's call hooks](https://github.com/rlouf/ansi/blob/487cfbd4ca74082a6027f1b5146d9a99099ce718/docs/plugins.md#mcp-call-hooks).
@@ -197,6 +198,80 @@ GitHub covers an empty packing list? Link to the source.** Follow up with
 to `examples/packing-list/test_packlist.py` and an answer based on the
 PR's changed files.
 
+## Watch a pull request
+
+After [starting a Linear thread](#ask-and-follow-up), reply with the exact
+text `watch PR #42`, replacing 42 with the PR number. Once ansi confirms
+the watch, the connected GitHub user's new comments, inline comments and
+submitted reviews wake the same issue session automatically. No GitHub
+mention is needed. The agent summarizes the feedback in that thread with a
+link to GitHub. Reply `unwatch PR #42` there to stop. The commands work
+on follow-ups from allowed Linear users. A link in the issue description,
+a model response or text on GitHub cannot subscribe a thread.
+
+### Configure the optional webhook
+
+1. Choose one GitHub repository. Make sure readers of the Linear thread
+   and the model provider may see its review content. Put these settings
+   in the receiver's private [environment file](../config/linear.env.example).
+   Use a fresh secret, for example from `openssl rand -hex 32`. Supply the
+   same personal token used for [GitHub reads](#connect-github) from your
+   secret manager. If using the private token file, include the last line.
+
+```sh
+ANSI_LINEAR_GITHUB_REPO=owner/repository
+GITHUB_WEBHOOK_SECRET=replace_with_a_new_random_secret
+GITHUB_PERSONAL_ACCESS_TOKEN=$(cat "$ANSI_LINEAR_STATE_DIR/github.token")
+```
+
+2. Add `/webhooks/github` to the [HTTPS proxy](#register-the-app) path
+   list. Forward the original request body and the `X-Hub-Signature-256`,
+   `X-GitHub-Event` and `X-GitHub-Delivery` headers. Reload the receiver's
+   environment and restart `ansi-linear serve`. When upgrading, also
+   restart the runtime with the new event schema, agent and listener.
+3. In the repository's **Settings → Webhooks → Add webhook**, use
+   `https://ansi.example.org/webhooks/github` with your own host, choose
+   `application/json`, enter the same GitHub secret and leave SSL
+   verification enabled. Select the three individual events below.
+   Check for a successful ping under **Recent Deliveries**.
+
+| GitHub subscription | What wakes the agent |
+| --- | --- |
+| Issue comments | `issue_comment.created` on a watched PR, including conversation replies |
+| Pull request review comments | `pull_request_review_comment.created` with the file and line when available |
+| Pull request reviews | `pull_request_review.submitted` with an approval, request for changes or comment |
+
+At startup the receiver calls [`GET /user`](https://docs.github.com/en/rest/users/users#get-the-authenticated-user)
+once with that token. Both the feedback author and webhook sender must
+match the returned numeric user ID. This works for an organization-owned
+repository and survives username changes. If identity verification fails,
+Linear stays online and GitHub deliveries get HTTP 503. Check the token,
+restart the receiver and redeliver the failed events.
+
+Each distinct comment or review produces one turn. A review with inline
+comments can generate several turns. Edits, deletions, ordinary issue
+comments, other users, bots, unwatched PRs and events from other repositories
+are ignored. The receiver checks the [GitHub signature](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
+and stores accepted feedback before returning
+HTTP 200. Redelivery of the same feedback is safe. If the receiver was
+offline, redeliver the failed webhook from GitHub. If only ansi was offline,
+the listener drains the queue on restart.
+
+### Routing and permissions
+
+Only one live Linear thread can watch a given PR at a time. A thread can
+watch multiple PRs. The receiver records the watch locally without checking
+that the PR exists. The webhook provides the feedback directly. To let the
+agent inspect code as well, [enable GitHub reads](#connect-github) for the same
+repository in the runtime. Feedback turns cannot use the Linear read
+account, create projects or write to GitHub.
+
+Unwatching cancels outstanding feedback for that PR. Linear Stop or issue
+closure ends all watches in the affected thread. An answer already sent to
+Linear cannot be recalled. To disable the integration, remove the GitHub
+webhook, clear the webhook settings and restart the receiver. This retires
+the watches. Repeat the watch command after re-enabling.
+
 ## Register the app
 
 1. In Linear's workspace API settings, create an [OAuth app](https://linear.app/developers/agents)
@@ -209,7 +284,8 @@ PR's changed files.
    the hostname in both. Enable **Agent session events**, **Issues** and
    permission changes. Keep revocation events enabled. Issue events only
    stop work on closed, canceled, archived or removed issues.
-3. Forward just these paths to the loopback receiver over HTTPS. Preserve
+3. Forward the paths below to the loopback receiver over HTTPS. Include
+   `/webhooks/github` only for [PR wakeups](#watch-a-pull-request). Preserve
    the request bytes, `Linear-Signature` and `Linear-Delivery`. Disable
    access logs that include callback codes, query strings or request bodies.
    For example, with Caddy and DNS pointing at this host, use the following

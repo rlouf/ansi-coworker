@@ -5,24 +5,24 @@ import logging
 import sqlite3
 import time
 from contextlib import closing, suppress
+from dataclasses import replace
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from . import projects, state
+from . import github, projects, state
 from .linear import Config, Failure, Linear, authorize
-from .webhooks import accept, verify
+from .webhooks import accept, identifier, signed_json, verify
 
 logger = logging.getLogger(__name__)
 
 # A failing receipt must not block other sessions. Keep answers behind their
 # thread's receipt even when the answer finishes before the HTTP request.
 PENDING = """
-SELECT o.*, i.thread FROM outbox o JOIN inbox i USING(request)
-JOIN threads t USING(thread) JOIN installation
-WHERE o.remote IS NULL AND t.stopped=0 AND access IS NOT NULL
+SELECT o.*, i.thread FROM outbox o JOIN work_items i USING(request) JOIN installation
+WHERE o.remote IS NULL AND i.stopped=0 AND access IS NOT NULL
 AND (o.kind='thought' OR NOT EXISTS (
-    SELECT 1 FROM outbox prev JOIN inbox p USING(request)
-    WHERE p.thread=i.thread AND prev.remote IS NULL
+    SELECT 1 FROM outbox prev JOIN work_items p USING(request)
+    WHERE p.thread=i.thread AND p.stopped=0 AND prev.remote IS NULL
     AND (prev.kind='thought' OR prev.rowid<o.rowid)))
 ORDER BY o.due>?, o.kind!='thought', o.due, o.rowid LIMIT 1
 """
@@ -88,9 +88,13 @@ def application(root, db, config):
     linear = None
 
     async def services(_):
-        nonlocal linear
+        nonlocal config, linear
         with state.channel(root, "writer") as sock:
             async with ClientSession(timeout=ClientTimeout(total=4)) as http:
+                if config.github:
+                    config = replace(config, github=await config.github.connected(http))
+                github.reconcile(db, config)
+                state.wake(root, "listener")
                 linear = Linear(db, config, http)
                 writer = asyncio.create_task(dispatch(linear, sock))
                 try:
@@ -126,9 +130,28 @@ def application(root, db, config):
         state.wake(root, "listener")
         return web.Response()
 
+    async def github_webhook(request):
+        if request.headers.get("Content-Encoding", "identity") != "identity":
+            raise web.HTTPUnsupportedMediaType()
+        event = signed_json(
+            await request.read(),
+            request.headers.get("X-Hub-Signature-256", ""),
+            config.github.signing,
+            prefix="sha256=",
+        )
+        if config.github.owner is None:
+            raise web.HTTPServiceUnavailable()
+        delivery = identifier(request.headers.get("X-GitHub-Delivery"))
+        kind = request.headers.get("X-GitHub-Event", "")
+        if github.accept(db, config, kind, delivery, event):
+            state.wake(root, "listener")
+        return web.Response()
+
     app.cleanup_ctx.append(services)
     app.router.add_get("/oauth/callback", callback, allow_head=False)
     app.router.add_post("/webhooks/linear", webhook)
+    if config.github:
+        app.router.add_post("/webhooks/github", github_webhook)
     return app
 
 

@@ -11,6 +11,7 @@ from urllib.parse import urlencode, urlsplit
 
 from aiohttp import ClientError
 
+from .github import GitHub
 from .state import disable, transaction
 
 API = "https://api.linear.app"
@@ -33,6 +34,7 @@ class Config:
     team: str
     actors: frozenset[str]
     project_creators: frozenset[str] = frozenset()
+    github: GitHub | None = None
 
     @classmethod
     def load(cls):
@@ -67,6 +69,9 @@ class Config:
             raise ValueError(
                 "LINEAR_PROJECT_CREATOR_IDS must be a subset of LINEAR_ACTOR_IDS"
             )
+        github = GitHub.load()
+        if github and github.signing == setting("WEBHOOK_SECRET"):
+            raise ValueError("use different webhook secrets for Linear and GitHub")
         return cls(
             setting("CLIENT_ID"),
             setting("CLIENT_SECRET"),
@@ -75,6 +80,7 @@ class Config:
             setting("TEAM_ID"),
             actors,
             creators,
+            github,
         )
 
 
@@ -250,7 +256,7 @@ class Linear:
     async def send(self, row, **signal):
         access = await self.access()
         if not self.db.execute(
-            "SELECT 1 FROM threads WHERE thread=? AND stopped=0", (row["thread"],)
+            "SELECT 1 FROM work_items WHERE request=? AND stopped=0", (row["request"],)
         ).fetchone():
             raise Failure()
         try:

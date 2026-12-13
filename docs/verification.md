@@ -3,15 +3,15 @@
 ## Recorded local run
 
 `make test-live` ran on Linux with Python 3.12 and the
-[pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks). All 35
+[pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks). All 46
 tests passed. The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
 shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **8 ms**. The first `thought` reached the stand-in for
-Linear in **8 ms** from the same start, rounded to milliseconds. The
+to HTTP 200 was **3 ms**. The first `thought` reached the stand-in for
+Linear in **4 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
@@ -70,6 +70,23 @@ hooks, with a loopback GitHub Enterprise API fixture and a throwaway token.
 The check covered file text at a commit, commit details,
 an issue, open PRs, a PR and its changed files. It uses no private repository.
 
+## GitHub PR wakeups
+
+The [feedback tests](../tests/live/test_github_feedback.py) sign synthetic
+GitHub deliveries and send them through the receiver. A local `GET /user`
+endpoint verifies that the personal token is used once at startup. Only
+the connected numeric user ID qualifies for all three event types.
+A signed Linear follow-up watches a PR. A conversation comment wakes the
+running liaison.
+An inline comment and an approval with an empty body arrive while ansi is
+down. On restart they produce one turn each in the original Linear thread,
+including the correct source links. Redelivering the approval adds no turn.
+
+Other tests exercise invalid signatures, ordinary issues, bots, unknown
+reviewers, a second thread trying to claim a watch, configuration changes,
+issue closure and an unwatch during a running turn. A subsequent Linear
+follow-up still receives a reply.
+
 ## Linear project creation
 
 The installed listener accepted a structured project draft from the scripted
@@ -110,6 +127,13 @@ issue fields and sample files stayed unchanged for a question.
 For live MCP checks, verify the scope of the dedicated [Linear account](linear.md#connect-linear-reads)
 and follow the [GitHub walkthrough](linear.md#connect-github). Confirm the
 assistant can cite file contents and decline access to a second repository.
+
+For [PR wakeups](linear.md#watch-a-pull-request), watch a disposable PR
+from a test thread. Use the connected GitHub account to post a conversation comment,
+an inline comment and a review. Check the source links, thread and delivery
+statuses. Redeliver one event and verify the reply count stays the same.
+Check that another user's comment and the connected user's comment on an
+unlinked PR start no turns. Unwatch the PR and repeat the check.
 
 For an installation that enables project creation, also run the
 [project walkthrough](linear.md#create-a-linear-project) in a disposable

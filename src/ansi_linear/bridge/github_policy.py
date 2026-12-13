@@ -26,9 +26,12 @@ FIELDS = {
 }
 
 
+REPOSITORY = re.compile(r"[a-zA-Z0-9-]+/(?!\.{1,2}$)[a-zA-Z0-9_.-]+")
+
+
 def repository():
     target = os.environ.get("ANSI_LINEAR_GITHUB_REPO", "")
-    if not re.fullmatch(r"[a-zA-Z0-9-]+/(?!\.{1,2}$)[a-zA-Z0-9_.-]+", target):
+    if not REPOSITORY.fullmatch(target):
         raise Unavailable("Set ANSI_LINEAR_GITHUB_REPO to one owner/repository.")
     return target.split("/")
 
@@ -63,7 +66,11 @@ def check_target(name, args):
         raise Unavailable("Omit ref and use a full commit SHA.")
 
 
-def allowed(name, args, _request):
+def allowed(name, args, request):
+    if request.watched_repo and request.watched_repo != os.getenv(
+        "ANSI_LINEAR_GITHUB_REPO"
+    ):
+        return False
     # The server also supports interactive OAuth. Never start a read under
     # a different identity when the unattended operator token is absent.
     if not os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip():

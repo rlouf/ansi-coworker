@@ -1,6 +1,7 @@
 """Trusted ansi listener. Only host state can choose a destination."""
 
 import asyncio
+import json
 import logging
 import os
 import sqlite3
@@ -14,18 +15,18 @@ from . import projects, state
 logger = logging.getLogger(__name__)
 
 NEXT = """
-SELECT i.*, t.issue, org, team, EXISTS (
+SELECT i.*, org, team, EXISTS (
     SELECT 1 FROM project_drafts d WHERE d.request=i.request
 ) AS can_propose_project
-FROM inbox i JOIN threads t USING(thread) JOIN installation
-WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL AND i.mode!='project_decision'
+FROM work_items i JOIN installation
+WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL AND i.mode IN ('advice','github')
 AND NOT EXISTS (
     SELECT 1 FROM inbox busy JOIN threads b USING(thread)
-    WHERE b.issue=t.issue AND busy.event IS NOT NULL AND busy.finished=0)
+    WHERE b.issue=i.issue AND busy.event IS NOT NULL AND busy.finished=0)
 AND (activity IS NULL OR EXISTS (
     SELECT 1 FROM inbox original WHERE original.thread=i.thread
-    AND original.activity IS NULL AND original.event IS NOT NULL))
-ORDER BY i.rowid LIMIT 1
+    AND original.mode='advice' AND original.activity IS NULL AND original.event IS NOT NULL))
+ORDER BY i.sequence LIMIT 1
 """
 
 
@@ -35,18 +36,23 @@ async def publish(db, runtime, row):
         "team_id": row["team"],
         "issue_id": row["issue"],
         "agent_session_id": row["thread"],
-        "actor_id": row["actor"],
         "request_id": row["request"],
         "body": row["body"],
         "mode": row["mode"],
         "can_propose_project": bool(row["can_propose_project"]),
     }
-    if repo := os.getenv("ANSI_LINEAR_GITHUB_REPO"):
-        payload["github_repo"] = repo
-    if row["activity"]:
-        payload["activity_id"] = row["activity"]
+    if row["mode"] == "github":
+        kind = "github.feedback"
+        payload.update(json.loads(row["feedback"]))
+    else:
+        kind = "linear.reply" if row["activity"] else "linear.request"
+        payload["actor_id"] = row["actor"]
+        if repo := os.getenv("ANSI_LINEAR_GITHUB_REPO"):
+            payload["github_repo"] = repo
+        if row["activity"]:
+            payload["activity_id"] = row["activity"]
     receipt = await runtime.publish(
-        "linear.reply" if row["activity"] else "linear.request",
+        kind,
         payload,
         idempotency_key=f"linear:{row['org']}:{row['request']}",
     )
@@ -83,7 +89,7 @@ def collect(db, event):
         parent = "attempt=?" if update else "(event=?1 OR matched=?1)"
         row = db.execute(
             f"""SELECT i.request, stopped, access IS NOT NULL AS enabled
-                        FROM inbox i JOIN threads t USING(thread) JOIN installation
+                        FROM work_items i JOIN installation
                         WHERE {parent}
                         AND 'agent/liaison/linear-' || org || '-' || issue = ?""",
             (event.get("caused_by"), event.get("session_id")),
@@ -141,7 +147,7 @@ async def cancel_stopped(db, runtime):
     # work for this issue in SQLite until the previous turn has terminated.
     stopped = db.execute("""
         SELECT request, 'agent/liaison/linear-' || org || '-' || issue AS session
-        FROM inbox JOIN threads USING(thread) JOIN installation
+        FROM work_items JOIN installation
         WHERE stopped=1 AND event IS NOT NULL AND finished=0
     """).fetchall()
     for row in stopped:
