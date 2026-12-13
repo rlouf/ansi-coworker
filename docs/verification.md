@@ -3,15 +3,15 @@
 ## Recorded local run
 
 `make test-live` ran on Linux with Python 3.12 and the
-[pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks). All 32
+[pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks). All 35
 tests passed. The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
 shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **3 ms**. The first `thought` reached the stand-in for
-Linear in **4 ms** from the same start, rounded to milliseconds. The
+to HTTP 200 was **8 ms**. The first `thought` reached the stand-in for
+Linear in **8 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
@@ -42,12 +42,18 @@ and the same issue ID in a second organization.
 
 ## MCP reads
 
-The [runtime test](../tests/live/test_runtime.py) installs ansi's bundled
-Linear plugin in an empty profile, verifies its endpoint, scope and read
-permissions, then substitutes a local MCP endpoint for the hosted service.
-It checks both plugins with `ansi plugins doctor` and confirms the real
-runtime advertises both tool groups to the liaison. The scripted model
-does not run shell commands.
+The [Linear read tests](../tests/live/test_linear_reads.py) install
+[linear-reads](../plugins/linear-reads/plugin.yaml) from the checkout.
+They verify the hosted endpoint, OAuth read scope and eight read grants,
+then substitute a loopback endpoint and a disposable OAuth account. The
+runtime discovers authorization metadata and sends the reader's bearer
+token there. Browser authorization and the live service remain untested.
+
+The tests call all eight tools through the mounted 9P actions. They check
+that writes and a separate `linear` plugin stay out of the liaison's tool
+list, that incorrect issue and team IDs block dispatch, and that provider
+errors and stopped requests withhold results. Both read plugins also pass
+`ansi plugins doctor` in this profile.
 
 The [GitHub tests](../tests/live/test_github.py) hold a scripted turn open
 and call its mounted tools over ansi's 9P interface. A stdio fixture records

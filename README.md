@@ -9,7 +9,7 @@ so you can verify the answer yourself.
 | Try it | What happens |
 | --- | --- |
 | [Connect a test team](docs/linear.md) | Install an app with its own icon and identity. Signed webhooks wake ansi. The agent answers in the original thread with read-only access to the sample. |
-| [Connect Linear reads](docs/linear.md#connect-linear-reads) | Look up issues, comments and projects with ansi’s bundled read-only Linear MCP plugin. |
+| [Connect Linear reads](docs/linear.md#connect-linear-reads) | Look up issues, comments, projects, teams and documents through this repository’s [read-only plugin](plugins/linear-reads/plugin.yaml) and Linear’s hosted MCP server. |
 | [Connect GitHub](docs/linear.md#connect-github) | Inspect source, commits, issues and pull requests in one repository through GitHub’s official MCP server. Requires a read token. |
 | [Create a Linear project](docs/linear.md#create-a-linear-project) | Ask ansi to draft a project, review the name and overview, then choose **Create project** in the thread. |
 | [Test the bridge locally](docs/linear.md#test-before-installing) | Run `make test-live` with the real ansi listener, a scripted model and a local stand-in for Linear. |
@@ -21,7 +21,7 @@ are optional and read-only. Only the receiver can create a project after
 the requester approves the draft. The offline exercise runs in a separate
 workspace and never connects to Linear.
 
-For GitHub and the live integration tests, [build the pinned ansi revision](docs/runtime.md#build-ansi-with-mcp-call-hooks).
+For either MCP plugin and the live integration tests, [build the pinned ansi revision](docs/runtime.md#build-ansi-with-mcp-call-hooks).
 It includes [ansi PR #62](https://github.com/rlouf/ansi/pull/62). The
 published v0.10.0 release works for the offline exercise and routing checks.
 

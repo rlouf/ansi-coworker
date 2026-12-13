@@ -6,7 +6,7 @@ subscribes:
   - linear.reply
 session: "linear-{organization_id}-{issue_id}"
 plugins:
-  linear: [read]
+  linear-reads: [read]
   linear-github: [read]
 skills: [answer]
 limits:

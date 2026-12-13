@@ -6,7 +6,7 @@ import json
 import mcp_fixture
 from test_runtime import RuntimeExample
 
-from ansi_linear.bridge import github_policy
+from ansi_linear.bridge import read_policy
 
 SESSION = "agent/liaison/linear-org-issue"
 CALLER = {"agent": "liaison", "session_id": SESSION, "root_session_id": SESSION}
@@ -22,7 +22,7 @@ class GitHubTest(RuntimeExample):
     async def test_only_active_root_liaison_can_read(self):
         async with self.github_calls({}):
             self.assertEqual(
-                github_policy.authorize(self.root, CALLER), "session:paused"
+                read_policy.authorize(self.root, CALLER).id, "session:paused"
             )
             for caller in (
                 None,
@@ -31,8 +31,8 @@ class GitHubTest(RuntimeExample):
                 dict(CALLER, root_session_id="other"),
                 dict(CALLER, session_id="other", root_session_id="other"),
             ):
-                with self.assertRaises(github_policy.Unavailable):
-                    github_policy.authorize(self.root, caller)
+                with self.assertRaises(read_policy.Unavailable):
+                    read_policy.authorize(self.root, caller)
         self.assertFalse(self.log.exists())
 
     async def test_official_arguments_and_embedded_file_text(self):
@@ -114,7 +114,7 @@ class GitHubTest(RuntimeExample):
             result = await call("get_file_contents", {**TARGET, "path": "next-turn"})
             self.assertIn("after-call", result["error"]["message"])
             self.assertNotIn("print('hello')", str(result))
-            self.assertEqual(github_policy.authorize(self.root, CALLER), "next")
+            self.assertEqual(read_policy.authorize(self.root, CALLER).id, "next")
 
     async def test_stop_during_request_discards_result(self):
         async with self.github_calls({}) as call:

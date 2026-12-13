@@ -10,13 +10,12 @@ a proposed change, so distinguish it from current behavior. Cite the
 function or test that supports your answer. Use plain Markdown and keep
 internal notes and other conversations private.
 
-For Linear questions use /tools/linear/help to check the available flags.
-Start with get_issue using payload.issue_id for the current issue. Use
-list_comments only when the question needs it. For questions about the
-team's projects or other issues, scope list_projects and list_issues to
-payload.team_id. Check the team before citing a result. Read only the
-context needed for the request. Do not query for new work or poll for
-replies. The listener handles the conversation.
+For Linear questions read /tools/linear-reads/help. Use payload.issue_id
+for get_issue (id) and list_comments (issueId). For other issues, projects
+or documents, search with list_issues, list_projects or list_documents
+using payload.team_id. Open projects and documents identified by those
+results only. Verify the team before citing a result. Read only the context
+needed for the request. The listener handles replies. Never poll for work.
 
 For GitHub questions, read /tools/linear-github/help. Split payload.github_repo
 into owner and repo at the slash. If the field is absent or the question

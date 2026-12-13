@@ -3,11 +3,8 @@
 import json
 import os
 import re
-import sqlite3
-import sys
-from contextlib import closing
 
-from . import state
+from .read_policy import Unavailable, run
 
 # Restrict parameter names as well as values. For example, an extra "Repo"
 # could override "repo" on a server with case-insensitive field matching.
@@ -27,34 +24,6 @@ FIELDS = {
     },
     "pull_request_read": {"method", "pullNumber", "page", "perPage", "after"},
 }
-
-
-class Unavailable(Exception):
-    """Reject a call without forwarding the reason or the provider response."""
-
-
-def authorize(root, caller):
-    """Use caller metadata supplied by ansi, never model arguments."""
-    if not isinstance(caller, dict) or caller.get("agent") != "liaison":
-        raise Unavailable("This tool requires a Linear liaison.")
-    session = caller.get("session_id")
-    if not isinstance(session, str) or session != caller.get("root_session_id"):
-        raise Unavailable("This tool requires a root Linear session.")
-    uri = (root / "bridge.sqlite").as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
-        active = db.execute(
-            """
-            SELECT request FROM inbox JOIN threads USING(thread) JOIN installation
-            WHERE access IS NOT NULL AND started=1 AND stopped=0
-            AND event IS NOT NULL AND finished=0
-            AND 'agent/liaison/linear-' || org || '-' || issue = ?
-            LIMIT 1
-        """,
-            (session,),
-        ).fetchone()
-    if not active:
-        raise Unavailable("No active Linear request for this session.")
-    return active[0]
 
 
 def repository():
@@ -94,42 +63,31 @@ def check_target(name, args):
         raise Unavailable("Omit ref and use a full commit SHA.")
 
 
-def decide(event):
+def allowed(name, args, _request):
     # The server also supports interactive OAuth. Never start a read under
     # a different identity when the unattended operator token is absent.
-    if (
-        event["plugin"] != "linear-github"
-        or not os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip()
-    ):
-        return {"allow": False}
-    check_target(event["tool"], event["arguments"])
-    request = authorize(state.directory(), event["caller"])
-    if event["phase"] == "before-call":
-        return {"allow": True, "context": request}
-    if event["phase"] != "after-call" or event["context"] != request:
-        return {"allow": False}
+    if not os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip():
+        return False
+    check_target(name, args)
+    return True
 
-    result = event["result"]
+
+def accept_result(result):
     if (
-        result.get("isError")
-        or len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
+        len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
         > 256_000
     ):
-        return {"allow": False}
+        return False
     for block in result["content"]:
         if block["type"] == "text":
             continue
         if block["type"] != "resource":
-            return {"allow": False}
+            return False
         resource = block["resource"]
         if "blob" in resource or len(resource["text"].encode()) > 96_000:
-            return {"allow": False}
-    return {"allow": True}
+            return False
+    return True
 
 
 def main():
-    try:
-        decision = decide(json.load(sys.stdin))
-    except (Unavailable, KeyError, TypeError, ValueError, OSError, sqlite3.Error):
-        decision = {"allow": False}
-    print(json.dumps(decision))
+    run("linear-github", allowed, accept_result)
