@@ -1,0 +1,4 @@
+# Copy to config/local.toml to customize the simulated Linear conversation.
+# These are display values. This demo never connects to a Linear account.
+app_name = "ansi"
+team = "DEMO"

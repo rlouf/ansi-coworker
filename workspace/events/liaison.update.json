@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "body": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "response",
+        "question",
+        "progress",
+        "error"
+      ]
+    }
+  },
+  "required": [
+    "body",
+    "kind"
+  ],
+  "additionalProperties": false
+}

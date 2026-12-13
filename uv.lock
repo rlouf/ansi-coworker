@@ -1,0 +1,22 @@
+version = 1
+revision = 5
+requires-python = ">=3.11"
+
+[[package]]
+name = "ansi-linear"
+version = "0.1.0"
+source = { editable = "." }
+
+[package.optional-dependencies]
+runtime = [
+    { name = "ansi-runtime" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ansi-runtime", marker = "extra == 'runtime'", git = "https://github.com/rlouf/ansi.git?subdirectory=sdk%2Fpython&rev=bf0b672dbd7e97d542b3a5fd0657f6b655a2a9a1" }]
+provides-extras = ["runtime"]
+
+[[package]]
+name = "ansi-runtime"
+version = "0.1.0"
+source = { git = "https://github.com/rlouf/ansi.git?subdirectory=sdk%2Fpython&rev=bf0b672dbd7e97d542b3a5fd0657f6b655a2a9a1#bf0b672dbd7e97d542b3a5fd0657f6b655a2a9a1" }

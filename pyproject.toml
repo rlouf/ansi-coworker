@@ -1,0 +1,21 @@
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "ansi-linear"
+version = "0.1.0"
+description = "A sample ansi workspace for asynchronous work in Linear"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = []
+
+[project.optional-dependencies]
+# The SDK has its own version. Pin the source to the same commit as ansi v0.10.0.
+runtime = [
+  "ansi-runtime @ git+https://github.com/rlouf/ansi.git@bf0b672dbd7e97d542b3a5fd0657f6b655a2a9a1#subdirectory=sdk/python",
+]
+
+[project.scripts]
+ansi-linear = "ansi_linear.__main__:main"

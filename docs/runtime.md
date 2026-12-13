@@ -1,0 +1,105 @@
+# Run the sample with ansi
+
+Use [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0) and
+[uv](https://docs.astral.sh/uv/). The optional runtime extra pins the Python
+SDK to the same [source revision](https://github.com/rlouf/ansi/tree/bf0b672dbd7e97d542b3a5fd0657f6b655a2a9a1/sdk/python).
+Run commands from the repository root. The first SDK install needs network
+access to the public dependencies.
+
+## Check the workspace without a model
+
+```sh
+ansi --version
+make check
+make routing
+```
+
+`make check` runs `ansi doctor` and `ansi agents graph` inside `workspace/`.
+On a fresh profile the doctor may warn about a missing default model and
+VM bundle. The graph should show the following edges.
+
+```text
+event:linear.request --[subscribes]--> agent:liaison
+event:linear.reply --[subscribes]--> agent:liaison
+agent:liaison --[publishes]--> event:liaison.update
+```
+
+`make routing` starts a temporary runtime with a clean home and a shell
+controller that refuses every command. A missing model warning is expected.
+It publishes the question twice, the delegation and the reply, then a
+question on another issue. The test checks the retry returns the original
+event ID and that the two sessions contain three turns and one turn.
+It shuts the runtime down and discards its temporary journal. This checks
+routing only. The model and VM steps below are separate.
+
+## Run the task in the VM
+
+Use a regular user on [Linux with QEMU and KVM](https://github.com/rlouf/ansi/blob/v0.10.0/crates/shell/LINUX.md)
+or Apple Silicon macOS with vfkit. Configure a default model with
+`ansi init` if needed. Keep model credentials on the host. A live run can
+incur provider charges and the initial VM setup downloads its image.
+
+In one terminal, prepare a clean copy and start a foreground runtime with
+a dedicated journal outside the guest workspace.
+
+```sh
+uv sync --locked --extra runtime
+make reset
+mkdir -p .state
+ansi -C workspace --session-store "$PWD/.state/sample.sqlite" runtime serve
+```
+
+In a second terminal at the same checkout, look up the private socket
+of this runtime. Do not expose it on the network. The SDK trusts the host
+and has full access to the selected runtime.
+
+```sh
+sample_ansi() {
+    ansi -C workspace --session-store "$PWD/.state/sample.sqlite" "$@"
+}
+socket=$(sample_ansi runtime status --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["socket"])')
+run=first
+sample_event() {
+    .venv/bin/ansi-linear event "$1" --run "$run" --socket "$socket"
+}
+sample_updates() {
+    sample_ansi events tail --type liaison.update --json
+}
+```
+
+1. **Ask a question.** Run `sample_event question`. Inspect the receipt.
+   Use `sample_updates` to read the public answer once the turn commits.
+   The text CLI should still be unchanged.
+2. **Delegate.** Run `sample_event delegate`. Check `sample_ansi ls` and
+   `sample_updates`. Wait for the agent to ask about empty JSON output and
+   the session to enter its waiting state.
+3. **Resume.** Run `sample_event reply` in the same terminal. This uses
+   the task thread and the same issue. Check `sample_updates` for the
+   handoff. Inspect the changes with
+   `diff -ru --exclude=__pycache__ examples/packing-list workspace/packing-list`.
+   A diff exit code of 1 means the files differ. Review the code before
+   running any agent-edited files on the host.
+
+To test a restart, stop the first terminal with Ctrl-C while the agent is
+waiting. Start the same serve command again and refresh the socket in
+the second terminal. Keep the same run name, configuration, working copy
+and journal. No poller or scheduled Linear requests are involved.
+
+## Inspect or repeat
+
+- Preview the input without sending it using `.venv/bin/ansi-linear event delegate`.
+- Watch updates as they commit with `sample_ansi events tail --type liaison.update --json -f`.
+  Inspect failures with `sample_ansi runtime queue` and the event ID with
+  `sample_ansi events trace EVENT_ID`.
+- Each step has a stable key. A repeat can return `inserted: false`.
+  To start a new exercise, let the old task finish, reset the files and
+  set `run=second`. Each run gets a different issue session. Sessions in
+  this demo share a single working copy, so run one editing task at a time.
+- Stop the foreground server with Ctrl-C. The journal and backups in
+  `.state/` remain private to your checkout.
+
+The fixture uses normalized sample events and a process-local signing
+secret. It is unsuitable as a public webhook receiver. The example relies
+on a trusted operator for input and uses instructions to distinguish
+advice from delegation. A live integration needs host-enforced authorization
+and delivery policy before it processes outside requests.

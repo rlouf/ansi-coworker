@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Local configuration, credentials and persistent runtime data
+.env
+.env.*
+config/local.toml
+.ansi/
+.state/
+*.sqlite*
+*.db
+*.db-*
+*.pem
+*.key
+*.sock
+workspace/packing-list/

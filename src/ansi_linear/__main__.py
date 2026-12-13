@@ -1,0 +1,89 @@
+"""Run from the root of the ansi-linear checkout."""
+
+import argparse
+import asyncio
+import json
+import shutil
+import tempfile
+from pathlib import Path
+
+from .demo import demo
+from .sample import Event, Settings, conversation
+
+
+def reset(root: Path) -> None:
+    """Replace only the disposable example, keeping previous work for review."""
+    source = root / "examples/packing-list"
+    target = root / "workspace/packing-list"
+    if not source.is_dir() or not target.parent.is_dir():
+        raise ValueError("run reset from the ansi-linear checkout")
+    if (
+        target.parent.is_symlink()
+        or target.is_symlink()
+        or (root / ".state").is_symlink()
+    ):
+        raise ValueError("refusing to reset through a symlink")
+    if target.exists():
+        (root / ".state").mkdir(exist_ok=True)
+        backup = Path(tempfile.mkdtemp(prefix="previous-", dir=root / ".state"))
+        target.rename(backup / target.name)
+        print(f"Previous copy saved under {backup}")
+    shutil.copytree(
+        source, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
+    )
+    print(f"Ready in {target}")
+
+
+async def emit(socket: Path, event: Event) -> None:
+    from ansi import Runtime
+
+    async with Runtime.connect(f"unix://{socket.absolute()}") as runtime:
+        if not any(agent["slug"] == "liaison" for agent in await runtime.agents()):
+            raise ValueError("the selected runtime does not serve the liaison agent")
+        receipt = await runtime.publish(
+            event.type, event.payload, idempotency_key=event.key
+        )
+        print(json.dumps(receipt, indent=2))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("demo", help="replay the conversation offline")
+    commands.add_parser("reset", help="restore the task and back up the previous copy")
+    request = commands.add_parser(
+        "event", help="preview a sample event or send it to local ansi"
+    )
+    request.add_argument("step", choices=["question", "delegate", "reply"])
+    request.add_argument(
+        "--run", default="sample", help="use one name for all steps of a run"
+    )
+    request.add_argument(
+        "--socket", type=Path, help="publish to this trusted ansi Unix socket"
+    )
+
+    args = parser.parse_args()
+    root = Path.cwd()
+    try:
+        if args.command == "reset":
+            reset(root)
+            return
+        settings = Settings.load(root)
+        if args.command == "demo":
+            demo(settings)
+            return
+        event = conversation(settings, args.run)[args.step]
+        if args.socket is None:
+            print(json.dumps({"type": event.type, "payload": event.payload}, indent=2))
+        else:
+            asyncio.run(emit(args.socket, event))
+    except ModuleNotFoundError as error:
+        if error.name != "ansi":
+            raise
+        parser.error("install the pinned SDK with uv sync --locked --extra runtime")
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()
