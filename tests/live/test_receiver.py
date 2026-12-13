@@ -1,0 +1,243 @@
+import asyncio
+import os
+import time
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from aiohttp import ClientSession
+from fixture import Example, event
+
+from ansi_linear.bridge import linear, listener, server, state, webhooks
+
+
+class ReceiverTest(Example):
+    async def test_uninstall_and_private_state(self):
+        await self.client.close()
+        await server.uninstall(self.db, self.config)
+        row = self.db.execute("SELECT access,refresh FROM installation").fetchone()
+        self.assertEqual(tuple(row), (None, None))
+        with patch.dict(
+            os.environ,
+            ANSI_LINEAR_STATE_DIR=str(self.root / "live" / "secrets"),
+            ANSI_LINEAR_WORKSPACE=str(self.root / "live"),
+        ):
+            with self.assertRaises(ValueError):
+                state.directory()
+            public = self.root / "public"
+            public.mkdir()
+            public.chmod(0o755)
+            os.environ["ANSI_LINEAR_STATE_DIR"] = str(public)
+            with self.assertRaises(ValueError):
+                state.directory()
+            os.environ["ANSI_LINEAR_STATE_DIR"] = str(self.root)
+            self.assertEqual(state.directory(), self.root)
+
+    async def test_admin_callback_single_use_expiry_and_team(self):
+        for params in (self.install_params, {"state": "wrong", "code": "unused"}):
+            result = await self.client.get("/oauth/callback", params=params)
+            self.assertEqual(result.status, 400)
+        url = linear.authorize(self.db, self.config)
+        self.db.execute("UPDATE authorization SET expires=0")
+        result = await self.client.get(
+            "/oauth/callback",
+            params={
+                "state": parse_qs(urlsplit(url).query)["state"][0],
+                "code": "unused",
+            },
+        )
+        self.assertEqual(result.status, 400)
+        self.assertEqual(len(self.tokens), 1)
+        self.team = "other"
+        await self.install(400)
+        self.team = "team"
+        self.org = "other"
+        await self.install(400)
+        row = self.db.execute("SELECT org,team,app FROM installation").fetchone()
+        self.assertEqual(tuple(row), ("org", "team", "app"))
+
+    async def test_refresh_rotation_and_reauthorization(self):
+        self.db.execute("UPDATE installation SET expires=0")
+        async with ClientSession() as http:
+            api = linear.Linear(self.db, self.config, http)
+            accesses = await asyncio.gather(*(api.access() for _ in range(5)))
+        self.assertEqual(len(self.tokens), 2)
+        self.assertEqual(accesses, [self.tokens[1][0]] * 5)
+        self.assertEqual(
+            tuple(
+                self.db.execute("SELECT access,refresh FROM installation").fetchone()
+            ),
+            self.tokens[1],
+        )
+        await self.deliver(dict(event(), type="OAuthApp", action="revoked"))
+        await self.deliver(event(), expected=403)
+        self.assertEqual(
+            tuple(
+                self.db.execute("SELECT access,refresh FROM installation").fetchone()
+            ),
+            (None, None),
+        )
+        await self.install()
+        await self.deliver(event())
+        await self.activity("thought")
+
+    async def test_tamper_time_identity_and_sender(self):
+        await self.deliver(event(), tamper=True, expected=401)
+        for offset in (-61000, 61000):
+            await self.deliver(
+                dict(event(), webhookTimestamp=int(time.time() * 1000) + offset),
+                expected=401,
+            )
+        for field in ("organizationId", "oauthClientId", "appUserId"):
+            await self.deliver(dict(event(), **{field: "other"}), expected=403)
+        for field in ("creatorId", "organizationId", "appUserId", "issueId"):
+            data = event()
+            data["agentSession"][field] = "other"
+            await self.deliver(data, expected=403)
+        data = event()
+        data["agentSession"]["issue"]["teamId"] = "other"
+        await self.deliver(data, expected=403)
+        data = event(prompt="other")
+        data["agentActivity"]["userId"] = "other"
+        await self.deliver(data, expected=403)
+        await self.deliver(dict(event(), promptContext="a" * 49000), expected=413)
+        await self.deliver(dict(event(), promptContext="a" * 525000), expected=413)
+        self.assertFalse(self.db.execute("SELECT 1 FROM inbox").fetchone())
+        self.assertFalse(self.calls)
+
+    async def test_replay_and_receipt_with_runtime_down(self):
+        data = event()
+        start = time.monotonic()
+        await self.deliver(data, "first")
+        response = time.monotonic() - start
+        _, _, sent = await self.activity("thought")
+        print(
+            f"\nLocal receiver HTTP 200 in {response:.3f}s, first thought in {sent - start:.3f}s (ansi stopped)"
+        )
+        self.assertLess(response, 5)
+        self.assertLess(sent - start, 10)
+        await self.deliver(data, "first")
+        await self.deliver(data, "retry")
+        await self.deliver(event(prompt="answer"))
+        await self.deliver(event(prompt="answer"))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM inbox").fetchone()[0], 2)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM outbox").fetchone()[0], 1
+        )
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_no_success_when_store_fails(self):
+        self.db.execute("""CREATE TRIGGER broken BEFORE INSERT ON outbox
+          BEGIN SELECT RAISE(ABORT,'storage failure'); END""")
+        await self.deliver(event(), "failed", expected=503)
+        for table in ("inbox", "threads", "outbox", "deliveries"):
+            self.assertFalse(self.db.execute("SELECT 1 FROM " + table).fetchone())
+        self.db.execute("DROP TRIGGER broken")
+        await self.deliver(event(), "failed")
+        await self.activity("thought")
+
+    async def test_receiver_restart_after_commit_and_retry(self):
+        await self.client.close()
+        webhooks.accept(self.db, self.config, "delivery", event())
+        self.assertFalse(self.calls)
+        self.fail_once = True
+        await self.start_receiver()
+        _, remote, _ = await self.activity("thought")
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(*self.calls)
+        await asyncio.sleep(0.03)
+        self.assertEqual(
+            self.db.execute("SELECT remote FROM outbox").fetchone()[0], remote
+        )
+
+    async def test_stop_closure_revocation_and_echoes(self):
+        await self.deliver(dict(event(), type="Comment", action="create"))
+        await self.deliver(dict(event(), type="Notification"))
+        data = event(prompt="echo")
+        data["agentActivity"]["userId"] = "app"
+        await self.deliver(data)
+        data["agentActivity"]["content"]["type"] = "response"
+        await self.deliver(data)
+        self.assertFalse(self.db.execute("SELECT 1 FROM inbox").fetchone())
+        await self.deliver(event())
+        await self.activity("thought")
+        data = event(prompt="halt")
+        data["agentActivity"]["signal"] = "stop"
+        await self.deliver(data)
+        await self.deliver(event(prompt="late"))
+        self.assertFalse(self.db.execute(listener.NEXT).fetchone())
+        self.assertEqual(self.db.execute("SELECT count(*) FROM inbox").fetchone()[0], 1)
+        await self.deliver(event("second"))
+        await self.activity("thought", "second")
+        await self.deliver(
+            dict(
+                event(),
+                type="Issue",
+                action="update",
+                data={"id": "issue", "completedAt": "today", "teamId": "team"},
+            )
+        )
+        self.assertFalse(self.db.execute(listener.NEXT).fetchone())
+        await self.deliver(
+            dict(
+                event(),
+                type="PermissionChange",
+                action="teamAccessChanged",
+                removedTeamIds=["team"],
+            )
+        )
+        await self.deliver(event("new"), expected=403)
+
+    async def test_causal_mapping_rejects_spoofed_or_private_output(self):
+        await self.deliver(event())
+        await self.activity("thought")
+        self.db.execute("UPDATE inbox SET event='evt'")
+        self.assertFalse(
+            listener.collect(
+                self.db,
+                {
+                    "type": "runtime.wait.matched",
+                    "source": "ansi",
+                    "session_id": "agent/liaison/linear-org-issue",
+                    "caused_by": "evt",
+                    "id": "resumed",
+                    "cursor": 1,
+                },
+            )
+        )
+        attempt = {
+            "type": "runtime.attempt.completed",
+            "source": "ansi",
+            "session_id": "agent/liaison/linear-org-issue",
+            "caused_by": "resumed",
+            "id": "turn",
+            "cursor": 2,
+        }
+        self.assertFalse(listener.collect(self.db, attempt))
+        update = dict(
+            attempt,
+            type="liaison.update",
+            source="agent:liaison",
+            caused_by="turn",
+            payload={"body": "public"},
+        )
+        for i, changes in enumerate(
+            [
+                {"caused_by": "wrong"},
+                {"source": "agent:other"},
+                {"session_id": "agent/liaison/linear-other-issue"},
+                {"payload": {"body": "answer", "thread": "other"}},
+                {"payload": {"body": " "}},
+            ],
+            3,
+        ):
+            self.assertFalse(
+                listener.collect(self.db, dict(update, cursor=i, **changes))
+            )
+        self.assertTrue(listener.collect(self.db, dict(update, cursor=8)))
+        self.assertFalse(listener.collect(self.db, dict(update, cursor=8)))
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM outbox WHERE kind='response'"
+            ).fetchone()[0],
+            1,
+        )

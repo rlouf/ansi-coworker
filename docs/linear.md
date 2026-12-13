@@ -1,0 +1,196 @@
+# Get a real answer in Linear
+
+This guide connects one Linear OAuth app, one test team and one dedicated
+ansi runtime on a Linux host. The only Linear mutation is
+`agentActivityCreate`. Linear displays the final response in the session's
+thread. The bridge never posts a separate comment, updates an issue or
+executes a delegated change.
+
+## Test before installing
+
+From the checkout, use Python 3.11+, [uv](https://docs.astral.sh/uv/), Make,
+Git and [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
+
+```sh
+make test-live
+```
+
+This installs the pinned SDK and receiver dependencies. The tests use
+temporary home directories, a signed HTTP fixture, local OAuth and GraphQL
+endpoints, the installed listener and a scripted chat-completions server.
+The shell controller rejects all commands. No Linear credentials, live
+model or VM are needed. The intentional HTTP 503 test logs a retry.
+
+## Set up the host
+
+For live use, choose a dedicated account with a KVM-capable host, persistent
+local storage and a configured [default ansi model](https://github.com/rlouf/ansi/blob/v0.10.0/docs/models-and-environment.md).
+Use a model approved to see the issue text and thread context. Only invite
+people who may share context with other readers of the same issue.
+
+Run these commands from the repository root in each terminal. Keep the
+same state directory paired with the same ansi journal across restarts.
+
+```sh
+export PATH="$PWD/.venv/bin:$PATH"
+export ANSI_LINEAR_STATE_DIR="$HOME/.local/state/ansi-linear"
+export ANSI_LINEAR_WORKSPACE="$(realpath live)"
+```
+
+Prepare the workspace once, before starting either process.
+
+```sh
+umask 077
+mkdir -p "$ANSI_LINEAR_STATE_DIR"
+uv sync --locked --extra runtime --extra live
+make prepare-live
+ansi plugins install ./plugins/linear-bridge --no-connect
+(cd live && ansi doctor && ansi agents graph)
+```
+
+The [manifest](../plugins/linear-bridge/plugin.yaml) lives outside `live/`.
+In v0.10.0 a workspace copy shadows the trusted installed plugin and prevents
+startup. Install only after reviewing the host command. The listener runs
+only in the directory named by `ANSI_LINEAR_WORKSPACE`. It uses the private
+`ANSI_9P_SOCKET` supplied by ansi. Leave runtime HTTP disabled.
+
+`make prepare-live` copies the three original sample files into
+`live/reference/`. The sandbox protects the reference and project definitions.
+The agent has no plugin tools. Keep the entire `live/` tree disposable and
+free of credentials. The model still has its sandbox shell and scratch space.
+Do not start this listener in the editable exercise workspace.
+
+## Register the app
+
+1. In Linear's workspace API settings, create an [OAuth app](https://linear.app/developers/agents)
+   and name it **ansi** or choose a name of your own. For the app icon use
+   [ansi.png](../assets/ansi.png), a 512 × 512 export of the
+   [ansi symbol](https://github.com/rlouf/ansi/blob/v0.10.0/docs/logo/ansi-symbol-white.svg)
+   on a dark background.
+2. Set the exact redirect URI to `https://ansi.example.org/oauth/callback`
+   and the webhook URL to `https://ansi.example.org/webhooks/linear`, replacing
+   the hostname in both. Enable **Agent session events**, **Issues** and
+   permission changes. Keep revocation events enabled. Issue events only
+   stop work on closed, canceled, archived or removed issues.
+3. Forward just these paths to the loopback receiver over HTTPS. Preserve
+   the request bytes, `Linear-Signature` and `Linear-Delivery`. Disable
+   access logs that include callback codes, query strings or request bodies.
+   For example, with Caddy and DNS pointing at this host, use the following
+   site block.
+
+```caddyfile
+ansi.example.org {
+    @bridge path /oauth/callback /webhooks/linear
+    handle @bridge {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle {
+        respond 404
+    }
+}
+```
+
+4. Copy [linear.env.example](../config/linear.env.example) outside the
+   checkout, then fill it in with the app credentials, webhook signing
+   secret, actual redirect URI, test team's UUID and allowed human user UUIDs.
+   Use Linear's **Copy ID** action. Display names, team keys and issue
+   identifiers are unsuitable for authorization.
+
+```sh
+install -m 600 config/linear.env.example "$ANSI_LINEAR_STATE_DIR/receiver.env"
+```
+
+Only the receiver and admin commands need this file. Keep the directory
+private (mode 0700). It holds SQLite state including plaintext rotating
+credentials, normalized question text and public responses. Protect the
+host, journal and backups accordingly.
+
+## Authorize and run
+
+In the receiver terminal, start the HTTP service. It can accept requests
+while ansi is stopped.
+
+```sh
+set -a
+. "$ANSI_LINEAR_STATE_DIR/receiver.env"
+set +a
+ansi-linear serve --port 8787
+```
+
+In another terminal with the common variables set, generate the install link
+in a subshell. Open it privately as a workspace admin and select only the
+test team. There is no public install endpoint.
+
+```sh
+(set -a && . "$ANSI_LINEAR_STATE_DIR/receiver.env" && ansi-linear authorize)
+```
+
+The [authorization code flow](https://linear.app/developers/oauth-2-0-authentication)
+uses an app actor, S256 PKCE and a one-use state valid for ten minutes.
+Generating a new link invalidates the previous one. The callback checks
+`viewer.id`, organization and exact team access. The pilot requests
+`read` for identity and access checks, `write` for activities,
+`app:mentionable` for mentions and `app:assignable` for the delegate
+picker. The write scope is broad. Verify the minimum grant in the test
+workspace before expanding access. Personal API keys cannot post agent
+activities.
+
+In the second terminal, start the dedicated runtime without the receiver
+environment. Keep both services running.
+
+```sh
+cd "$ANSI_LINEAR_WORKSPACE"
+export ANSI_SHELL_WORKSPACE_ROOT="$PWD"
+ansi runtime serve
+```
+
+## Ask and follow up
+
+1. On a disposable test issue, choose the app from the mention menu in a
+   comment. Ask **@ansi What does packlist print with no arguments?**
+   Expect a brief acknowledgement followed by one answer. The loop in
+   [main](../examples/packing-list/packlist.py) runs zero times, so stdout
+   is empty.
+2. Reply **Does that include a newline?** in the same thread. The answer
+   should be no. Verify the app authored both replies. Compare the issue's
+   state, description, human assignee, delegate and reference files with
+   their starting values. An unrelated comment should start zero turns.
+3. In a separate test, delegate from the assignee picker. Verify the human
+   remains the assignee and the app becomes the delegate. Start another
+   mention on that issue. Both triggers arrive as `AgentSessionEvent.created`.
+   No current delegate, issue text, session type or comment presence grants
+   write authority here. Each new session gets its own reply address and
+   advice-only mode. An implementation request should explain that limit.
+4. Stop a running session and check that another thread still answers.
+   Stop suppresses queued posts and further prompts in the stopped thread.
+   Start a fresh mention to resume. A request already in flight to Linear
+   cannot be recalled.
+
+## Inspect and recover
+
+From `live/`, use `ansi ls` to check the session IDs and
+`ansi events trace EVENT_ID` to inspect a particular turn locally.
+On v0.10.0 a `liaison.update` consumed by the external listener has no
+second agent subscriber. The runtime can record it as `unhandled` and show
+a failed session in `ansi ls` even after a successful response. Check
+the committed update and returned Linear activity ID before retrying.
+Avoid sharing raw journal entries.
+
+- Restart the receiver or runtime with the same directories. Each side
+  drains pending rows before waiting for local notifications. SQLite
+  commits precede HTTP 200. An unavailable store returns 503. The writer
+  prioritizes receipts and reuses the saved activity UUID on retries with
+  backoff. There is no periodic Linear issue or comment query.
+- On token expiry the single writer refreshes and replaces the token pair
+  together. After revocation, expired refresh credentials or removal of
+  team access, restore access and run `authorize` again. Stopped threads
+  stay stopped. Use a fresh state directory and dedicated runtime for a
+  different installation.
+- To disconnect, stop both processes. With the receiver variables loaded,
+  run `ansi-linear uninstall` to revoke the current refresh token and
+  disable local delivery. Remove the app in Linear's integrations settings
+  and run `ansi plugins remove linear-bridge` in the dedicated profile.
+  Private history remains on the host.
+
+See [verification notes](verification.md) for a reproducible trace, timing
+measurements and remaining checks with a real team.

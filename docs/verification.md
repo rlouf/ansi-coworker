@@ -1,0 +1,72 @@
+# Verifying a reply
+
+## Recorded local run
+
+`make test-live` ran on Linux with Python 3.12 and ansi v0.10.0. All 13
+tests passed. The HTTP endpoints for Linear and the model ran on loopback.
+The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
+shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
+No event in this test came from a customer workspace.
+
+With the runtime **stopped**, elapsed time from sending a signed create
+to HTTP 200 was **6 ms**. The first `thought` reached the stand-in for
+Linear in **6 ms** from the same start, rounded to milliseconds. The
+[receiver tests](../tests/live/test_receiver.py) enforce the five-second
+HTTP and ten-second activity limits. Timing includes local persistence and
+loopback HTTP. It excludes public network and Linear API latency.
+
+The [runtime test](../tests/live/test_runtime.py) started the installed
+plugin after the first receipt. It restarted ansi after the first answer
+and simulated losing the local record of a successful publish. The replay
+recovered the same event ID without another model turn.
+
+| Thread | Input cursor | Completed attempt | Committed update | GraphQL activity |
+| --- | --- | --- | --- | --- |
+| First | `linear.request` 1 | 6 | 7 | One response about empty output |
+| First, after restart | `linear.reply` 10 | 15 | 16 | One response about the missing newline |
+| Second, same issue | `linear.request` 19 | 24 | 25 | One response to the second thread |
+| Third, other issue | `linear.request` 28 | 33 | 34 | One response to the third thread |
+
+The recorded values are journal cursors from one run. The listener follows
+`caused_by` IDs and checks the session and source. It never assumes cursor
+spacing. SQLite records the operation UUID and the activity ID returned by
+the API. A response body cannot select a destination. The local model
+returns fixed text. Run `make test` to check the actual CLI behavior.
+
+Other checks cover OAuth state replay and expiry, credential rotation and
+uninstall, tampered and stale events, wrong identity, duplicate deliveries,
+a failed storage transaction, a failed post, restart before dispatch, an
+early follow-up, a matched wait, an active stop with another thread queued,
+and the same issue ID in a second organization.
+
+## Live verification still needed
+
+Run the [test-team walkthrough](linear.md#ask-and-follow-up) with an
+admin-installed app, public HTTPS endpoint, configured model and working
+VM. Keep the receiver up and pause ansi for the first mention. Measure
+HTTP 200 in the webhook delivery view or a path-only proxy timing log.
+This query reports the interval from local acceptance to a successful
+activity response without printing credentials, IDs or message bodies.
+
+```sh
+sqlite3 -readonly "$ANSI_LINEAR_STATE_DIR/bridge.sqlite" '
+SELECT i.rowid AS request_number, o.kind, o.tries AS retries,
+       round(1000 * (o.sent - i.received)) AS elapsed_ms,
+       o.remote IS NOT NULL AS delivered
+FROM inbox i JOIN outbox o USING(request)
+ORDER BY i.rowid, o.rowid;'
+```
+
+Record whether the first receipt met both limits, whether the response
+appeared exactly once in the right thread, whether a follow-up used that
+thread, whether the human assignee stayed put on delegation and whether
+issue fields and sample files stayed unchanged for a question.
+
+For a sanitized comparison, observe an independent mention and a delegation
+on the same disposable issue, then a prompted reply and a stop. In a private
+copy of the fixture, retain only the action, the presence of comment and
+source-comment fields, session type, activity type, signal and consistent
+placeholders for the relationships between IDs. Replace every text body.
+Discard headers, signing material, URLs, guidance and the original JSON.
+Treat origin as ambiguous until a reliable distinction is demonstrated.
+Both kinds of creation deliberately remain advice-only in this release.

@@ -62,9 +62,29 @@ def main() -> None:
         "--socket", type=Path, help="publish to this trusted ansi Unix socket"
     )
 
+    commands.add_parser("authorize", help="print a single-use Linear admin install URL")
+    commands.add_parser(
+        "uninstall", help="revoke Linear credentials with the receiver stopped"
+    )
+    commands.add_parser("listen", help="run the trusted ansi plugin listener")
+    receiver = commands.add_parser(
+        "serve", help="serve OAuth and webhooks on loopback behind HTTPS"
+    )
+    receiver.add_argument("--port", type=int, default=8787)
+
     args = parser.parse_args()
     root = Path.cwd()
     try:
+        if args.command in ("serve", "authorize", "uninstall"):
+            from .bridge.server import run
+
+            run(args)
+            return
+        if args.command == "listen":
+            from .bridge.listener import listen
+
+            asyncio.run(listen())
+            return
         if args.command == "reset":
             reset(root)
             return
@@ -78,6 +98,10 @@ def main() -> None:
         else:
             asyncio.run(emit(args.socket, event))
     except ModuleNotFoundError as error:
+        if error.name == "aiohttp":
+            parser.error(
+                "install the receiver with uv sync --locked --extra live --extra runtime"
+            )
         if error.name != "ansi":
             raise
         parser.error("install the pinned SDK with uv sync --locked --extra runtime")

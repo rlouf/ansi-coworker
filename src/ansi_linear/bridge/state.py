@@ -1,0 +1,132 @@
+"""Private, single-installation state shared by the receiver and ansi listener."""
+
+import asyncio
+import fcntl
+import os
+import socket
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS authorization (
+    state TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS installation (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), client TEXT NOT NULL,
+    org TEXT NOT NULL, team TEXT NOT NULL, app TEXT NOT NULL,
+    access TEXT, refresh TEXT, expires REAL
+);
+CREATE TABLE IF NOT EXISTS deliveries (delivery TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS threads (
+    thread TEXT PRIMARY KEY, issue TEXT NOT NULL,
+    started INTEGER DEFAULT 0, stopped INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS inbox (
+    request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads,
+    actor TEXT NOT NULL, mode TEXT NOT NULL, body TEXT NOT NULL, activity TEXT UNIQUE,
+    event TEXT UNIQUE, matched TEXT UNIQUE, finished INTEGER DEFAULT 0,
+    attempt TEXT UNIQUE, received REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outbox (
+    id TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
+    kind TEXT NOT NULL, body TEXT NOT NULL, remote TEXT,
+    tries INTEGER DEFAULT 0, due REAL NOT NULL, sent REAL,
+    UNIQUE(request, kind)
+);
+CREATE TABLE IF NOT EXISTS checkpoint (singleton INTEGER PRIMARY KEY CHECK(singleton=1), seq INTEGER NOT NULL);
+INSERT OR IGNORE INTO checkpoint VALUES(1,0);
+CREATE INDEX IF NOT EXISTS pending_requests ON inbox(event) WHERE event IS NULL;
+CREATE INDEX IF NOT EXISTS pending_posts ON outbox(due) WHERE remote IS NULL;
+"""
+
+
+def directory():
+    root = Path(os.environ.get("ANSI_LINEAR_STATE_DIR", ""))
+    workspace = os.environ.get("ANSI_LINEAR_WORKSPACE")
+    if (
+        not root.is_absolute()
+        or root.is_symlink()
+        or root.resolve() == Path("/")
+        or (workspace and root.resolve().is_relative_to(Path(workspace).resolve()))
+    ):
+        raise ValueError(
+            "set ANSI_LINEAR_STATE_DIR to a private absolute directory outside the workspace"
+        )
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+        raise ValueError(
+            "the state directory must be owned by this user with mode 0700"
+        )
+    return root
+
+
+def connect(root):
+    db = sqlite3.connect(root / "bridge.sqlite", timeout=1, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA foreign_keys=ON")
+    db.executescript(SCHEMA)
+    return db
+
+
+@contextmanager
+def transaction(db):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        yield
+
+
+def disable(db):
+    db.execute("UPDATE installation SET access=NULL, refresh=NULL, expires=NULL")
+    db.execute("UPDATE threads SET stopped=1")
+    db.execute("DELETE FROM authorization")
+
+
+def enqueue(db, request, kind, body):
+    db.execute(
+        """INSERT INTO outbox(id,request,kind,body,due) VALUES(?,?,?,?,?)
+                  ON CONFLICT(request,kind) DO NOTHING""",
+        (str(uuid4()), request, kind, body, time.time()),
+    )
+
+
+@contextmanager
+def channel(root, name):
+    """Bind before draining so a commit cannot get lost between drain and wait."""
+    path = root / (name + ".sock")
+    with (
+        (root / (name + ".lock")).open("a") as lock,
+        socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock,
+    ):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f"{name} already running") from None
+        sock.setblocking(False)
+        path.unlink(missing_ok=True)
+        sock.bind(str(path))
+        try:
+            yield sock
+        finally:
+            path.unlink(missing_ok=True)
+
+
+def wake(root, name):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        sock.setblocking(False)
+        try:
+            sock.sendto(b"!", str(root / (name + ".sock")))
+        except (FileNotFoundError, ConnectionRefusedError, BlockingIOError):
+            # Receiver down (startup drains SQLite) or a wakeup already pending.
+            pass
+
+
+async def wait(sock, delay=None):
+    try:
+        async with asyncio.timeout(delay):
+            await asyncio.get_running_loop().sock_recv(sock, 1)
+    except TimeoutError:
+        pass

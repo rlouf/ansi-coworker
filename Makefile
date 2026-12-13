@@ -20,4 +20,13 @@ check: version
 	cd workspace && ansi doctor && ansi agents graph
 
 routing: version
-	uv run --locked --extra runtime python tests/routing.py
+	uv run --locked --extra runtime --inexact python tests/routing.py
+
+.PHONY: prepare-live test-live
+
+prepare-live:
+	mkdir -p live/reference
+	cp examples/packing-list/packlist.py examples/packing-list/test_packlist.py examples/packing-list/TASK.md live/reference/
+
+test-live: version prepare-live
+	uv run --locked --extra live --extra runtime python -m unittest discover -s tests/live -v

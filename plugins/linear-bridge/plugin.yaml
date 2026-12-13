@@ -1,0 +1,7 @@
+name: linear-bridge
+version: 1
+description: Route verified Linear prompts and collect committed answers.
+listener:
+  command: ["ansi-linear", "listen"]
+  http: false
+  env: ["ANSI_LINEAR_STATE_DIR", "ANSI_LINEAR_WORKSPACE"]

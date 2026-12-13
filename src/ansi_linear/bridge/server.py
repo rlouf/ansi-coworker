@@ -1,0 +1,147 @@
+"""Loopback HTTP receiver and durable agent activity writer."""
+
+import asyncio
+import logging
+import sqlite3
+import time
+from contextlib import closing, suppress
+
+from aiohttp import ClientSession, ClientTimeout, web
+
+from . import state
+from .linear import Config, Failure, Linear, authorize
+from .webhooks import accept, verify
+
+logger = logging.getLogger(__name__)
+
+# A failing receipt must not block other sessions. Keep answers behind their
+# thread's receipt even when the answer finishes before the HTTP request.
+PENDING = """
+SELECT o.*, i.thread FROM outbox o JOIN inbox i USING(request)
+JOIN threads t USING(thread) JOIN installation
+WHERE o.remote IS NULL AND t.stopped=0 AND access IS NOT NULL
+AND (o.kind='thought' OR NOT EXISTS (
+    SELECT 1 FROM outbox prev JOIN inbox p USING(request)
+    WHERE p.thread=i.thread AND prev.remote IS NULL
+    AND (prev.kind='thought' OR prev.rowid<o.rowid)))
+ORDER BY o.due>?, o.kind!='thought', o.due, o.rowid LIMIT 1
+"""
+
+
+async def dispatch(linear, sock):
+    db = linear.db
+    while True:
+        try:
+            row = db.execute(PENDING, (time.time(),)).fetchone()
+            if row is None or row["due"] > time.time():
+                await state.wait(sock, row["due"] - time.time() if row else None)
+                continue
+            try:
+                remote = await linear.send(row)
+            except Failure:
+                logger.warning(
+                    "Activity delivery failed. Retrying with the same operation ID."
+                )
+                db.execute(
+                    "UPDATE outbox SET tries=tries+1,due=? WHERE id=?",
+                    (time.time() + 2 ** min(6, row["tries"]), row["id"]),
+                )
+            else:
+                db.execute(
+                    "UPDATE outbox SET remote=?,sent=? WHERE id=?",
+                    (remote, time.time(), row["id"]),
+                )
+        except sqlite3.Error:
+            logger.error("Activity store unavailable. Retrying.")
+            await asyncio.sleep(1)
+
+
+@web.middleware
+async def storage_errors(request, handler):
+    try:
+        return await handler(request)
+    except sqlite3.Error:
+        raise web.HTTPServiceUnavailable() from None
+
+
+def application(root, db, config):
+    app = web.Application(
+        client_max_size=512 * 1024,
+        middlewares=[storage_errors],
+        handler_args={"auto_decompress": False},
+    )
+    linear = None
+
+    async def services(_):
+        nonlocal linear
+        with state.channel(root, "writer") as sock:
+            async with ClientSession(timeout=ClientTimeout(total=4)) as http:
+                linear = Linear(db, config, http)
+                writer = asyncio.create_task(dispatch(linear, sock))
+                try:
+                    yield
+                finally:
+                    writer.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await writer
+
+    async def callback(request):
+        try:
+            await linear.install(
+                request.query.get("state", ""), request.query.get("code", "")
+            )
+        except Failure:
+            raise web.HTTPBadRequest(
+                text="Installation failed. Start a new authorization."
+            ) from None
+        state.wake(root, "writer")
+        state.wake(root, "listener")
+        return web.Response(
+            text="Installed. You can close this tab.",
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
+
+    async def webhook(request):
+        if request.headers.get("Content-Encoding", "identity") != "identity":
+            raise web.HTTPUnsupportedMediaType()
+        raw = await request.read()
+        event = verify(raw, request.headers.get("Linear-Signature", ""), config.signing)
+        accept(db, config, request.headers.get("Linear-Delivery"), event)
+        state.wake(root, "writer")
+        state.wake(root, "listener")
+        return web.Response()
+
+    app.cleanup_ctx.append(services)
+    app.router.add_get("/oauth/callback", callback, allow_head=False)
+    app.router.add_post("/webhooks/linear", webhook)
+    return app
+
+
+async def uninstall(db, config):
+    async with ClientSession(timeout=ClientTimeout(total=5)) as http:
+        await Linear(db, config, http).uninstall()
+
+
+def run(args):
+    root, config = state.directory(), Config.load()
+    with closing(state.connect(root)) as db:
+        row = db.execute("SELECT client,team FROM installation").fetchone()
+        if row and tuple(row) != (config.client, config.team):
+            raise ValueError("use a separate state directory for each app and team")
+        if args.command == "authorize":
+            print(authorize(db, config))
+        elif args.command == "uninstall":
+            with state.channel(root, "writer"):
+                try:
+                    asyncio.run(uninstall(db, config))
+                except Failure:
+                    raise ValueError(
+                        "revocation failed. Check the installation in Linear."
+                    ) from None
+        else:
+            web.run_app(
+                application(root, db, config),
+                host="127.0.0.1",
+                port=args.port,
+                access_log=None,
+            )

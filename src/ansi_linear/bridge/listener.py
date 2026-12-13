@@ -1,0 +1,195 @@
+"""Trusted ansi listener. Only host state can choose a destination."""
+
+import asyncio
+import logging
+import os
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from ansi import ProtocolError, Runtime
+
+from . import state
+
+logger = logging.getLogger(__name__)
+
+NEXT = """
+SELECT i.*, t.issue, org FROM inbox i JOIN threads t USING(thread) JOIN installation
+WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
+AND NOT EXISTS (
+    SELECT 1 FROM inbox busy JOIN threads b USING(thread)
+    WHERE b.issue=t.issue AND busy.event IS NOT NULL AND busy.finished=0)
+AND (activity IS NULL OR EXISTS (
+    SELECT 1 FROM inbox original WHERE original.thread=i.thread
+    AND original.activity IS NULL AND original.event IS NOT NULL))
+ORDER BY i.rowid LIMIT 1
+"""
+
+
+async def publish(db, runtime, row):
+    payload = {
+        "organization_id": row["org"],
+        "issue_id": row["issue"],
+        "agent_session_id": row["thread"],
+        "actor_id": row["actor"],
+        "request_id": row["request"],
+        "body": row["body"],
+        "mode": row["mode"],
+    }
+    if row["activity"]:
+        payload["activity_id"] = row["activity"]
+    receipt = await runtime.publish(
+        "linear.reply" if row["activity"] else "linear.request",
+        payload,
+        idempotency_key=f"linear:{row['org']}:{row['request']}",
+    )
+    db.execute(
+        "UPDATE inbox SET event=? WHERE request=?",
+        (receipt["event_id"], row["request"]),
+    )
+
+
+def collect(db, event):
+    """Checkpoint in the same commit as the mapping or pending activity."""
+    with state.transaction(db):
+        changed = db.execute(
+            "UPDATE checkpoint SET seq=? WHERE seq<?",
+            (event["cursor"], event["cursor"]),
+        )
+        if not changed.rowcount:
+            return False
+        kind = event["type"]
+        update = kind == "liaison.update" and event["source"] == "agent:liaison"
+        if not update and (
+            event["source"] != "ansi"
+            or kind
+            not in (
+                "runtime.wait.matched",
+                "runtime.attempt.cancelled",
+                "runtime.attempt.completed",
+                "runtime.queue_item.dead_lettered",
+            )
+        ):
+            return False
+        # A matched wait wraps the reply in a new input event. Both paths
+        # must lead back to the original authenticated request.
+        parent = "attempt=?" if update else "(event=?1 OR matched=?1)"
+        row = db.execute(
+            f"""SELECT i.request, stopped, access IS NOT NULL AS enabled
+                        FROM inbox i JOIN threads t USING(thread) JOIN installation
+                        WHERE {parent}
+                        AND 'agent/liaison/linear-' || org || '-' || issue = ?""",
+            (event.get("caused_by"), event.get("session_id")),
+        ).fetchone()
+        if not row:
+            return False
+        request = row["request"]
+        if kind == "runtime.wait.matched":
+            db.execute(
+                "UPDATE inbox SET matched=? WHERE request=?", (event["id"], request)
+            )
+            return False
+        if not update:
+            db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
+        if kind == "runtime.attempt.cancelled":
+            return False
+        if kind == "runtime.attempt.completed":
+            db.execute(
+                "UPDATE inbox SET attempt=? WHERE request=?",
+                (event["id"], request),
+            )
+            return False
+        if row["stopped"] or not row["enabled"]:
+            return False
+        if update:
+            data = event["payload"]
+            if (
+                set(data) != {"body"}
+                or not isinstance(data["body"], str)
+                or not data["body"].strip()
+                or len(data["body"]) > 8000
+            ):
+                return False
+            state.enqueue(db, request, "response", data["body"])
+        else:
+            state.enqueue(
+                db,
+                request,
+                "error",
+                "I couldn’t finish this answer. Please ask the operator to check ansi.",
+            )
+        return True
+
+
+async def cancel_stopped(db, runtime):
+    # v0.10.0 cancels a whole routed session. NEXT therefore keeps subsequent
+    # work for this issue in SQLite until the previous turn has terminated.
+    stopped = db.execute("""
+        SELECT request, 'agent/liaison/linear-' || org || '-' || issue AS session
+        FROM inbox JOIN threads USING(thread) JOIN installation
+        WHERE stopped=1 AND event IS NOT NULL AND finished=0
+    """).fetchall()
+    for row in stopped:
+        await runtime.publish(
+            "linear.stop", {}, session_id=row["session"], delivery="cancel"
+        )
+        db.execute("UPDATE inbox SET finished=1 WHERE request=?", (row["request"],))
+
+
+async def bridge(root, db, runtime, sock):
+    # Recover an ambiguous publish before replaying its completion. Block the
+    # stream during subsequent publishes until we know the durable event ID.
+    lock = asyncio.Lock()
+
+    async def drain():
+        async with lock:
+            await cancel_stopped(db, runtime)
+            while row := db.execute(NEXT).fetchone():
+                await publish(db, runtime, row)
+
+    async def receive():
+        while True:
+            await state.wait(sock)
+            await drain()
+
+    async def tail():
+        cursor = db.execute("SELECT seq FROM checkpoint").fetchone()[0]
+        async for event in runtime.namespace.records("journal/stream", after=cursor):
+            async with lock:
+                if collect(db, event):
+                    state.wake(root, "writer")
+            if event["type"] in (
+                "runtime.attempt.completed",
+                "runtime.attempt.cancelled",
+                "runtime.queue_item.dead_lettered",
+            ):
+                await drain()
+        raise ConnectionError("ansi journal stream closed")
+
+    await drain()
+    async with asyncio.TaskGroup() as group:
+        group.create_task(receive())
+        group.create_task(tail())
+
+
+async def listen():
+    socket = os.getenv("ANSI_9P_SOCKET", "")
+    if not Path(socket).is_absolute():
+        raise ValueError("start the listener through ansi runtime serve")
+    if os.getenv("ANSI_LINEAR_WORKSPACE") != str(Path.cwd().resolve()):
+        return
+    root = state.directory()
+    with closing(state.connect(root)) as db, state.channel(root, "listener") as sock:
+        while True:
+            try:
+                async with Runtime.connect("unix://" + socket) as runtime:
+                    await bridge(root, db, runtime, sock)
+            except (
+                OSError,
+                ProtocolError,
+                sqlite3.Error,
+                ExceptionGroup,
+                asyncio.IncompleteReadError,
+            ):
+                logger.warning("Listener disconnected. Replaying from checkpoint.")
+                await asyncio.sleep(2)

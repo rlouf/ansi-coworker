@@ -16,6 +16,9 @@ dependencies = []
 runtime = [
   "ansi-runtime @ git+https://github.com/rlouf/ansi.git@bf0b672dbd7e97d542b3a5fd0657f6b655a2a9a1#subdirectory=sdk/python",
 ]
+live = [
+  "aiohttp>=3.12,<4",
+]
 
 [project.scripts]
 ansi-linear = "ansi_linear.__main__:main"

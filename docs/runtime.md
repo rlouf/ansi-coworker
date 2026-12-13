@@ -101,5 +101,5 @@ and journal. No poller or scheduled Linear requests are involved.
 The fixture uses normalized sample events and a process-local signing
 secret. It is unsuitable as a public webhook receiver. The example relies
 on a trusted operator for input and uses instructions to distinguish
-advice from delegation. A live integration needs host-enforced authorization
-and delivery policy before it processes outside requests.
+advice from delegation. Use the [separate Linear bridge](linear.md)
+for live questions and replies.
