@@ -13,6 +13,7 @@ class Request(NamedTuple):
     id: str
     team: str
     issue: str
+    watched_repo: str | None
 
 
 class Unavailable(Exception):
@@ -30,8 +31,8 @@ def authorize(root, caller):
     with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
         active = db.execute(
             """
-            SELECT request, team, issue
-            FROM inbox JOIN threads USING(thread) JOIN installation
+            SELECT request, team, issue, watched_repo
+            FROM work_items JOIN installation
             WHERE access IS NOT NULL AND started=1 AND stopped=0
             AND event IS NOT NULL AND finished=0
             AND 'agent/liaison/linear-' || org || '-' || issue = ?

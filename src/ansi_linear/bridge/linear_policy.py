@@ -4,6 +4,9 @@ from .read_policy import run
 
 
 def allowed(name, args, request):
+    if request.watched_repo:
+        # A GitHub reviewer has no authority to query the Linear reader account.
+        return False
     if name == "get_issue":
         return args.get("id") == request.issue
     if name == "list_comments":

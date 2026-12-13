@@ -11,6 +11,7 @@ so you can verify the answer yourself.
 | [Connect a test team](docs/linear.md) | Install an app with its own icon and identity. Signed webhooks wake ansi. The agent answers in the original thread with read-only access to the sample. |
 | [Connect Linear reads](docs/linear.md#connect-linear-reads) | Look up issues, comments, projects, teams and documents through this repository’s [read-only plugin](plugins/linear-reads/plugin.yaml) and Linear’s hosted MCP server. |
 | [Connect GitHub](docs/linear.md#connect-github) | Inspect source, commits, issues and pull requests in one repository through GitHub’s official MCP server. Requires a read token. |
+| [Watch a pull request](docs/linear.md#watch-a-pull-request) | Reply `watch PR #42` in a Linear agent thread. The connected GitHub user's comments, inline comments and submitted reviews wake ansi. Summaries go back to that thread. |
 | [Create a Linear project](docs/linear.md#create-a-linear-project) | Ask ansi to draft a project, review the name and overview, then choose **Create project** in the thread. |
 | [Test the bridge locally](docs/linear.md#test-before-installing) | Run `make test-live` with the real ansi listener, a scripted model and a local stand-in for Linear. |
 | [Try it offline](#try-it-offline) | Simulate a question, a delegated change and a later reply using just Python and Make. |

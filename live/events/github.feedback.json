@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "organization_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "team_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "issue_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "agent_session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "github_repo": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mode": {
+      "const": "github"
+    },
+    "can_propose_project": {
+      "const": false
+    },
+    "kind": {
+      "enum": [
+        "issue_comment",
+        "pull_request_review_comment",
+        "pull_request_review"
+      ]
+    },
+    "pull_number": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "github_actor_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1
+    },
+    "url": {
+      "type": "string",
+      "minLength": 1
+    },
+    "body": {
+      "type": "string"
+    },
+    "review_state": {
+      "enum": [
+        "approved",
+        "changes_requested",
+        "commented"
+      ]
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "line": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "required": [
+    "organization_id",
+    "team_id",
+    "issue_id",
+    "agent_session_id",
+    "request_id",
+    "github_repo",
+    "mode",
+    "can_propose_project",
+    "kind",
+    "pull_number",
+    "github_actor_id",
+    "author",
+    "url",
+    "body"
+  ],
+  "additionalProperties": false
+}
