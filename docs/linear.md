@@ -56,9 +56,59 @@ only in the directory named by `ANSI_LINEAR_WORKSPACE`. It uses the private
 
 `make prepare-live` copies the three original sample files into
 `live/reference/`. The sandbox protects the reference and project definitions.
-The agent has no plugin tools. Keep the entire `live/` tree disposable and
+The agent's only plugin grant is GitHub read access. Keep `live/` disposable and
 free of credentials. The model still has its sandbox shell and scratch space.
 Do not start this listener in the editable exercise workspace.
+
+## Connect GitHub
+
+Run this in the terminal that will start `ansi runtime serve`, from the
+repository root. Replace the example with the one repository the Linear
+team may read. Keep the export in the runtime environment on every start.
+The packing-list exercise still works if you skip the plugin.
+
+```sh
+export ANSI_LINEAR_GITHUB_REPO=rlouf/ansi-linear
+ansi plugins install ./plugins/linear-github --no-connect
+(cd live && ansi plugins doctor linear-github)
+```
+
+The public sample uses anonymous GitHub API requests. The doctor checks
+that ansi can start the [host plugin](../plugins/linear-github/plugin.yaml)
+and discover all seven tools. It makes no GitHub request. After connecting
+Linear, ask **@ansi Which test in GitHub covers an empty packing list?
+Link to the source.** Follow up with **What files does PR #1 change?**
+Expect a link to `examples/packing-list/test_packlist.py` and an answer
+based on the PR's changed files.
+
+For private repositories or higher rate limits, give the host a
+[fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+restricted to that repository. Select **Read-only** for Contents, Issues
+and Pull requests. GitHub includes Metadata automatically. Save only the
+token in `$ANSI_LINEAR_STATE_DIR/github.token` using a secret manager or
+private editor. The file must belong to the runtime user with mode 0600.
+The plugin reads it on each call, so a host process can also rotate a
+short-lived GitHub App installation token there. Never put it in the
+guest, the plugin manifest or the Linear issue.
+
+Only enable this for a team where every allowed requester, reader of the
+resulting Linear threads and the model provider may see repository content.
+The integration uses a shared repository grant. It cannot verify each
+person's GitHub membership. Use a separate installation and journal for a
+different trust boundary.
+
+The [server](../src/ansi_linear/bridge/github.py) checks ansi's caller
+metadata and an active request in the local inbox. It accepts only GETs
+to fixed GitHub API routes under the configured repository. The agent
+can inspect metadata, directories, text files up to 96 KB, commits, issues,
+open PRs and their changed files. It cannot choose a different repository,
+push branches, create PRs, comment or merge. Reads happen during a turn.
+No scheduled job contacts GitHub.
+
+If the host requires an HTTPS proxy, include `HTTPS_PROXY` and any required
+`SSL_CERT_FILE` in the manifest's `mcp.env` list before installation and
+export them in the runtime environment. ansi forwards only declared
+variables. Use a trusted proxy and keep certificate verification enabled.
 
 ## Register the app
 
@@ -190,6 +240,8 @@ Avoid sharing raw journal entries.
   run `ansi-linear uninstall` to revoke the current refresh token and
   disable local delivery. Remove the app in Linear's integrations settings
   and run `ansi plugins remove linear-bridge` in the dedicated profile.
+  If you connected GitHub, also run `ansi plugins remove linear-github`,
+  revoke the GitHub credential and remove its private token file.
   Private history remains on the host.
 
 See [verification notes](verification.md) for a reproducible trace, timing
