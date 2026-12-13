@@ -9,13 +9,16 @@ from pathlib import Path
 
 from ansi import ProtocolError, Runtime
 
-from . import state
+from . import projects, state
 
 logger = logging.getLogger(__name__)
 
 NEXT = """
-SELECT i.*, t.issue, org FROM inbox i JOIN threads t USING(thread) JOIN installation
-WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
+SELECT i.*, t.issue, org, EXISTS (
+    SELECT 1 FROM project_drafts d WHERE d.request=i.request
+) AS can_propose_project
+FROM inbox i JOIN threads t USING(thread) JOIN installation
+WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL AND i.mode!='project_decision'
 AND NOT EXISTS (
     SELECT 1 FROM inbox busy JOIN threads b USING(thread)
     WHERE b.issue=t.issue AND busy.event IS NOT NULL AND busy.finished=0)
@@ -35,6 +38,7 @@ async def publish(db, runtime, row):
         "request_id": row["request"],
         "body": row["body"],
         "mode": row["mode"],
+        "can_propose_project": bool(row["can_propose_project"]),
     }
     if row["activity"]:
         payload["activity_id"] = row["activity"]
@@ -104,13 +108,21 @@ def collect(db, event):
         if update:
             data = event["payload"]
             if (
-                set(data) != {"body"}
+                set(data) not in ({"body"}, {"body", "project"})
                 or not isinstance(data["body"], str)
                 or not data["body"].strip()
                 or len(data["body"]) > 8000
             ):
                 return False
-            state.enqueue(db, request, "response", data["body"])
+            if "project" not in data:
+                state.enqueue(db, request, "response", data["body"])
+            elif not projects.propose(db, request, data["project"], data["body"]):
+                state.enqueue(
+                    db,
+                    request,
+                    "error",
+                    "I couldn’t prepare this draft. Check project access or ask for a new draft.",
+                )
         else:
             state.enqueue(
                 db,

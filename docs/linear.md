@@ -1,10 +1,10 @@
 # Get a real answer in Linear
 
 This guide connects one Linear OAuth app, one test team and one dedicated
-ansi runtime on a Linux host. The only Linear mutation is
-`agentActivityCreate`. Linear displays the final response in the session's
-thread. The bridge never posts a separate comment, updates an issue or
-executes a delegated change.
+ansi runtime on a Linux host. Linear displays the final `agentActivityCreate`
+response in the session's thread. You can also enable [project creation](#create-a-linear-project)
+for selected people. The bridge never posts a separate comment, updates
+the originating issue or executes a delegated code change.
 
 ## Test before installing
 
@@ -179,7 +179,7 @@ The [authorization code flow](https://linear.app/developers/oauth-2-0-authentica
 uses an app actor, S256 PKCE and a one-use state valid for ten minutes.
 Generating a new link invalidates the previous one. The callback checks
 `viewer.id`, organization and exact team access. The pilot requests
-`read` for identity and access checks, `write` for activities,
+`read` for identity and access checks, `write` for activities and approved projects,
 `app:mentionable` for mentions and `app:assignable` for the delegate
 picker. The write scope is broad. Verify the minimum grant in the test
 workspace before expanding access. Personal API keys cannot post agent
@@ -215,6 +215,37 @@ ansi runtime serve
    Stop suppresses queued posts and further prompts in the stopped thread.
    Start a fresh mention to resume. A request already in flight to Linear
    cannot be recalled.
+
+## Create a Linear project
+
+Set `LINEAR_PROJECT_CREATOR_IDS` in the receiver's private environment
+file to a comma-separated subset of `LINEAR_ACTOR_IDS`. Use human user
+UUIDs. Leave it empty to keep the installation in question-only mode.
+Reload the file and restart `ansi-linear serve` after changing access.
+
+1. In a test issue, ask **@ansi Create a Linear project to add JSON export
+   to the packing list. Keep the existing text format and test Unicode.**
+2. Review the proposed name, short summary and Markdown overview. If the
+   goal needs work, reply with a revision such as **Also test empty input.**
+   This replaces the previous choice. You can leave the conversation and
+   come back later.
+3. Choose **Create project** or **Cancel** in the original thread. If the
+   client does not show [selection buttons](https://linear.app/developers/agent-signals),
+   send the matching command printed below the draft, including its code.
+   The signed reply must come from the person who requested the draft.
+4. Open the link in ansi's reply. The project belongs to the configured
+   issue team and the requester becomes its lead. Linear supplies the
+   default project status. This step leaves existing issues in place and
+   creates no milestones, tickets, repositories or GitHub Projects.
+
+The model supplies only the name, summary and overview. Review that text
+for private information before approving it for the team's project page.
+Only the host can submit `projectCreate`. A mention, a generic yes, a
+quoted command and a reply in another thread cannot authorize the write.
+The host checks the actor and thread again before creating the project.
+If delivery is interrupted, it looks up the reserved project UUID before
+retrying. Stop prevents queued writes. An in-flight API call may still
+finish, so check Linear before issuing a new request.
 
 ## Inspect and recover
 
