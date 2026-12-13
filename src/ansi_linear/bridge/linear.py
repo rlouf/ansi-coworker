@@ -1,4 +1,4 @@
-"""The only host process that needs Linear credentials."""
+"""The receiver owns the Linear app credentials. MCP reads authenticate separately."""
 
 import asyncio
 import base64

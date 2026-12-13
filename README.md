@@ -9,13 +9,16 @@ so you can verify the answer yourself.
 | Try it | What happens |
 | --- | --- |
 | [Connect a test team](docs/linear.md) | Install an app with its own icon and identity. Signed webhooks wake ansi. The agent answers in the original thread with read-only access to the sample. |
-| [Connect GitHub](docs/linear.md#connect-github) | Ask the agent to inspect source, commits, issues and pull requests in one configured repository. The public example needs no GitHub token. |
+| [Connect Linear reads](docs/linear.md#connect-linear-reads) | Look up issues, comments and projects with ansi’s bundled read-only Linear MCP plugin. |
+| [Connect GitHub](docs/linear.md#connect-github) | Inspect source, commits, issues and pull requests in one repository through GitHub’s official MCP server. Requires a read token. |
 | [Create a Linear project](docs/linear.md#create-a-linear-project) | Ask ansi to draft a project, review the name and overview, then choose **Create project** in the thread. |
 | [Test the bridge locally](docs/linear.md#test-before-installing) | Run `make test-live` with the real ansi listener, a scripted model and a local stand-in for Linear. |
 | [Try it offline](#try-it-offline) | Simulate a question, a delegated change and a later reply using just Python and Make. |
 
-The live integration answers questions and can create projects for authorized
-requesters. The editable delegation exercise below runs in a separate
+Signed webhooks wake ansi. The listener routes the conversation and the
+receiver sends replies as the Linear app. Both [MCP connections](docs/linear.md#choose-data-sources)
+are optional and read-only. Only the receiver can create a project after
+the requester approves the draft. The offline exercise runs in a separate
 workspace and never connects to Linear.
 
 ## Try it offline

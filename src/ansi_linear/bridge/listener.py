@@ -14,7 +14,7 @@ from . import projects, state
 logger = logging.getLogger(__name__)
 
 NEXT = """
-SELECT i.*, t.issue, org, EXISTS (
+SELECT i.*, t.issue, org, team, EXISTS (
     SELECT 1 FROM project_drafts d WHERE d.request=i.request
 ) AS can_propose_project
 FROM inbox i JOIN threads t USING(thread) JOIN installation
@@ -32,6 +32,7 @@ ORDER BY i.rowid LIMIT 1
 async def publish(db, runtime, row):
     payload = {
         "organization_id": row["org"],
+        "team_id": row["team"],
         "issue_id": row["issue"],
         "agent_session_id": row["thread"],
         "actor_id": row["actor"],

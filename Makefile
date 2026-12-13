@@ -29,4 +29,9 @@ prepare-live:
 	cp examples/packing-list/packlist.py examples/packing-list/test_packlist.py examples/packing-list/TASK.md live/reference/
 
 test-live: version prepare-live
-	uv run --locked --extra live --extra runtime python -m unittest discover -s tests/live -v
+	uv run --locked --extra live --extra runtime --extra github python -m unittest discover -s tests/live -v
+
+.PHONY: test-github
+test-github:
+	@command -v github-mcp-server >/dev/null || { echo "Install GitHub MCP Server v2.3.0 on PATH first."; exit 1; }
+	uv run --locked --extra live --extra github --inexact python tests/live/official_github.py -v

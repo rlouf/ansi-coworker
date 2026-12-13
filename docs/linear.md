@@ -18,8 +18,10 @@ make test-live
 This installs the pinned SDK and receiver dependencies. The tests use
 temporary home directories, a signed HTTP fixture, local OAuth and GraphQL
 endpoints, the installed listener and a scripted chat-completions server.
-The shell controller rejects all commands. No Linear credentials, live
-model or VM are needed. The intentional HTTP 503 test logs a retry.
+The shell controller rejects all commands. The MCP tests use a temporary
+profile, a loopback Linear endpoint and a GitHub stdio fixture. No live
+credentials, model or VM are needed. The intentional HTTP 503 test logs
+a retry.
 
 ## Set up the host
 
@@ -56,16 +58,76 @@ only in the directory named by `ANSI_LINEAR_WORKSPACE`. It uses the private
 
 `make prepare-live` copies the three original sample files into
 `live/reference/`. The sandbox protects the reference and project definitions.
-The agent's only plugin grant is GitHub read access. Keep `live/` disposable and
-free of credentials. The model still has its sandbox shell and scratch space.
-Do not start this listener in the editable exercise workspace.
+The [liaison](../live/agents/liaison.md) has two optional read grants.
+Keep `live/` disposable and free of credentials. The model still has its
+sandbox shell and scratch space. Do not start the listener in the editable
+exercise workspace.
+
+## Choose data sources
+
+The example works without either MCP connection. A mention, a follow-up
+and a reviewed project draft use the Linear **app**. Its signed webhooks
+wake the listener. The receiver uses the app identity to post activities
+and submit an approved project. These operations need the original thread,
+a verified person and durable retry state.
+
+For additional context, ansi mounts read tools during a turn. The listener
+never uses these tools to scan for work. Use a dedicated host account
+with a clean `~/.ansi` profile. **Existing plugins named `linear` and `linear-github`
+in that profile are available to the liaison.** Check `ansi plugins list`
+before starting. All allowed requesters, readers of the resulting threads
+and the model provider must be allowed to see the connected data. The
+agent uses shared credentials and cannot verify each reader's membership.
+
+## Connect Linear reads
+
+Install ansi's [bundled Linear plugin](https://github.com/rlouf/ansi/blob/v0.10.0/plugins/linear/plugin.yaml)
+in the runtime account. This opens a separate OAuth flow against
+`https://mcp.linear.app/mcp`. Connect a dedicated Linear identity with
+access limited to the intended team and shareable data. Skip this step if
+you cannot scope that identity safely.
+
+```sh
+ansi plugins install linear
+ansi plugins show linear
+(cd live && ansi plugins doctor linear)
+```
+
+Check the account and the `read` scope. The server honors that account's
+permissions. The receiver's team selection and actor list do **not** narrow
+what it can read. The listener supplies the verified team and issue IDs so
+the [skill](../live/skills/answer/SKILL.md) can scope queries. These IDs
+guide the model. The connected account enforces access.
+
+After registering the app, try **@ansi What are the open issues in this
+team's export project? Link to the issues.** Check the links and confirm
+the agent replied in the original thread. The app keeps its own credentials
+outside ansi. Disconnecting one OAuth connection leaves the other intact.
 
 ## Connect GitHub
 
-Run this in the terminal that will start `ansi runtime serve`, from the
-repository root. Replace the example with the one repository the Linear
-team may read. Keep the export in the runtime environment on every start.
-The packing-list exercise still works if you skip the plugin.
+Install the official [GitHub MCP Server v2.3.0](https://github.com/github/github-mcp-server/releases/tag/v2.3.0)
+as `github-mcp-server` on the runtime host's `PATH`. Verify the downloaded
+binary against its published checksum. From the checkout, install the
+optional MCP SDK and check the binary against a local test repository.
+
+```sh
+uv sync --locked --extra runtime --extra live --extra github
+make test-github
+```
+
+Live GitHub reads require authentication, including reads of public
+repositories. Restrict a [fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+to one repository with **Read-only** Contents, Issues and Pull requests.
+Use a secret manager or private editor to put only the token in
+`$ANSI_LINEAR_STATE_DIR/github.token` under the runtime user, mode 0600.
+A short-lived GitHub App installation token can also be rotated there.
+Keep tokens out of the guest, plugin manifest and issues.
+
+In the terminal that will start `ansi runtime serve`, select that same
+repository. Keep the export on every start. When upgrading an earlier
+installation, remove the old `linear-github` plugin in this profile first
+with `ansi plugins remove linear-github`.
 
 ```sh
 export ANSI_LINEAR_GITHUB_REPO=rlouf/ansi-linear
@@ -73,42 +135,22 @@ ansi plugins install ./plugins/linear-github --no-connect
 (cd live && ansi plugins doctor linear-github)
 ```
 
-The public sample uses anonymous GitHub API requests. The doctor checks
-that ansi can start the [host plugin](../plugins/linear-github/plugin.yaml)
-and discover all seven tools. It makes no GitHub request. After connecting
-Linear, ask **@ansi Which test in GitHub covers an empty packing list?
-Link to the source.** Follow up with **What files does PR #1 change?**
-Expect a link to `examples/packing-list/test_packlist.py` and an answer
-based on the PR's changed files.
+The [plugin](../plugins/linear-github/plugin.yaml) exposes five official
+read tools under `/tools/linear-github/`. The [host policy](../src/ansi_linear/bridge/github_guard.py)
+starts `github-mcp-server stdio --read-only --tools …` using the current
+token. GitHub supplies the schemas and implements every API request. The
+policy checks the repository and [trusted ansi caller](https://github.com/rlouf/ansi/blob/v0.10.0/docs/plugins.md#what-a-server-learns-about-the-caller)
+before forwarding a read. It checks the active request again before returning
+the result. Stop, revocation or a different turn discards a late result.
+The guard keeps Linear session metadata out of requests to GitHub. Results
+are limited to inline text, including files up to 96,000 bytes. The plugin
+cannot publish changes.
 
-For private repositories or higher rate limits, give the host a
-[fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
-restricted to that repository. Select **Read-only** for Contents, Issues
-and Pull requests. GitHub includes Metadata automatically. Save only the
-token in `$ANSI_LINEAR_STATE_DIR/github.token` using a secret manager or
-private editor. The file must belong to the runtime user with mode 0600.
-The plugin reads it on each call, so a host process can also rotate a
-short-lived GitHub App installation token there. Never put it in the
-guest, the plugin manifest or the Linear issue.
-
-Only enable this for a team where every allowed requester, reader of the
-resulting Linear threads and the model provider may see repository content.
-The integration uses a shared repository grant. It cannot verify each
-person's GitHub membership. Use a separate installation and journal for a
-different trust boundary.
-
-The [server](../src/ansi_linear/bridge/github.py) checks ansi's caller
-metadata and an active request in the local inbox. It accepts only GETs
-to fixed GitHub API routes under the configured repository. The agent
-can inspect metadata, directories, text files up to 96 KB, commits, issues,
-open PRs and their changed files. It cannot choose a different repository,
-push branches, create PRs, comment or merge. Reads happen during a turn.
-No scheduled job contacts GitHub.
-
-If the host requires an HTTPS proxy, include `HTTPS_PROXY` and any required
-`SSL_CERT_FILE` in the manifest's `mcp.env` list before installation and
-export them in the runtime environment. ansi forwards only declared
-variables. Use a trusted proxy and keep certificate verification enabled.
+The doctor checks discovery. To test access, ask **@ansi Which test in
+GitHub covers an empty packing list? Link to the source.** Follow up with
+**What files does PR #1 change?** For the sample repository expect a link
+to `examples/packing-list/test_packlist.py` and an answer based on the
+PR's changed files.
 
 ## Register the app
 
@@ -271,6 +313,8 @@ Avoid sharing raw journal entries.
   run `ansi-linear uninstall` to revoke the current refresh token and
   disable local delivery. Remove the app in Linear's integrations settings
   and run `ansi plugins remove linear-bridge` in the dedicated profile.
+  If you connected Linear reads, run `ansi plugins disconnect linear`
+  and `ansi plugins remove linear` in that same profile.
   If you connected GitHub, also run `ansi plugins remove linear-github`,
   revoke the GitHub credential and remove its private token file.
   Private history remains on the host.
