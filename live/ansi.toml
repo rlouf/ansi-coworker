@@ -1,3 +1,3 @@
-# The bridge uses a private Unix socket. The public HTTP receiver runs separately.
+# The liaison listener uses a private Unix socket. The HTTP receiver runs separately.
 [sandbox]
 read_only = ["agents/", "skills/", "plugins/", "events/", "ansi.toml", "reference/"]

@@ -16,8 +16,9 @@ Linear in **4 ms** from the same start, rounded to milliseconds. The
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
 
-The [runtime test](../tests/live/test_runtime.py) started the installed
-plugin after the first receipt. It restarted ansi after the first answer
+The [runtime test](../tests/live/test_runtime.py) started
+[`liaison-listener`](../plugins/liaison-listener/plugin.yaml) after the first receipt.
+It restarted ansi after the first answer
 and simulated losing the local record of a successful publish. The replay
 recovered the same event ID without another model turn.
 
@@ -56,7 +57,8 @@ errors and stopped requests withhold results. Both read plugins also pass
 `ansi plugins doctor` in this profile.
 
 The [GitHub tests](../tests/live/test_github.py) hold a scripted turn open
-and call its mounted tools over ansi's 9P interface. A stdio fixture records
+and call [`github-reads`](../plugins/github-reads/plugin.yaml) over ansi's 9P interface.
+A stdio fixture records
 which calls reached the server. Missing credentials, an inactive caller,
 an unexpected repository or unsafe arguments block dispatch. The second
 hook withholds binary or oversized content, provider errors and results

@@ -4,7 +4,7 @@ This guide connects one Linear OAuth app, one test team and one dedicated
 ansi runtime on a Linux host. Linear displays the final `agentActivityCreate`
 response in the session's thread. You can also enable [PR wakeups](#watch-a-pull-request)
 and [project creation](#create-a-linear-project)
-for selected people. The bridge never posts a separate comment, updates
+for selected people. The receiver never posts a separate comment, updates
 the originating issue or executes a delegated code change.
 
 ## Test before installing
@@ -43,18 +43,20 @@ export ANSI_LINEAR_STATE_DIR="$HOME/.local/state/ansi-linear"
 export ANSI_LINEAR_WORKSPACE="$(realpath live)"
 ```
 
-Prepare the workspace once, before starting either process.
+Prepare the workspace once, before starting either process. For an existing
+installation, [remove the previous plugin names](#upgrade-an-existing-installation)
+first.
 
 ```sh
 umask 077
 mkdir -p "$ANSI_LINEAR_STATE_DIR"
 uv sync --locked --extra runtime --extra live
 make prepare-live
-ansi plugins install ./plugins/linear-bridge --no-connect
+(cd live && ansi plugins install ../plugins/liaison-listener --no-connect)
 (cd live && ansi doctor && ansi agents graph)
 ```
 
-The [manifest](../plugins/linear-bridge/plugin.yaml) lives outside `live/`.
+The [liaison-listener manifest](../plugins/liaison-listener/plugin.yaml) lives outside `live/`.
 A workspace copy shadows the trusted installed plugin and prevents
 startup. Install only after reviewing the host command. The listener runs
 only in the directory named by `ANSI_LINEAR_WORKSPACE`. It uses the private
@@ -67,6 +69,23 @@ Keep `live/` disposable and free of credentials. The model still has its
 sandbox shell and scratch space. Do not start the listener in the editable
 exercise workspace.
 
+## Upgrade an existing installation
+
+Stop the runtime and run `(cd live && ansi plugins list)` in its dedicated
+profile. Remove only the previous names you installed from this checkout.
+Installing a new name leaves the old listener registered, and two listeners
+would compete for the same socket.
+
+| Previous plugin | Remove before upgrading | Install from this checkout |
+| --- | --- | --- |
+| `linear-bridge` | `(cd live && ansi plugins remove linear-bridge)` | [`liaison-listener`](#set-up-the-host) |
+| `linear-github` | `(cd live && ansi plugins remove linear-github)` | [`github-reads`](#connect-github) if using GitHub reads |
+
+Run the host setup above, then install the optional GitHub plugin if needed.
+Leave `linear-reads` installed. Keep the same state directory, runtime journal,
+credentials and webhook settings. Existing PR watches are stored in the
+state directory. Verify the installed names before restarting the runtime.
+
 ## Choose data sources
 
 The example works without either MCP connection. A mention, a follow-up
@@ -78,7 +97,7 @@ a verified person and durable retry state.
 For additional context, ansi mounts read tools during a turn. The listener
 never uses these tools to scan for work. Use a dedicated host account
 with a clean `~/.ansi` profile. **Existing plugins named `linear-reads` and
-`linear-github` in that profile are available to the liaison.** Check
+`github-reads` in that profile are available to the liaison.** Check
 `(cd live && ansi plugins list)` before starting. All allowed requesters, readers of the resulting threads
 and the model provider must be allowed to see the connected data. The
 agent uses shared credentials and cannot verify each reader's membership.
@@ -161,24 +180,23 @@ Keep tokens out of the guest, plugin manifest, shell history and issues.
 
 In the terminal that will start `ansi runtime serve`, set the repository
 and token on every start. Skip the first two lines if a secret manager
-already set the token. Install both manifests once and reinstall them
-when upgrading from the Python proxy. The listener now includes the
-repository name in the question and follow-up events.
+already set the token. With `liaison-listener` installed during host setup,
+install `github-reads` once. The listener includes the repository name
+in the question and follow-up events.
 
 ```sh
 GITHUB_PERSONAL_ACCESS_TOKEN=$(cat "$ANSI_LINEAR_STATE_DIR/github.token")
 export GITHUB_PERSONAL_ACCESS_TOKEN
 export ANSI_LINEAR_GITHUB_REPO=rlouf/ansi-linear
-ansi plugins install ./plugins/linear-bridge --no-connect
-ansi plugins install ./plugins/linear-github --no-connect
-(cd live && ansi plugins show linear-github)
-(cd live && ansi plugins doctor linear-github)
+(cd live && ansi plugins install ../plugins/github-reads --no-connect)
+(cd live && ansi plugins show github-reads)
+(cd live && ansi plugins doctor github-reads)
 ```
 
 Check for both `before-call` and `after-call` in the output. The
-[plugin](../plugins/linear-github/plugin.yaml) starts
+[`github-reads` plugin](../plugins/github-reads/plugin.yaml) starts
 `github-mcp-server stdio --read-only --tools …` directly. GitHub supplies
-the schemas and implements the five reads under `/tools/linear-github/`.
+the schemas and implements the five reads under `/tools/github-reads/`.
 The local server receives ansi's caller metadata. The token is available
 to the server and the trusted host policy. **After token rotation, restart
 the runtime and, if PR wakeups are enabled, the receiver with the new
@@ -293,8 +311,8 @@ the watches. Repeat the watch command after re-enabling.
 
 ```caddyfile
 ansi.example.org {
-    @bridge path /oauth/callback /webhooks/linear
-    handle @bridge {
+    @receiver path /oauth/callback /webhooks/linear
+    handle @receiver {
         reverse_proxy 127.0.0.1:8787
     }
     handle {
@@ -433,12 +451,12 @@ Avoid sharing raw journal entries.
 - To disconnect, stop both processes. With the receiver variables loaded,
   run `ansi-linear uninstall` to revoke the current refresh token and
   disable local delivery. Remove the app in Linear's integrations settings
-  and run `ansi plugins remove linear-bridge` in the dedicated profile.
+  and run `(cd live && ansi plugins remove liaison-listener)` in the dedicated profile.
   For Linear reads, run `(cd live && ansi plugins remove linear-reads)`.
   To forget the dedicated reader account as well, run
   `ansi plugins disconnect mcp.linear.app` in the dedicated profile.
   This affects other plugins using that account.
-  If you connected GitHub, also run `ansi plugins remove linear-github`,
+  If you connected GitHub, also run `(cd live && ansi plugins remove github-reads)`,
   revoke the GitHub credential, unset `GITHUB_PERSONAL_ACCESS_TOKEN` and
   remove any private token file.
   Private history remains on the host.

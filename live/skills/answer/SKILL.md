@@ -30,7 +30,7 @@ with exactly `watch PR #42` or `unwatch PR #42`, using the actual number.
 Only the receiver confirms watches. They cover the connected GitHub user's
 conversation comments, inline comments and submitted reviews.
 
-For GitHub questions, read /tools/linear-github/help. Split payload.github_repo
+For GitHub questions, read /tools/github-reads/help. Split payload.github_repo
 into owner and repo at the slash. If the field is absent or the question
 names a different repository, explain the limit. Use get_file_contents for directories
 and source. File text lives in content[].resource.text beside the status

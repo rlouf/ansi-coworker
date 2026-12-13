@@ -131,6 +131,11 @@ class LinearReadTest(RuntimeExample):
         return web.json_response({"jsonrpc": "2.0", "id": msg["id"], "result": result})
 
     async def test_standard_mcp_read_grants(self):
+        listener = json.loads(
+            await self.ansi("plugins", "show", "liaison-listener", "--json")
+        )
+        self.assertEqual(listener["scope"], "global")
+        self.assertEqual(listener["listener"]["command"], ["ansi-linear", "listen"])
         # A personal plugin may coexist in the same profile. Make it usable
         # against the fixture so a stray grant would appear in the model's tools.
         plugins = self.root / "home/.ansi/plugins"
@@ -141,10 +146,8 @@ class LinearReadTest(RuntimeExample):
             "auth:\n  scopes: [read]\ntools:\n  get_issue: read\n"
         )
         self.env.update(mcp_fixture.install(self.root))
-        await self.ansi(
-            "plugins", "install", "../plugins/linear-github", "--no-connect"
-        )
-        for plugin, count in (("linear-reads", len(TOOLS)), ("linear-github", 5)):
+        await self.ansi("plugins", "install", "../plugins/github-reads", "--no-connect")
+        for plugin, count in (("linear-reads", len(TOOLS)), ("github-reads", 5)):
             status = json.loads(await self.ansi("plugins", "doctor", plugin, "--json"))
             self.assertTrue(status["ok"], status)
             self.assertEqual(status["plugins"][0]["enabled_tools"], count)
@@ -153,7 +156,7 @@ class LinearReadTest(RuntimeExample):
         async with self.runtime():
             await self.activity("response", "plugins")
         self.assertIn("(/tools/linear-reads/help)", self.mounted)
-        self.assertIn("(/tools/linear-github/help)", self.mounted)
+        self.assertIn("(/tools/github-reads/help)", self.mounted)
         self.assertNotIn("(/tools/linear/help)", self.mounted)
         self.assertNotIn("save_issue", self.mounted)
         self.assertNotIn("fixture-reader", self.mounted)

@@ -27,7 +27,7 @@ routing: version
 check-hooks: version
 	@set -e; cd live; profile=$$(mktemp -d); trap 'rm -rf "$$profile"' EXIT; \
 	export HOME="$$profile"; \
-	for plugin in linear-reads linear-github; do \
+	for plugin in linear-reads github-reads; do \
 		ansi plugins install "../plugins/$$plugin" --no-connect >/dev/null && \
 		ansi plugins show "$$plugin" --json | \
 		$(PYTHON) -c 'import json, sys; h=json.load(sys.stdin)["hooks"]; sys.exit(not (h["before-call"] and h["after-call"]))' || \
