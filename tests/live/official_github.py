@@ -9,16 +9,13 @@ import unittest
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from fixture import Example, event
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from test_runtime import RuntimeExample
 
 SHA = "a" * 40
 TEXT = "print(42)\n"
-SESSION = "agent/liaison/linear-org-issue"
 
 
-class OfficialGitHubTest(Example):
+class OfficialGitHubTest(RuntimeExample):
     async def github(self, request):
         path = request.match_info["path"]
         if path == "contents/answer.py":
@@ -55,16 +52,13 @@ class OfficialGitHubTest(Example):
         return web.json_response(records[path])
 
     async def test_real_server_on_loopback(self):
-        await self.deliver(event())
-        await self.activity("thought")
-        self.db.execute("UPDATE inbox SET event='evt'")
         app = web.Application()
         app.router.add_get("/api/v3/repos/sample/repo/{path:.*}", self.github)
         api = TestServer(app)
         await api.start_server()
         self.addAsyncCleanup(api.close)
 
-        # Direct only the test child to the fixture. The production guard
+        # Direct only the test child to the fixture. The installed policy
         # never accepts a host or credentials from the calling agent.
         binary = shlex.quote(shutil.which("github-mcp-server"))
         launcher = self.root / "github-mcp-server"
@@ -72,18 +66,11 @@ class OfficialGitHubTest(Example):
             f'#!/bin/sh\nexec {binary} "$@" --gh-host {api.make_url("/")}\n'
         )
         launcher.chmod(0o700)
-        token = self.root / "github.token"
-        token.write_text("test-only")
-        token.chmod(0o600)
-        params = StdioServerParameters(
-            command="ansi-linear-github-guard",
-            env={
-                "HOME": str(self.root),
-                "PATH": f"{self.root}:{os.environ['PATH']}",
-                "ANSI_LINEAR_STATE_DIR": str(self.root),
-                "ANSI_LINEAR_GITHUB_REPO": "sample/repo",
-            },
-        )
+        env = {
+            "PATH": f"{self.root}:{os.environ['PATH']}",
+            "ANSI_LINEAR_GITHUB_REPO": "sample/repo",
+            "GITHUB_PERSONAL_ACCESS_TOKEN": "fixture-only",
+        }
         cases = [
             ("get_file_contents", {"path": "answer.py", "sha": SHA}, "print(42)"),
             ("get_commit", {"sha": SHA}, "Example commit"),
@@ -96,24 +83,10 @@ class OfficialGitHubTest(Example):
                 "answer.py",
             ),
         ]
-        async with stdio_client(params) as io, ClientSession(*io) as client:
-            await client.initialize()
-            tools = (await client.list_tools()).tools
-            self.assertEqual({t.name for t in tools}, {name for name, _, _ in cases})
+        async with self.github_calls(env) as call:
             for name, args, expected in cases:
-                result = await client.call_tool(
-                    name,
-                    {"owner": "sample", "repo": "repo", **args},
-                    meta={
-                        "ansi": {
-                            "agent": "liaison",
-                            "session_id": SESSION,
-                            "root_session_id": SESSION,
-                        }
-                    },
-                )
-                self.assertFalse(result.isError, result)
-                self.assertIn(expected, result.model_dump_json())
+                result = await call(name, {"owner": "sample", "repo": "repo", **args})
+                self.assertIn(expected, str(result))
 
 
 if __name__ == "__main__":

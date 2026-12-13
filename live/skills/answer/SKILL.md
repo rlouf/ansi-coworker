@@ -18,9 +18,9 @@ payload.team_id. Check the team before citing a result. Read only the
 context needed for the request. Do not query for new work or poll for
 replies. The listener handles the conversation.
 
-For GitHub questions, read /tools/linear-github/help. Use the owner and
-repo named in the tool descriptions. If the question names a different
-repository, explain the limit. Use get_file_contents for directories
+For GitHub questions, read /tools/linear-github/help. Split payload.github_repo
+into owner and repo at the slash. If the field is absent or the question
+names a different repository, explain the limit. Use get_file_contents for directories
 and source. File text lives in content[].resource.text beside the status
 message. Use get_commit with a full SHA and issue_read with method get.
 For pull requests use list_pull_requests, then pull_request_read with

@@ -22,16 +22,23 @@ check: version
 routing: version
 	uv run --locked --extra runtime --inexact python tests/routing.py
 
-.PHONY: prepare-live test-live
+.PHONY: prepare-live test-live check-hooks
+
+check-hooks: version
+	@set -e; profile=$$(mktemp -d); trap 'rm -rf "$$profile"' EXIT; \
+	HOME="$$profile" ansi plugins install ./plugins/linear-github --no-connect >/dev/null && \
+	HOME="$$profile" ansi plugins show linear-github --json | \
+	$(PYTHON) -c 'import json, sys; h=json.load(sys.stdin)["hooks"]; sys.exit(not (h["before-call"] and h["after-call"]))' || \
+	{ echo "Build ansi with MCP call hooks as described in docs/runtime.md."; exit 1; }
 
 prepare-live:
 	mkdir -p live/reference
 	cp examples/packing-list/packlist.py examples/packing-list/test_packlist.py examples/packing-list/TASK.md live/reference/
 
-test-live: version prepare-live
-	uv run --locked --extra live --extra runtime --extra github python -m unittest discover -s tests/live -v
+test-live: check-hooks prepare-live
+	uv run --locked --extra live --extra runtime python -m unittest discover -s tests/live -v
 
 .PHONY: test-github
-test-github:
+test-github: check-hooks prepare-live
 	@command -v github-mcp-server >/dev/null || { echo "Install GitHub MCP Server v2.3.0 on PATH first."; exit 1; }
-	uv run --locked --extra live --extra github --inexact python tests/live/official_github.py -v
+	uv run --locked --extra live --extra runtime --inexact python tests/live/official_github.py -v

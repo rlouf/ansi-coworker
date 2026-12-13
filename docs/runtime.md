@@ -1,10 +1,32 @@
 # Run the sample with ansi
 
-Use [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0) and
-[uv](https://docs.astral.sh/uv/). The optional runtime extra pins the Python
-SDK to the same [source revision](https://github.com/rlouf/ansi/tree/bf0b672dbd7e97d542b3a5fd0657f6b655a2a9a1/sdk/python).
-Run commands from the repository root. The first SDK install needs network
-access to the public dependencies.
+Use [uv](https://docs.astral.sh/uv/) and run commands from the repository
+root. The offline exercise and routing checks work with
+[ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
+The first SDK install needs network access to the public dependencies.
+
+## Build ansi with MCP call hooks
+
+GitHub reads, `make test-live` and `make test-github` use the host checks
+in [ansi PR #62](https://github.com/rlouf/ansi/pull/62). Build the same
+revision as the [Python SDK](../pyproject.toml) with Rust 1.91+.
+These commands put both `ansi` and `ansi-runtime` on your current shell's
+`PATH` and leave any system installation intact.
+
+```sh
+ansi_src="$HOME/.local/src/ansi-linear-host"
+git clone https://github.com/rlouf/ansi.git "$ansi_src"
+git -C "$ansi_src" checkout --detach 487cfbd4ca74082a6027f1b5146d9a99099ce718
+(cd "$ansi_src" && cargo build --locked --release --bins)
+export PATH="$ansi_src/target/release:$PATH"
+make check-hooks
+```
+
+In each new runtime or test terminal, repeat the `PATH` export with the same
+source directory. Keep the checkout for [Linux guest setup](https://github.com/rlouf/ansi/blob/487cfbd4ca74082a6027f1b5146d9a99099ce718/crates/shell/LINUX.md).
+The development build and the published release both report `ansi 0.10.0`.
+`make check-hooks` checks the manifest in a temporary profile, without
+connecting to GitHub or changing your plugins.
 
 ## Check the workspace without a model
 

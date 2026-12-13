@@ -35,6 +35,10 @@
         "advice"
       ]
     },
+    "github_repo": {
+      "type": "string",
+      "minLength": 1
+    },
     "can_propose_project": {
       "type": "boolean"
     }

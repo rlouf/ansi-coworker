@@ -9,7 +9,9 @@ the originating issue or executes a delegated code change.
 ## Test before installing
 
 From the checkout, use Python 3.11+, [uv](https://docs.astral.sh/uv/), Make,
-Git and [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
+Git and [ansi with MCP call hooks](runtime.md#build-ansi-with-mcp-call-hooks).
+The full suite exercises the optional GitHub plugin. Linear alone still
+works with [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
 
 ```sh
 make test-live
@@ -51,7 +53,7 @@ ansi plugins install ./plugins/linear-bridge --no-connect
 ```
 
 The [manifest](../plugins/linear-bridge/plugin.yaml) lives outside `live/`.
-In v0.10.0 a workspace copy shadows the trusted installed plugin and prevents
+A workspace copy shadows the trusted installed plugin and prevents
 startup. Install only after reviewing the host command. The listener runs
 only in the directory named by `ANSI_LINEAR_WORKSPACE`. It uses the private
 `ANSI_9P_SOCKET` supplied by ansi. Leave runtime HTTP disabled.
@@ -106,45 +108,56 @@ outside ansi. Disconnecting one OAuth connection leaves the other intact.
 
 ## Connect GitHub
 
+Start with [the pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
 Install the official [GitHub MCP Server v2.3.0](https://github.com/github/github-mcp-server/releases/tag/v2.3.0)
 as `github-mcp-server` on the runtime host's `PATH`. Verify the downloaded
-binary against its published checksum. From the checkout, install the
-optional MCP SDK and check the binary against a local test repository.
+binary against its published checksum. Test the mounted tools against a
+local API fixture before adding credentials.
 
 ```sh
-uv sync --locked --extra runtime --extra live --extra github
 make test-github
 ```
 
 Live GitHub reads require authentication, including reads of public
 repositories. Restrict a [fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
 to one repository with **Read-only** Contents, Issues and Pull requests.
-Use a secret manager or private editor to put only the token in
-`$ANSI_LINEAR_STATE_DIR/github.token` under the runtime user, mode 0600.
-A short-lived GitHub App installation token can also be rotated there.
-Keep tokens out of the guest, plugin manifest and issues.
+Have a secret manager supply `GITHUB_PERSONAL_ACCESS_TOKEN` to the runtime
+process. For a manual start, you can store only the token in a private file
+owned by the runtime user at `$ANSI_LINEAR_STATE_DIR/github.token`, mode 0600.
+Keep tokens out of the guest, plugin manifest, shell history and issues.
 
-In the terminal that will start `ansi runtime serve`, select that same
-repository. Keep the export on every start. When upgrading an earlier
-installation, remove the old `linear-github` plugin in this profile first
-with `ansi plugins remove linear-github`.
+In the terminal that will start `ansi runtime serve`, set the repository
+and token on every start. Skip the first two lines if a secret manager
+already set the token. Install both manifests once and reinstall them
+when upgrading from the Python proxy. The listener now includes the
+repository name in the question and follow-up events.
 
 ```sh
+GITHUB_PERSONAL_ACCESS_TOKEN=$(cat "$ANSI_LINEAR_STATE_DIR/github.token")
+export GITHUB_PERSONAL_ACCESS_TOKEN
 export ANSI_LINEAR_GITHUB_REPO=rlouf/ansi-linear
+ansi plugins install ./plugins/linear-bridge --no-connect
 ansi plugins install ./plugins/linear-github --no-connect
+(cd live && ansi plugins show linear-github)
 (cd live && ansi plugins doctor linear-github)
 ```
 
-The [plugin](../plugins/linear-github/plugin.yaml) exposes five official
-read tools under `/tools/linear-github/`. The [host policy](../src/ansi_linear/bridge/github_guard.py)
-starts `github-mcp-server stdio --read-only --tools …` using the current
-token. GitHub supplies the schemas and implements every API request. The
-policy checks the repository and [trusted ansi caller](https://github.com/rlouf/ansi/blob/v0.10.0/docs/plugins.md#what-a-server-learns-about-the-caller)
-before forwarding a read. It checks the active request again before returning
-the result. Stop, revocation or a different turn discards a late result.
-The guard keeps Linear session metadata out of requests to GitHub. Results
-are limited to inline text, including files up to 96,000 bytes. The plugin
-cannot publish changes.
+Check for both `before-call` and `after-call` in the output. The
+[plugin](../plugins/linear-github/plugin.yaml) starts
+`github-mcp-server stdio --read-only --tools …` directly. GitHub supplies
+the schemas and implements the five reads under `/tools/linear-github/`.
+The local server receives ansi's caller metadata. The token is available
+to the server and the trusted host policy. **After token rotation, restart
+the runtime with the new environment.** The server can stay connected
+across calls.
+
+The [host policy](../src/ansi_linear/bridge/github_policy.py) uses
+[ansi's call hooks](https://github.com/rlouf/ansi/blob/487cfbd4ca74082a6027f1b5146d9a99099ce718/docs/plugins.md#mcp-call-hooks).
+It requires the configured token, the exact repository and an active root
+liaison session. It passes the request ID privately between checks.
+Stop, revocation or a new turn on the same issue discards a late result.
+Errors, binary content, files above 96,000 bytes and responses above
+256,000 bytes are withheld. The plugin cannot publish changes.
 
 The doctor checks discovery. To test access, ask **@ansi Which test in
 GitHub covers an empty packing list? Link to the source.** Follow up with
@@ -316,7 +329,8 @@ Avoid sharing raw journal entries.
   If you connected Linear reads, run `ansi plugins disconnect linear`
   and `ansi plugins remove linear` in that same profile.
   If you connected GitHub, also run `ansi plugins remove linear-github`,
-  revoke the GitHub credential and remove its private token file.
+  revoke the GitHub credential, unset `GITHUB_PERSONAL_ACCESS_TOKEN` and
+  remove any private token file.
   Private history remains on the host.
 
 See [verification notes](verification.md) for a reproducible trace, timing
