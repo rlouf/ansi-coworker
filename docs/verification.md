@@ -2,15 +2,15 @@
 
 ## Recorded local run
 
-`make test-live` ran on Linux with Python 3.12 and ansi v0.10.0. All 28
+`make test-live` ran on Linux with Python 3.12 and ansi v0.10.0. All 31
 tests passed. The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
 shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **6 ms**. The first `thought` reached the stand-in for
-Linear in **6 ms** from the same start, rounded to milliseconds. The
+to HTTP 200 was **4 ms**. The first `thought` reached the stand-in for
+Linear in **4 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
@@ -39,18 +39,26 @@ a failed storage transaction, a failed post, restart before dispatch, an
 early follow-up, a matched wait, an active stop with another thread queued,
 and the same issue ID in a second organization.
 
-## GitHub access
+## MCP reads
 
-The runtime test installs the GitHub plugin in a temporary profile, checks
-all seven read tools with `ansi plugins doctor` and verifies that the
-liaison receives the grant. [Loopback tests](../tests/live/test_github.py)
-cover the API paths, caller identity, active request, token rotation,
-redirects, error handling and attempts to select another repository.
+The [runtime test](../tests/live/test_runtime.py) installs ansi's bundled
+Linear plugin in an empty profile, verifies its endpoint, scope and read
+permissions, then substitutes a local MCP endpoint for the hosted service.
+It checks both plugins with `ansi plugins doctor` and confirms the real
+runtime advertises both tool groups to the liaison. The scripted model
+does not run shell commands.
 
-A separate check ran the stdio command with synthetic active-session
-metadata and no token against the public `rlouf/ansi-linear` repository.
-It read the repository, packing-list source, open PRs, PR #1, changed files
-and a commit. No live private repository or GitHub write was used.
+The [GitHub tests](../tests/live/test_github.py) exercise the policy with
+the MCP SDK and a stdio fixture. They check repository and caller restrictions,
+token rotation, binary content, error redaction, cancellation or a new turn
+during a read and access revocation. A file arrives as an embedded text resource alongside
+the status message. The policy preserves both.
+
+Run `make test-github` with [GitHub MCP Server v2.3.0](https://github.com/github/github-mcp-server/releases/tag/v2.3.0)
+on the host PATH for a separate [contract test](../tests/live/official_github.py).
+It runs the official binary against a loopback GitHub Enterprise API fixture
+with a throwaway token. The check covered file text at a commit, commit details,
+an issue, open PRs, a PR and its changed files. It uses no private repository.
 
 ## Linear project creation
 
@@ -89,6 +97,10 @@ appeared exactly once in the right thread, whether a follow-up used that
 thread, whether the human assignee stayed put on delegation and whether
 issue fields and sample files stayed unchanged for a question.
 
+For live MCP checks, verify the scope of the dedicated [Linear account](linear.md#connect-linear-reads)
+and follow the [GitHub walkthrough](linear.md#connect-github). Confirm the
+assistant can cite file contents and decline access to a second repository.
+
 For an installation that enables project creation, also run the
 [project walkthrough](linear.md#create-a-linear-project) in a disposable
 team. Check the actual selection payload, the app's project permissions,
@@ -101,4 +113,4 @@ source-comment fields, session type, activity type, signal and consistent
 placeholders for the relationships between IDs. Replace every text body.
 Discard headers, signing material, URLs, guidance and the original JSON.
 Treat origin as ambiguous until a reliable distinction is demonstrated.
-Both kinds of creation deliberately remain advice-only in this release.
+Neither trigger alone authorizes a write. Project creation requires a separate decision.

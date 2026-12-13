@@ -1,15 +1,13 @@
 name: linear-github
 version: 1
-description: Read the GitHub repository selected for this Linear installation.
+description: Read one repository through GitHub's official MCP server during an active request.
 mcp:
-  command: ["ansi-linear-github"]
+  command: ["ansi-linear-github-guard"]
   cwd: plugin
   env: [ANSI_LINEAR_GITHUB_REPO, ANSI_LINEAR_STATE_DIR, ANSI_LINEAR_WORKSPACE]
 tools:
-  get_repository: read
-  get_contents: read
+  get_file_contents: read
   get_commit: read
-  get_issue: read
+  issue_read: read
   list_pull_requests: read
-  get_pull_request: read
-  list_pull_request_files: read
+  pull_request_read: read

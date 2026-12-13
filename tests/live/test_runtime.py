@@ -7,6 +7,7 @@ import signal
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import mcp_fixture
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from fixture import (
@@ -36,8 +37,9 @@ class RuntimeTest(Example):
             payload = trigger["payload"]
             self.assertEqual(payload["mode"], "advice")
             self.turns.append(payload["request_id"])
-            if payload["agent_session_id"] == "github":
-                self.mounted = "linear-github" in json.dumps(data["messages"])
+            if payload["agent_session_id"] == "plugins":
+                self.assertEqual(payload["team_id"], "team")
+                self.mounted = json.dumps(data["messages"])
             if payload["agent_session_id"] == "paused":
                 self.running.set()
                 await asyncio.wait_for(self.release.wait(), 6)
@@ -224,21 +226,72 @@ class RuntimeTest(Example):
                 f"\n{request['type']} #{request['cursor']} -> {attempt['type']} #{attempt['cursor']} -> liaison.update #{update['cursor']} -> response ({row['thread']})"
             )
 
-    async def test_github_tools_are_discovered_and_granted_to_liaison(self):
-        self.env["ANSI_LINEAR_GITHUB_REPO"] = "example/project"
+    async def test_standard_mcp_read_grants(self):
+        # Use the actual bundled Linear manifest, substituting only a local
+        # transport for OAuth and the hosted MCP endpoint in this test profile.
+        await self.ansi("plugins", "install", "linear", "--no-connect")
+        spec = json.loads(await self.ansi("plugins", "show", "linear", "--json"))
+        self.assertEqual(spec["mcp"], "https://mcp.linear.app/mcp")
+        self.assertEqual(spec["scopes"], ["read"])
+        self.assertEqual({tool["permission"] for tool in spec["tools"]}, {"read"})
+        names = {tool["tool"] for tool in spec["tools"]}
+        self.assertTrue(
+            {"get_issue", "list_comments", "list_projects", "get_project"} <= names
+        )
+
+        async def linear_mcp(request):
+            msg = await request.json()
+            if "id" not in msg:
+                return web.Response(status=202)
+            if msg["method"] == "initialize":
+                result = {
+                    "protocolVersion": msg["params"]["protocolVersion"],
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "local", "version": "1"},
+                }
+            else:
+                self.assertEqual(msg["method"], "tools/list")
+                result = {
+                    "tools": [
+                        {
+                            "name": name,
+                            "inputSchema": {"type": "object", "properties": {}},
+                        }
+                        for name in sorted(names | {"save_issue"})
+                    ]
+                }
+            return web.json_response(
+                {"jsonrpc": "2.0", "id": msg["id"], "result": result}
+            )
+
+        app = web.Application()
+        app.router.add_post("/mcp", linear_mcp)
+        api = TestServer(app)
+        await api.start_server()
+        self.addAsyncCleanup(api.close)
+        manifest = self.root / "home/.ansi/plugins/linear/plugin.yaml"
+        manifest.write_text(
+            manifest.read_text().replace(
+                "mcp: https://mcp.linear.app/mcp\nauth:\n  scopes: [read]",
+                f"mcp: {api.make_url('/mcp')}\nauth: none",
+            )
+        )
+        self.assertNotIn("https://", manifest.read_text())
+        self.env.update(mcp_fixture.install(self.root))
         await self.ansi(
             "plugins", "install", "../plugins/linear-github", "--no-connect"
         )
-        status = json.loads(
-            await self.ansi("plugins", "doctor", "linear-github", "--json")
-        )
-        self.assertTrue(status["ok"], status)
-        self.assertEqual(status["plugins"][0]["enabled_tools"], 7)
-        await self.deliver(event("github"))
-        await self.activity("thought", "github")
+        for plugin, count in (("linear", len(names)), ("linear-github", 5)):
+            status = json.loads(await self.ansi("plugins", "doctor", plugin, "--json"))
+            self.assertTrue(status["ok"], status)
+            self.assertEqual(status["plugins"][0]["enabled_tools"], count)
+        await self.deliver(event("plugins"))
+        await self.activity("thought", "plugins")
         async with self.runtime():
-            await self.activity("response", "github")
-        self.assertTrue(self.mounted)
+            await self.activity("response", "plugins")
+        self.assertIn("(/tools/linear/help)", self.mounted)
+        self.assertIn("(/tools/linear-github/help)", self.mounted)
+        self.assertNotIn("save_issue", self.mounted)
 
     async def test_early_prompt_waits_for_create(self):
         await self.deliver(event(prompt="early"))
