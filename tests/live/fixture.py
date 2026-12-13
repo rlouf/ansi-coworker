@@ -9,6 +9,7 @@ import secrets
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -21,6 +22,16 @@ from ansi_linear.bridge import linear, server, state
 
 QUESTION = "What does packlist print with no arguments?"
 FOLLOWUP = "Does that include a newline?"
+PROJECT_REQUEST = "Create a Linear project for a JSON export."
+PROJECT = {"name": "Packing list export", "summary": "Add an opt-in JSON format."}
+OVERVIEW = "## Goal\nKeep text output unchanged.\n\n## Success criteria\nTest empty lists and Unicode."
+
+
+def reply(body, activity="decision", thread="thread", actor="human"):
+    data = event(thread, prompt=activity)
+    data["agentActivity"]["userId"] = actor
+    data["agentActivity"]["content"]["body"] = body
+    return data
 
 
 def event(thread="thread", issue="issue", prompt=None):
@@ -75,6 +86,11 @@ class Example(unittest.IsolatedAsyncioTestCase):
         self.received = asyncio.Queue()
         self.calls = []
         self.fail_once = False
+        self.project_inputs = []
+        self.projects = {}
+        self.lookups = []
+        self.lose_create_response = False
+        self.deny_create = False
         self.team = "team"
         self.org = "org"
         api = web.Application()
@@ -89,6 +105,15 @@ class Example(unittest.IsolatedAsyncioTestCase):
         )
         await self.start_receiver()
         self.install_params = await self.install()
+
+    async def enable_projects(self):
+        await self.client.close()
+        self.config = replace(
+            self.config,
+            actors=frozenset({"human", "other", "reader"}),
+            project_creators=frozenset({"human", "other"}),
+        )
+        await self.start_receiver()
 
     async def start_receiver(self):
         app = server.application(self.root, self.db, self.config)
@@ -135,6 +160,26 @@ class Example(unittest.IsolatedAsyncioTestCase):
                     }
                 }
             )
+        if data["query"].startswith("mutation CreateProject"):
+            self.assertIn("projectCreate(input: $input)", data["query"])
+            values = data["variables"]["input"]
+            self.project_inputs.append(values)
+            if self.deny_create:
+                raise web.HTTPForbidden()
+            project = {
+                "id": values["id"],
+                "url": "https://linear.app/example/project/exports-abcdef123456",
+            }
+            self.projects[values["id"]] = project
+            if self.lose_create_response:
+                raise web.HTTPServiceUnavailable()
+            return web.json_response(
+                {"data": {"projectCreate": {"project": project, "success": True}}}
+            )
+        if data["query"].startswith("query ProjectById"):
+            key = data["variables"]["id"]
+            self.lookups.append(key)
+            return web.json_response({"data": {"project": self.projects.get(key)}})
         self.assertIn("agentActivityCreate(", data["query"])
         self.assertNotIn("commentCreate", data["query"])
         post = data["variables"]["input"]

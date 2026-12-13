@@ -36,6 +36,12 @@ CREATE TABLE IF NOT EXISTS outbox (
     tries INTEGER DEFAULT 0, due REAL NOT NULL, sent REAL,
     UNIQUE(request, kind)
 );
+CREATE TABLE IF NOT EXISTS project_drafts (
+    request TEXT PRIMARY KEY REFERENCES inbox,
+    status TEXT NOT NULL DEFAULT 'eligible',
+    id TEXT UNIQUE, code TEXT UNIQUE, name TEXT, summary TEXT, overview TEXT,
+    decision TEXT UNIQUE REFERENCES inbox, url TEXT
+);
 CREATE TABLE IF NOT EXISTS checkpoint (singleton INTEGER PRIMARY KEY CHECK(singleton=1), seq INTEGER NOT NULL);
 INSERT OR IGNORE INTO checkpoint VALUES(1,0);
 CREATE INDEX IF NOT EXISTS pending_requests ON inbox(event) WHERE event IS NULL;

@@ -8,7 +8,7 @@ from contextlib import closing, suppress
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from . import state
+from . import projects, state
 from .linear import Config, Failure, Linear, authorize
 from .webhooks import accept, verify
 
@@ -36,11 +36,26 @@ async def dispatch(linear, sock):
             if row is None or row["due"] > time.time():
                 await state.wait(sock, row["due"] - time.time() if row else None)
                 continue
+            project = row["kind"] == "project.create"
             try:
-                remote = await linear.send(row)
-            except Failure:
+                if project:
+                    await projects.execute(linear, row)
+                    continue
+                signal = (
+                    projects.selection(db, row["request"])
+                    if row["kind"] == "elicitation"
+                    else {}
+                )
+                remote = await linear.send(row, **signal)
+            except Failure as err:
+                if project:
+                    if err.status in (400, 403, 404) or row["tries"] >= 3:
+                        projects.finish(db, row)
+                        continue
+                    if err.status == 401:
+                        db.execute("UPDATE installation SET expires=0")
                 logger.warning(
-                    "Activity delivery failed. Retrying with the same operation ID."
+                    "Linear delivery failed. Retrying with the same operation ID."
                 )
                 db.execute(
                     "UPDATE outbox SET tries=tries+1,due=? WHERE id=?",

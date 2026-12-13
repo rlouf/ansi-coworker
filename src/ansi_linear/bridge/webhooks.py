@@ -8,6 +8,7 @@ import time
 
 from aiohttp import web
 
+from . import projects
 from .state import disable, enqueue, transaction
 
 
@@ -145,8 +146,9 @@ def record(db, config, app, event):
                         VALUES (?,?,?,'advice',?,?,?)""",
         (key, thread, actor, body, activity, time.time()),
     ).rowcount
-    if inserted and created:
+    if not inserted:
+        return
+    projects.receive(db, config, key, thread, actor, body, created)
+    if created:
         db.execute("UPDATE threads SET started=1 WHERE thread=?", (thread,))
-        enqueue(
-            db, key, "thought", "I’ll check the packing-list example and reply here."
-        )
+        enqueue(db, key, "thought", "I’ll review the request and reply here.")

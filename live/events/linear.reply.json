@@ -34,6 +34,9 @@
       "enum": [
         "advice"
       ]
+    },
+    "can_propose_project": {
+      "type": "boolean"
     }
   },
   "required": [

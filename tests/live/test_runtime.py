@@ -9,7 +9,16 @@ from pathlib import Path
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from fixture import FOLLOWUP, QUESTION, Example, event
+from fixture import (
+    FOLLOWUP,
+    OVERVIEW,
+    PROJECT,
+    PROJECT_REQUEST,
+    QUESTION,
+    Example,
+    event,
+    reply,
+)
 
 from ansi_linear.bridge.listener import NEXT
 
@@ -36,8 +45,13 @@ class RuntimeTest(Example):
                 QUESTION: "No output. The loop in main runs zero times.",
                 FOLLOWUP: "No, there is no newline.",
                 "What if I ask in another thread?": "This is the second thread.",
+                PROJECT_REQUEST: OVERVIEW,
             }[payload["body"]]
-            text = json.dumps({"body": body})
+            answer = {"body": body}
+            if payload["body"] == PROJECT_REQUEST:
+                self.assertTrue(payload["can_propose_project"])
+                answer["project"] = PROJECT
+            text = json.dumps(answer)
         chunk = {
             "id": "local",
             "object": "chat.completion.chunk",
@@ -117,6 +131,42 @@ class RuntimeTest(Example):
                     process.kill()
                     await process.wait()
                     raise
+
+    async def test_create_project_from_an_approved_draft(self):
+        await self.enable_projects()
+        await self.deliver(dict(event(), promptContext=PROJECT_REQUEST))
+        await self.activity("thought")
+        async with self.runtime():
+            draft, _, _ = await self.activity("elicitation")
+            self.assertIn(PROJECT["name"], draft)
+            self.assertIn(PROJECT["summary"], draft)
+            self.assertIn(OVERVIEW, draft)
+            self.assertFalse(self.project_inputs)
+            preview = self.calls[-1]
+            self.assertEqual(preview["signal"], "select")
+            create, cancel = preview["signalMetadata"]["options"]
+            self.assertEqual(
+                (create["label"], cancel["label"]), ("Create project", "Cancel")
+            )
+            self.assertIn(create["value"], draft)
+            await self.deliver(reply(create["value"]))
+            body, _, _ = await self.activity("response")
+            self.assertEqual(len(self.project_inputs), 1)
+            project = self.project_inputs[0]
+            self.assertEqual(
+                project,
+                {
+                    "name": PROJECT["name"],
+                    "description": PROJECT["summary"],
+                    "content": OVERVIEW,
+                    "teamIds": ["team"],
+                    "leadId": "human",
+                    "id": project["id"],
+                },
+            )
+            self.assertIn(self.projects[project["id"]]["url"], body)
+            self.assertEqual(self.turns, ["session:thread"])
+            self.assertIsNone(self.db.execute(NEXT).fetchone())
 
     async def test_real_listener_restart_followup_and_destination(self):
         await self.deliver(event())

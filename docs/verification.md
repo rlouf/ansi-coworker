@@ -2,7 +2,7 @@
 
 ## Recorded local run
 
-`make test-live` ran on Linux with Python 3.12 and ansi v0.10.0. All 19
+`make test-live` ran on Linux with Python 3.12 and ansi v0.10.0. All 28
 tests passed. The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
 shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
@@ -52,6 +52,20 @@ metadata and no token against the public `rlouf/ansi-linear` repository.
 It read the repository, packing-list source, open PRs, PR #1, changed files
 and a commit. No live private repository or GitHub write was used.
 
+## Linear project creation
+
+The installed listener accepted a structured project draft from the scripted
+model. The host displayed an elicitation with **Create project** and
+**Cancel**. A signed selection triggered a single `projectCreate` at the
+local GraphQL endpoint. The team came from the installation and the lead
+from the requester. The reply used the URL returned by that endpoint.
+
+[Project tests](../tests/live/test_projects.py) cover disabled access,
+invalid fields, actor and thread mismatches, cancellation, stale choices,
+Stop, access removal, replay and provider errors. When the test server
+saved a project and lost the response, the writer found it by UUID and
+delivered the original link. These tests never create a live project.
+
 ## Live verification still needed
 
 Run the [test-team walkthrough](linear.md#ask-and-follow-up) with an
@@ -74,6 +88,11 @@ Record whether the first receipt met both limits, whether the response
 appeared exactly once in the right thread, whether a follow-up used that
 thread, whether the human assignee stayed put on delegation and whether
 issue fields and sample files stayed unchanged for a question.
+
+For an installation that enables project creation, also run the
+[project walkthrough](linear.md#create-a-linear-project) in a disposable
+team. Check the actual selection payload, the app's project permissions,
+the returned URL, team and lead. Test Cancel before approving a draft.
 
 For a sanitized comparison, observe an independent mention and a delegation
 on the same disposable issue, then a prompted reply and a stop. In a private

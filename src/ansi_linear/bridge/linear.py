@@ -32,6 +32,7 @@ class Config:
     redirect: str
     team: str
     actors: frozenset[str]
+    project_creators: frozenset[str] = frozenset()
 
     @classmethod
     def load(cls):
@@ -57,6 +58,15 @@ class Config:
         actors = frozenset(item.strip() for item in setting("ACTOR_IDS").split(","))
         if "" in actors:
             raise ValueError("list the allowed Linear user IDs in LINEAR_ACTOR_IDS")
+        creators = frozenset(
+            item.strip()
+            for item in os.getenv("LINEAR_PROJECT_CREATOR_IDS", "").split(",")
+            if item.strip()
+        )
+        if not creators <= actors:
+            raise ValueError(
+                "LINEAR_PROJECT_CREATOR_IDS must be a subset of LINEAR_ACTOR_IDS"
+            )
         return cls(
             setting("CLIENT_ID"),
             setting("CLIENT_SECRET"),
@@ -64,6 +74,7 @@ class Config:
             redirect,
             setting("TEAM_ID"),
             actors,
+            creators,
         )
 
 
@@ -127,11 +138,17 @@ class Linear:
                         extension = (
                             error.get("extensions") if isinstance(error, dict) else None
                         )
-                        if isinstance(extension, dict) and extension.get("code") in (
-                            "UNAUTHENTICATED",
-                            "AUTHENTICATION_ERROR",
-                        ):
+                        if not isinstance(extension, dict):
+                            continue
+                        code = extension.get("code")
+                        if code in ("UNAUTHENTICATED", "AUTHENTICATION_ERROR"):
                             raise Failure(401)
+                        if code in ("ENTITY_NOT_FOUND", "NOT_FOUND"):
+                            raise Failure(404)
+                        if code == "FORBIDDEN":
+                            raise Failure(403)
+                        if code == "BAD_USER_INPUT":
+                            raise Failure(400)
                     raise Failure()
                 return result
         except (ClientError, TimeoutError, ValueError):
@@ -230,7 +247,7 @@ class Linear:
                 raise Failure()
             return pair[0]
 
-    async def send(self, row):
+    async def send(self, row, **signal):
         access = await self.access()
         if not self.db.execute(
             "SELECT 1 FROM threads WHERE thread=? AND stopped=0", (row["thread"],)
@@ -244,6 +261,7 @@ class Linear:
                     "id": row["id"],
                     "agentSessionId": row["thread"],
                     "content": {"type": row["kind"], "body": row["body"]},
+                    **signal,
                 },
             )
         except Failure as err:

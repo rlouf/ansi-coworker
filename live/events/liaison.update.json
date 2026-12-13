@@ -2,7 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
-    "body": {"type": "string", "minLength": 1, "maxLength": 8000}
+    "body": {"type": "string", "minLength": 1, "maxLength": 8000},
+    "project": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 100},
+        "summary": {"type": "string", "minLength": 1, "maxLength": 240}
+      },
+      "required": ["name", "summary"],
+      "additionalProperties": false
+    }
   },
   "required": ["body"],
   "additionalProperties": false
