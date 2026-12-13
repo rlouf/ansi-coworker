@@ -27,6 +27,8 @@ class RuntimeTest(Example):
             payload = trigger["payload"]
             self.assertEqual(payload["mode"], "advice")
             self.turns.append(payload["request_id"])
+            if payload["agent_session_id"] == "github":
+                self.mounted = "linear-github" in json.dumps(data["messages"])
             if payload["agent_session_id"] == "paused":
                 self.running.set()
                 await asyncio.wait_for(self.release.wait(), 6)
@@ -171,6 +173,22 @@ class RuntimeTest(Example):
             print(
                 f"\n{request['type']} #{request['cursor']} -> {attempt['type']} #{attempt['cursor']} -> liaison.update #{update['cursor']} -> response ({row['thread']})"
             )
+
+    async def test_github_tools_are_discovered_and_granted_to_liaison(self):
+        self.env["ANSI_LINEAR_GITHUB_REPO"] = "example/project"
+        await self.ansi(
+            "plugins", "install", "../plugins/linear-github", "--no-connect"
+        )
+        status = json.loads(
+            await self.ansi("plugins", "doctor", "linear-github", "--json")
+        )
+        self.assertTrue(status["ok"], status)
+        self.assertEqual(status["plugins"][0]["enabled_tools"], 7)
+        await self.deliver(event("github"))
+        await self.activity("thought", "github")
+        async with self.runtime():
+            await self.activity("response", "github")
+        self.assertTrue(self.mounted)
 
     async def test_early_prompt_waits_for_create(self):
         await self.deliver(event(prompt="early"))

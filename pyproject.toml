@@ -22,3 +22,4 @@ live = [
 
 [project.scripts]
 ansi-linear = "ansi_linear.__main__:main"
+ansi-linear-github = "ansi_linear.bridge.github:main"

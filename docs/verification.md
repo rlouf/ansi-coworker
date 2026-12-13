@@ -2,7 +2,7 @@
 
 ## Recorded local run
 
-`make test-live` ran on Linux with Python 3.12 and ansi v0.10.0. All 13
+`make test-live` ran on Linux with Python 3.12 and ansi v0.10.0. All 19
 tests passed. The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
 shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
@@ -38,6 +38,19 @@ uninstall, tampered and stale events, wrong identity, duplicate deliveries,
 a failed storage transaction, a failed post, restart before dispatch, an
 early follow-up, a matched wait, an active stop with another thread queued,
 and the same issue ID in a second organization.
+
+## GitHub access
+
+The runtime test installs the GitHub plugin in a temporary profile, checks
+all seven read tools with `ansi plugins doctor` and verifies that the
+liaison receives the grant. [Loopback tests](../tests/live/test_github.py)
+cover the API paths, caller identity, active request, token rotation,
+redirects, error handling and attempts to select another repository.
+
+A separate check ran the stdio command with synthetic active-session
+metadata and no token against the public `rlouf/ansi-linear` repository.
+It read the repository, packing-list source, open PRs, PR #1, changed files
+and a commit. No live private repository or GitHub write was used.
 
 ## Live verification still needed
 

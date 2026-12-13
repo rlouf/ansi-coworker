@@ -9,6 +9,7 @@ so you can verify the answer yourself.
 | Try it | What happens |
 | --- | --- |
 | [Connect a test team](docs/linear.md) | Install an app with its own icon and identity. Signed webhooks wake ansi. The agent answers in the original thread with read-only access to the sample. |
+| [Connect GitHub](docs/linear.md#connect-github) | Ask the agent to inspect source, commits, issues and pull requests in one configured repository. The public example needs no GitHub token. |
 | [Test the bridge locally](docs/linear.md#test-before-installing) | Run `make test-live` with the real ansi listener, a scripted model and a local stand-in for Linear. |
 | [Try it offline](#try-it-offline) | Simulate a question, a delegated change and a later reply using just Python and Make. |
 

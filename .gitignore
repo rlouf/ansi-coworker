@@ -17,6 +17,7 @@ config/local.toml
 *.db-*
 *.pem
 *.key
+*.token
 *.sock
 workspace/packing-list/
 
