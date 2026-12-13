@@ -2,9 +2,13 @@ name: linear-github
 version: 1
 description: Read one repository through GitHub's official MCP server during an active request.
 mcp:
-  command: ["ansi-linear-github-guard"]
+  command: [github-mcp-server, stdio, --read-only, --tools, "get_file_contents,get_commit,issue_read,list_pull_requests,pull_request_read"]
   cwd: plugin
-  env: [ANSI_LINEAR_GITHUB_REPO, ANSI_LINEAR_STATE_DIR, ANSI_LINEAR_WORKSPACE]
+  env: [GITHUB_PERSONAL_ACCESS_TOKEN]
+hooks:
+  before-call: ansi-linear-github-policy
+  after-call: ansi-linear-github-policy
+  env: [ANSI_LINEAR_GITHUB_REPO, ANSI_LINEAR_STATE_DIR, ANSI_LINEAR_WORKSPACE, GITHUB_PERSONAL_ACCESS_TOKEN]
 tools:
   get_file_contents: read
   get_commit: read

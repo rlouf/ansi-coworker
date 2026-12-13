@@ -26,7 +26,7 @@ from ansi_linear.bridge.listener import NEXT
 WORKSPACE = Path(__file__).resolve().parents[2] / "live"
 
 
-class RuntimeTest(Example):
+class RuntimeExample(Example):
     async def model(self, request):
         data = await request.json()
         content = data["messages"][-1]["content"]
@@ -39,10 +39,11 @@ class RuntimeTest(Example):
             self.turns.append(payload["request_id"])
             if payload["agent_session_id"] == "plugins":
                 self.assertEqual(payload["team_id"], "team")
+                self.assertEqual(payload["github_repo"], "sample/repo")
                 self.mounted = json.dumps(data["messages"])
             if payload["agent_session_id"] == "paused":
                 self.running.set()
-                await asyncio.wait_for(self.release.wait(), 6)
+                await asyncio.wait_for(self.release.wait(), 25)
             body = {
                 QUESTION: "No output. The loop in main runs zero times.",
                 FOLLOWUP: "No, there is no newline.",
@@ -134,6 +135,61 @@ class RuntimeTest(Example):
                     await process.wait()
                     raise
 
+    @asynccontextmanager
+    async def github_calls(self, env):
+        """Hold one scripted turn open and use its real mounted tool actions."""
+        from ansi import Runtime
+
+        self.env.update(env)
+        await self.ansi(
+            "plugins", "install", "../plugins/linear-github", "--no-connect"
+        )
+        self.running, self.release = asyncio.Event(), asyncio.Event()
+        await self.deliver(event("paused"))
+        await self.activity("thought", "paused")
+        async with self.runtime():
+            try:
+                await asyncio.wait_for(self.running.wait(), 10)
+                status = json.loads(await self.ansi("runtime", "status", "--json"))
+                async with Runtime.connect("unix://" + status["socket"]) as runtime:
+                    ns = runtime.namespace
+                    # This isolated runtime has exactly one actor. Use the same
+                    # 9P actions as the guest while shell execution is disabled.
+                    (actor,) = [
+                        name for name in await ns.list("") if name.startswith("p-")
+                    ]
+                    base = f"{actor}/.actions/linear-github"
+                    self.assertEqual(
+                        set(await ns.list(base)),
+                        {
+                            "get_file_contents",
+                            "get_commit",
+                            "issue_read",
+                            "list_pull_requests",
+                            "pull_request_read",
+                        },
+                    )
+
+                    async def call(name, arguments):
+                        async with asyncio.timeout(10):
+                            receipt = json.loads(
+                                await ns.call(
+                                    f"{base}/{name}/call", {"input": arguments}
+                                )
+                            )
+                            self.assertTrue(receipt["ok"], receipt)
+                            return json.loads(
+                                await ns.read(
+                                    actor + receipt["resource_path"] + "/result"
+                                )
+                            )
+
+                    yield call
+            finally:
+                self.release.set()
+
+
+class RuntimeTest(RuntimeExample):
     async def test_create_project_from_an_approved_draft(self):
         await self.enable_projects()
         await self.deliver(dict(event(), promptContext=PROJECT_REQUEST))

@@ -2,14 +2,15 @@
 
 ## Recorded local run
 
-`make test-live` ran on Linux with Python 3.12 and ansi v0.10.0. All 31
+`make test-live` ran on Linux with Python 3.12 and the
+[pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks). All 32
 tests passed. The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
 shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **4 ms**. The first `thought` reached the stand-in for
+to HTTP 200 was **3 ms**. The first `thought` reached the stand-in for
 Linear in **4 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
@@ -48,16 +49,19 @@ It checks both plugins with `ansi plugins doctor` and confirms the real
 runtime advertises both tool groups to the liaison. The scripted model
 does not run shell commands.
 
-The [GitHub tests](../tests/live/test_github.py) exercise the policy with
-the MCP SDK and a stdio fixture. They check repository and caller restrictions,
-token rotation, binary content, error redaction, cancellation or a new turn
-during a read and access revocation. A file arrives as an embedded text resource alongside
-the status message. The policy preserves both.
+The [GitHub tests](../tests/live/test_github.py) hold a scripted turn open
+and call its mounted tools over ansi's 9P interface. A stdio fixture records
+which calls reached the server. Missing credentials, an inactive caller,
+an unexpected repository or unsafe arguments block dispatch. The second
+hook withholds binary or oversized content, provider errors and results
+from a stopped or superseded request. An allowed file arrives as an
+embedded text resource alongside the status message.
 
 Run `make test-github` with [GitHub MCP Server v2.3.0](https://github.com/github/github-mcp-server/releases/tag/v2.3.0)
 on the host PATH for a separate [contract test](../tests/live/official_github.py).
-It runs the official binary against a loopback GitHub Enterprise API fixture
-with a throwaway token. The check covered file text at a commit, commit details,
+It runs the official binary through the same mounted actions and both host
+hooks, with a loopback GitHub Enterprise API fixture and a throwaway token.
+The check covered file text at a commit, commit details,
 an issue, open PRs, a PR and its changed files. It uses no private repository.
 
 ## Linear project creation

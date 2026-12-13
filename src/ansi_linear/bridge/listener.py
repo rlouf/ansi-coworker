@@ -41,6 +41,8 @@ async def publish(db, runtime, row):
         "mode": row["mode"],
         "can_propose_project": bool(row["can_propose_project"]),
     }
+    if repo := os.getenv("ANSI_LINEAR_GITHUB_REPO"):
+        payload["github_repo"] = repo
     if row["activity"]:
         payload["activity_id"] = row["activity"]
     receipt = await runtime.publish(

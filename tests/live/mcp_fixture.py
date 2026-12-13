@@ -14,13 +14,11 @@ def install(root):
     binary = root / "github-mcp-server"
     shutil.copyfile(__file__, binary)
     binary.chmod(0o700)
-    token = root / "github.token"
-    token.write_text("test-only")
-    token.chmod(0o600)
     return {
         "PATH": f"{root}:{os.environ['PATH']}",
         "ANSI_LINEAR_STATE_DIR": str(root),
         "ANSI_LINEAR_GITHUB_REPO": "sample/repo",
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "fixture-only",
     }
 
 
@@ -55,7 +53,8 @@ def respond(message):
     assert method == "tools/call"
     root = Path(__file__).parent
     params = message["params"]
-    assert "ansi" not in params.get("_meta", {})
+    assert params["_meta"]["ansi"]["agent"] == "liaison"
+    assert "ANSI_LINEAR_STATE_DIR" not in os.environ
     digest = hashlib.sha256(
         os.environ["GITHUB_PERSONAL_ACCESS_TOKEN"].encode()
     ).hexdigest()
@@ -79,6 +78,10 @@ def respond(message):
     resource = {"uri": "repo://sample/repo/hello.py", "text": "print('hello')"}
     if path == "binary":
         resource = {"uri": "repo://sample/repo/blob", "blob": "AA=="}
+    if path == "large-file":
+        resource["text"] = "oversized" + "é" * 48_000
+    if path == "large-result":
+        return {"content": [{"type": "text", "text": "oversized" + "x" * 256_000}]}
     return {
         "content": [
             {"type": "text", "text": "file downloaded"},

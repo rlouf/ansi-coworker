@@ -21,6 +21,10 @@ are optional and read-only. Only the receiver can create a project after
 the requester approves the draft. The offline exercise runs in a separate
 workspace and never connects to Linear.
 
+For GitHub and the live integration tests, [build the pinned ansi revision](docs/runtime.md#build-ansi-with-mcp-call-hooks).
+It includes [ansi PR #62](https://github.com/rlouf/ansi/pull/62). The
+published v0.10.0 release works for the offline exercise and routing checks.
+
 ## Try it offline
 
 With Python 3.11+ and Make, run the following from the checkout.

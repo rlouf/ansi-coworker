@@ -12,10 +12,9 @@ license = "Apache-2.0"
 dependencies = []
 
 [project.optional-dependencies]
-github = ["mcp>=1.30,<2"]
-# The SDK has its own version. Pin the source to the same commit as ansi v0.10.0.
+# Use the same revision as the host with MCP call hooks in docs/runtime.md.
 runtime = [
-  "ansi-runtime @ git+https://github.com/rlouf/ansi.git@bf0b672dbd7e97d542b3a5fd0657f6b655a2a9a1#subdirectory=sdk/python",
+  "ansi-runtime @ git+https://github.com/rlouf/ansi.git@487cfbd4ca74082a6027f1b5146d9a99099ce718#subdirectory=sdk/python",
 ]
 live = [
   "aiohttp>=3.12,<4",
@@ -23,4 +22,4 @@ live = [
 
 [project.scripts]
 ansi-linear = "ansi_linear.__main__:main"
-ansi-linear-github-guard = "ansi_linear.bridge.github_guard:main"
+ansi-linear-github-policy = "ansi_linear.bridge.github_policy:main"

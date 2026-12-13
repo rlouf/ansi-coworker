@@ -4,4 +4,4 @@ description: Route verified Linear prompts and collect committed answers.
 listener:
   command: ["ansi-linear", "listen"]
   http: false
-  env: ["ANSI_LINEAR_STATE_DIR", "ANSI_LINEAR_WORKSPACE"]
+  env: ["ANSI_LINEAR_STATE_DIR", "ANSI_LINEAR_WORKSPACE", "ANSI_LINEAR_GITHUB_REPO"]
