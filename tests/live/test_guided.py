@@ -154,7 +154,7 @@ class FirstUse(unittest.TestCase):
         ):
             routing.choose(self.services, None)
         self.assertFalse(install.called)
-        self.assertFalse(self.services.started)
+        self.assertFalse(self.services.children)
 
     def test_new_url_replaces_expired_tunnel_and_only_owned_process_stops(self):
         # Behave like the local Quick Tunnel metadata endpoint. Never contact Cloudflare.
@@ -205,6 +205,27 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             guided.setup(self.target, guided.SimpleNamespace(command="setup"))
         check.assert_called_once_with(ROOT / "live")
         self.assertFalse(self.services.running("tunnel"))
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux process ownership")
+    def test_immediate_rollback_does_not_depend_on_proc_environ(self):
+        self.services.launch("tunnel", ["sleep", "100"], {}, self.home)
+        child = self.services.children["tunnel"]
+        record = self.services.record("tunnel")
+        original = record.read_text()
+        other = managed.Services(self.target)
+        with patch.object(Path, "read_bytes", return_value=b""):
+            self.assertFalse(other.running("tunnel"))
+            try:
+                wizard.save(
+                    record, json.dumps({"pid": child.process.pid, "instance": "wrong"})
+                )
+                self.assertFalse(self.services.running("tunnel"))
+            finally:
+                wizard.save(record, original)
+            self.assertTrue(self.services.running("tunnel"))
+            self.services.rollback()
+        self.assertIsNotNone(child.process.poll())
+        self.assertFalse(record.exists())
 
     def test_workspace_failure_preserves_answers_and_precedes_a_new_tunnel(self):
         target = self.target
@@ -451,7 +472,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         wizard.save(self.target.receiver, wizard.render("", settings))
         self.services.receiver()
         self.services.receiver()
-        self.assertEqual(self.services.started, ["receiver"])
+        self.assertEqual(list(self.services.children), ["receiver"])
 
         async def probe():
             connector = UnixConnector(path=str(self.target.state / name))

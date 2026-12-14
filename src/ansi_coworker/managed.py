@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import funnel, host, mac_service, routing, ui, wizard
@@ -58,14 +59,31 @@ def authorized(db):
     )
 
 
+@dataclass(frozen=True)
+class Child:
+    process: subprocess.Popen
+    instance: str
+
+
 class Services:
     def __init__(self, target):
         self.target = target
-        self.started = []
         self.children = {}
 
     def record(self, role):
         return self.target.state / (role + ".process")
+
+    def matches(self, role, pid, instance):
+        # Linux can expose an empty /proc/PID/environ just after exec.
+        # For a direct child we already have its launch nonce and live handle.
+        if child := self.children.get(role):
+            return (
+                child.instance == instance
+                and child.process.pid == pid
+                and child.process.poll() is None
+            )
+        marker = ("ANSI_LINEAR_INSTANCE=" + instance).encode()
+        return marker in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
 
     @contextmanager
     def owned(self, role):
@@ -83,10 +101,7 @@ class Services:
                     else:
                         pid = int(data["pid"])
                         fd = os.pidfd_open(pid)
-                        marker = ("ANSI_LINEAR_INSTANCE=" + data["instance"]).encode()
-                        if marker not in Path(
-                            f"/proc/{pid}/environ"
-                        ).read_bytes().split(b"\0"):
+                        if not self.matches(role, pid, data["instance"]):
                             os.close(fd)
                             fd = None
                 except (KeyError, TypeError, ValueError, OverflowError):
@@ -138,7 +153,7 @@ class Services:
                 ui.ok(f"Stopped {role}.")
         self.record(role).unlink(missing_ok=True)
         if child := self.children.pop(role, None):
-            child.wait(timeout=3)
+            child.process.wait(timeout=3)
 
     def launch(self, role, args, env, cwd):
         require(not self.running(role), f"{role} already running.")
@@ -163,15 +178,14 @@ class Services:
                     self.target.receiver.read_bytes()
                 ).hexdigest()
             wizard.save(self.record(role), json.dumps(data))
-            self.started.append(role)
-            self.children[role] = process
+            self.children[role] = Child(process, marker)
         except BaseException:
             process.terminate()
             process.wait()
             raise
 
     def rollback(self):
-        for role in reversed(self.started):
+        for role in reversed(tuple(self.children)):
             self.stop(role)
 
     def receiver(self):
