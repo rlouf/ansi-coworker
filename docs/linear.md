@@ -1,5 +1,8 @@
 # Get a real answer in Linear
 
+For a first installation, follow [the quickstart](quickstart.md). This
+reference covers additional permissions, configuration and recovery.
+
 This guide connects one Linear OAuth app, one test team and one dedicated
 ansi runtime on a Linux host. Linear displays the final `agentActivityCreate`
 response in the session's thread. You can also enable [delegated board
@@ -211,7 +214,7 @@ in the question and follow-up events.
 ```sh
 GITHUB_PERSONAL_ACCESS_TOKEN=$(cat "$ANSI_LINEAR_STATE_DIR/github.token")
 export GITHUB_PERSONAL_ACCESS_TOKEN
-export ANSI_LINEAR_GITHUB_REPO=rlouf/ansi-linear
+export ANSI_LINEAR_GITHUB_REPO=owner/disposable-repo
 (cd live && ansi plugins install ../plugins/github-reads --no-connect)
 (cd live && ansi plugins show github-reads)
 (cd live && ansi plugins doctor github-reads)

@@ -42,6 +42,23 @@ jobs:
           mkdir ansi-bin
           tar -xzf ansi.tgz -C ansi-bin
           echo "$PWD/ansi-bin" >> "$GITHUB_PATH"
+      - name: Verify the public examples and run the local walkthrough
+        if: matrix.profile == 'release'
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap util-linux
+          make check-docs
+          make demo
+          make test
+          make walkthrough | tee "$RUNNER_TEMP/walkthrough.log"
+          (
+            cd "$RUNNER_TEMP"
+            curl -fsSL --retry 3 -o lint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+            echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  lint.tgz' | sha256sum -c -
+            tar -xzf lint.tgz actionlint
+          )
+          "$RUNNER_TEMP/actionlint" -shellcheck="" .github/workflows/regression.yml config/packing-ci.yml
       - run: make test-runtime
         if: matrix.profile == 'release'
       - name: Verify the TLS route allowlist with a disposable CA
@@ -89,18 +106,30 @@ jobs:
           PATH="$PWD/.venv/bin:$PATH" .venv/bin/python tests/live/host_services.py
       - name: Check draft publication against local fixtures
         if: matrix.profile == 'release' && inputs.drafts
+        run: make test-drafts
+      - name: Scan tracked files and test evidence before upload
+        if: matrix.profile == 'release' || steps.guest.outputs.ran == 'true'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y bubblewrap util-linux
-          make test-drafts
+          scan=$(mktemp -d)
+          git archive HEAD | tar -xf - -C "$scan"
+          cp -R .state/test-results "$scan/reports"
+          if [ -f "$RUNNER_TEMP/walkthrough.log" ]; then
+            cp "$RUNNER_TEMP/walkthrough.log" "$scan/reports/"
+          fi
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz
+          echo 'a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb  gitleaks.tgz' | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+          ./gitleaks dir --redact --no-banner "$scan"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && (matrix.profile == 'release' || steps.guest.outputs.ran == 'true') }}
+        if: matrix.profile == 'release' || steps.guest.outputs.ran == 'true'
         with:
           name: regression-${{ matrix.profile }}
           include-hidden-files: true
           path: |
             .state/test-results/offline.json
             .state/test-results/runtime.json
+            .state/test-results/walkthrough.json
             .state/test-results/vm.json
             .state/test-results/drafts.json
           if-no-files-found: error

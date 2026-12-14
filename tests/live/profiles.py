@@ -98,6 +98,7 @@ def run(profile):
         suite = offline()
     else:
         names = {
+            "walkthrough": ["walkthrough.PackingList"],
             "runtime": RUNTIME,
             "vm": [f"vm.Guest.{RESTART}"],
             "drafts": ["test_drafts.Drafts"],
@@ -121,7 +122,8 @@ def run(profile):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "profile", choices=["offline", "runtime", "vm", "drafts", "vm-capable"]
+        "profile",
+        choices=["offline", "walkthrough", "runtime", "vm", "drafts", "vm-capable"],
     )
     profile = parser.parse_args().profile
     if profile == "vm-capable":

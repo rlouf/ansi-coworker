@@ -95,18 +95,11 @@ restricted to trusted administrators.
    Add the model key as a literal environment assignment, for example
    `ANTHROPIC_API_KEY` for the profile below. Never put the key on a command
    line. Choose a provider approved to receive your team's issue content.
-3. On this fresh profile, install a [model configuration](https://github.com/rlouf/ansi/blob/v0.10.0/docs/models-and-environment.md)
-   with one usable default. Adjust the model ID to one available to you.
+3. On this fresh profile, install the [example model configuration](../config/models.toml.example)
+   from the reviewed checkout. Adjust the model ID to one available to you.
 
 ```sh
-sudo install -m 0600 -o ansi-linear -g ansi-linear /dev/stdin /var/lib/ansi-linear/profile/.ansi/models.toml <<'EOF'
-[[models]]
-name = "liaison"
-model = "claude-sonnet-4-6"
-api = "anthropic-messages"
-api_key_env = "ANTHROPIC_API_KEY"
-default = true
-EOF
+sudo install -m 0600 -o ansi-linear -g ansi-linear config/models.toml.example /var/lib/ansi-linear/profile/.ansi/models.toml
 sudo "$admin" receiver preflight receiver
 sudo "$admin" runtime preflight runtime --probe-model
 ```

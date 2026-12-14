@@ -22,6 +22,8 @@ non-loopback Python socket connections.
 
 | Command | What it exercises | Additional requirements |
 | --- | --- | --- |
+| `make walkthrough` | One mention and one delegated patch across a restart. Local Linear and model fixtures, real listener, journal, sandbox tests and Git checks. | [Pinned CLI, Linux and Bubblewrap](quickstart.md#install-the-local-tools) |
+| `make check-docs` | Check local links and headings, Bash syntax and sample configurations in a clean profile. | Git, Bash and ansi v0.10.0 |
 | `make test-offline` | Signed delivery, routing, authorization, conflicts, recovery, sample review and the original CLI tests. The sandbox verdict is scripted. Git checks and applies the actual diff in a disposable checkout. | None after setup |
 | `make test-runtime` | Installed listener, SDK, real journal, native waits, restart, resume, cancellations and terminal failures. The model stages waits through the mounted action over 9P. Guest commands are disabled. | [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0) |
 | `make test-vm` | The same delegation and restart scenario with the scripted model calling Bash in a real guest. It must run `linear-turn --wait` and read the matched decision using `linear-turn` after restart. | The release, Linux, QEMU and usable KVM |
@@ -39,6 +41,15 @@ All these profiles use synthetic provider data and scripted model replies.
 Only the [manual smoke check](#live-verification-still-needed) contacts Linear.
 
 ### Reading the evidence
+
+The [walkthrough](../tests/live/walkthrough.py) prints a synthetic conversation
+and the file summary from `git apply --stat`. It checks the wait again after
+restart and verifies the digest and applicability of the private download.
+The [release job](../.github/workflows/regression.yml) also runs the
+documentation checks, lints the example GitHub workflow and scans the
+tracked release tree and generated test evidence with Gitleaks. Review
+any screenshots and logs manually before sharing. Never publish a private
+issue, OAuth link, signed download URL or raw installation database.
 
 Successful profiles write JSON to `.state/test-results/`. The
 [regression workflow](../.github/workflows/regression.yml) runs the offline

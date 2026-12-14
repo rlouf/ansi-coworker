@@ -10,7 +10,7 @@ test:
 	$(PYTHON) -m unittest discover -s tests -v
 	$(PYTHON) -m unittest discover -s examples/packing-list -v
 
-.PHONY: test-setup test-offline test-runtime test-vm test-drafts smoke-live
+.PHONY: test-setup test-offline check-docs walkthrough test-runtime test-vm test-drafts smoke-live
 test-setup:
 	uv sync --locked --extra live --extra runtime
 
@@ -19,6 +19,12 @@ profile = PATH="$(CURDIR)/.venv/bin:$$PATH" .venv/bin/python -I tests/live/profi
 
 test-offline:
 	$(profile) offline
+
+check-docs: version
+	.venv/bin/python -I tests/check_docs.py
+
+walkthrough: version prepare-live
+	$(profile) walkthrough
 
 test-runtime: version prepare-live
 	$(profile) runtime

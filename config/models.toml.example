@@ -1,0 +1,8 @@
+# Install as ~/.ansi/models.toml in a dedicated ansi profile.
+# Supply the key through the runtime environment only.
+[[models]]
+name = "liaison"
+model = "claude-sonnet-4-6"
+api = "anthropic-messages"
+api_key_env = "ANTHROPIC_API_KEY"
+default = true
