@@ -11,7 +11,8 @@ from pathlib import Path
 
 from ansi import ProtocolError, Runtime
 
-from . import cancellation, checkpoints, patches, projects, questions, state, turns
+from . import cancellation, checkpoints, projects, questions, state, turns
+from .packing_list import patches
 
 logger = logging.getLogger(__name__)
 CONSUMER = "ansi-linear"
@@ -251,27 +252,15 @@ def collect(db, event):
             return False
         outcome = data.get("outcome")
         if row["mode"] == "delegate" and outcome == "question":
-            if db.execute(
+            if not db.execute(
                 "SELECT 1 FROM questions WHERE request=?", (request,)
             ).fetchone():
-                body = checkpoints.queue(db, row, data)
-                if patches.phase(db, row):
-                    policy = db.execute("SELECT repo FROM draft_policy").fetchone()
-                    if policy:
-                        body += f"\n\nAfter you confirm, this project publishes the tested files to `{policy['repo']}` as a draft PR."
-                state.enqueue(db, request, "board.needs_input", "")
-                state.enqueue(db, request, "elicitation", body)
-            else:
                 return questions.retry(db, request)
-        elif outcome == "implement":
-            patches.request_change(db, row, data)
-        elif patches.phase(db, row) and outcome == "ready":
-            state.enqueue(
-                db,
-                request,
-                "error",
-                "A tested patch is required for review in this project. Reply to continue the sample task.",
-            )
+            body = checkpoints.queue(db, row, data)
+            state.enqueue(db, request, "board.needs_input", "")
+            state.enqueue(db, request, "elicitation", patches.question(db, row, body))
+        elif patches.handle_update(db, row, data):
+            return True
         elif row["mode"] == "delegate" and (
             outcome == "ready" or (outcome == "resumed" and row["matched"])
         ):

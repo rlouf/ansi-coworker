@@ -13,7 +13,7 @@ Use a regular user on x86-64 Linux, Python 3.11+, Git, Make,
 [ansi v0.10.0 release](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
 The patch checks need Debian-style libraries, `/usr/bin/python3`,
 util-linux and Bubblewrap with `--disable-userns` and working unprivileged
-user namespaces. The [sandbox](../src/ansi_linear/bridge/packing.py) refuses
+user namespaces. The [sandbox](../src/ansi_linear/bridge/packing_list/worker.py) refuses
 to run proposed code directly on the host.
 
 On Ubuntu 24.04, AppArmor can prevent Bubblewrap from setting up its

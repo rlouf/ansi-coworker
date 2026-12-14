@@ -652,7 +652,7 @@ PR and wait for CI, use the [GitHub publishing guide](draft-pr.md).
 
 Use Linux with unprivileged user namespaces, Bubblewrap supporting
 `--disable-userns`, util-linux `prlimit` and system Python 3 at
-`/usr/bin/python3`. The [worker](../src/ansi_linear/bridge/packing.py)
+`/usr/bin/python3`. The [worker](../src/ansi_linear/bridge/packing_list/worker.py)
 expects the Debian multiarch library layout. Setup runs a sandbox probe.
 If the probe fails, leave the feature off. There is no host execution fallback.
 
@@ -726,7 +726,7 @@ git apply --check packing-list.patch
 The [listener](../src/ansi_linear/bridge/listener.py) routes
 `packing.request` to a separate [specialist](../live/agents/packer.md)
 session for each job. Its only output is a proposal for `packlist.py`
-and `test_json.py`. The [host](../src/ansi_linear/bridge/patches.py)
+and `test_json.py`. The [host](../src/ansi_linear/bridge/packing_list/patches.py)
 correlates the session, triggering event and completed attempt. It
 chooses the paths, commands, destination and board changes. The worker
 cannot choose a repository, run a host shell or use either MCP.
@@ -744,7 +744,7 @@ code and the added tests before accepting it.
 The receiver rechecks the handoff and project before starting work,
 testing and uploading. It prepares a private `fileUpload`, sends the patch
 bytes to the signed destination and retains the Linear asset URL. The
-[upload code](../src/ansi_linear/bridge/artifacts.py) allows HTTPS PUTs to
+[upload code](../src/ansi_linear/bridge/packing_list/artifacts.py) allows HTTPS PUTs to
 `storage.googleapis.com` or `uploads.linear.app` and review links to
 `uploads.linear.app`. A correlated `work.finished` event wakes the liaison
 for the handoff. No polling is involved.

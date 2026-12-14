@@ -15,7 +15,9 @@ from test_github_feedback import GitHubDeliveries
 from test_patch import DECISION, SOURCE, TESTS, PatchExample
 from test_stop import stop
 
-from ansi_linear.bridge import drafts, github, health, packing, state
+from ansi_linear.bridge import github, health, state
+from ansi_linear.bridge.packing_list import drafts
+from ansi_linear.bridge.packing_list import worker as packing
 
 REPO = "example/sandbox"
 URL = f"https://github.com/{REPO}/pull/42"

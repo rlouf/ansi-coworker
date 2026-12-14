@@ -6,8 +6,9 @@ import re
 
 from aiohttp import ClientError
 
-from . import packing, state
-from .linear import Failure
+from .. import state
+from ..linear import Failure
+from . import worker
 
 API = "https://api.github.com"
 LOOKUP = """query SampleDraft($owner:String!, $name:String!, $branch:String!, $ref:String!, $work:Boolean!) {
@@ -206,7 +207,7 @@ def inspect(repo, draft):
 
 def contents(job):
     return {
-        f"{packing.DIRECTORY}/{name}": packing.normalized(job[field]).encode()
+        f"{worker.DIRECTORY}/{name}": worker.normalized(job[field]).encode()
         for field, name in (("source", "packlist.py"), ("tests", "test_json.py"))
     }
 

@@ -219,13 +219,12 @@ def connect(root):
                     (q.handle IS NOT NULL AND q.reply IS NULL))""")
         if version < 2:
             migrate_deliveries(db)
-        if version < 3:
-            if "queued" not in {
-                r["name"] for r in db.execute("PRAGMA table_info(outbox)")
-            }:
-                db.execute("ALTER TABLE outbox ADD COLUMN queued REAL")
-                db.execute("""UPDATE outbox SET queued=CASE WHEN tries=0 THEN due ELSE
-                    (SELECT received FROM inbox i WHERE i.request=outbox.request) END""")
+        if version < 3 and "queued" not in {
+            r["name"] for r in db.execute("PRAGMA table_info(outbox)")
+        }:
+            db.execute("ALTER TABLE outbox ADD COLUMN queued REAL")
+            db.execute("""UPDATE outbox SET queued=CASE WHEN tries=0 THEN due ELSE
+                (SELECT received FROM inbox i WHERE i.request=outbox.request) END""")
     return db
 
 

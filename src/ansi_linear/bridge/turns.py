@@ -3,7 +3,8 @@
 import logging
 import time
 
-from . import patches, state
+from . import state
+from .packing_list import patches
 
 LOG = logging.getLogger(__name__)
 GRACE_SECONDS = 5

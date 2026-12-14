@@ -11,8 +11,9 @@ from dataclasses import replace
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from . import checkpoints, drafts, github, patches, projects, state, workflow
+from . import checkpoints, github, projects, state, workflow
 from .linear import Config, Failure, Linear, Uncertain, authorize
+from .packing_list import drafts, patches
 from .webhooks import accept, identifier, signed_json, verify
 
 logger = logging.getLogger(__name__)

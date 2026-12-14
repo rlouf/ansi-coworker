@@ -19,11 +19,11 @@ from ansi_linear.bridge import (
     github_policy,
     linear,
     linear_policy,
-    packing,
     read_policy,
     server,
     state,
 )
+from ansi_linear.bridge.packing_list import worker as packing
 
 
 class Conversations(LogBoard, Scripted):

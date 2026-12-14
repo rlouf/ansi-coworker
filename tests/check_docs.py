@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
-from ansi_linear.prerequisites import new_profile
 from ansi_linear.bridge.linear import Config
+from ansi_linear.prerequisites import new_profile
 from ansi_linear.sample import Settings
 
 ROOT = Path(__file__).resolve().parents[1]

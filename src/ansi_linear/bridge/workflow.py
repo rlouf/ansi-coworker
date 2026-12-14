@@ -5,7 +5,7 @@ import logging
 import time
 from datetime import datetime
 
-from . import drafts, packing, state
+from . import packing_list, state
 from .linear import Failure, Uncertain
 
 LOG = logging.getLogger(__name__)
@@ -47,17 +47,6 @@ UPDATE = """mutation BoardUpdate($id: String!, $input: IssueUpdateInput!) {
   issueUpdate(id: $id, input: $input) { success issue { id } }
 }"""
 
-PROJECT = """query SampleProject($id: String!) {
-  project(id: $id) { id teams(first: 250) { nodes { id } } }
-}"""
-
-
-def retire_samples(db):
-    for row in db.execute(
-        "SELECT thread FROM sample_threads JOIN threads USING(thread) WHERE stopped=0"
-    ).fetchall():
-        state.retire(db, row["thread"])
-
 
 def resolve(items, selector, option):
     matches = [it for it in items if selector in (it["id"], it["name"])]
@@ -71,43 +60,14 @@ def resolve(items, selector, option):
 async def configure(linear, args):
     if args.create_subissues and not args.work_log:
         raise ValueError("--create-subissues requires --work-log")
-    if args.draft_pr and not args.sample_project:
-        raise ValueError("--draft-pr requires --sample-project")
-    if not args.draft_pr and (args.ci_check is not None or args.ci_app_id is not None):
-        raise ValueError("CI settings require --draft-pr")
     if args.disable:
         with state.transaction(linear.db):
-            retire_samples(linear.db)
+            packing_list.retire(linear.db)
             linear.db.execute("DELETE FROM workflow")
         print("Delegated board updates disabled.")
         return
     token = await linear.access()
-    profile = policy = None
-    if args.sample_project:
-        project = (await linear.graphql(token, PROJECT, id=args.sample_project))[
-            "project"
-        ]
-        if (
-            not project
-            or project["id"] != args.sample_project
-            or {"id": linear.config.team} not in project["teams"]["nodes"]
-        ):
-            raise ValueError("Choose a project ID in the installed Linear team")
-        repo, base, files = packing.snapshot(
-            args.sample_repo or ".", args.sample_base or "HEAD"
-        )
-        await packing.probe()
-        profile = (1, project["id"], repo, base, packing.PROFILE, json.dumps(files))
-        print(f"Sample project {project['id']} in team {linear.config.team}")
-        print(f"Worker {packing.PROFILE} using {repo} at {base}")
-        if args.draft_pr:
-            policy = await drafts.configure(linear, base, args.ci_check, args.ci_app_id)
-        else:
-            print(
-                "Applying this profile permits private Linear patch uploads for verified delegations in this project."
-            )
-    elif args.sample_repo or args.sample_base:
-        raise ValueError("Set --sample-project to enable the sample worker")
+    profile, policy = await packing_list.prepare(linear, token, args)
     labels, after = [], None
     while True:
         team = (
@@ -147,13 +107,7 @@ async def configure(linear, args):
     )
     if args.apply:
         with state.transaction(linear.db):
-            old = linear.db.execute("SELECT * FROM sample_profile").fetchone()
-            previous = linear.db.execute("SELECT * FROM draft_policy").fetchone()
-            if old and (
-                tuple(old) != profile
-                or (tuple(previous) if previous else None) != policy
-            ):
-                retire_samples(linear.db)
+            packing_list.retire_changed(linear.db, profile, policy)
             linear.db.execute(
                 "INSERT OR REPLACE INTO workflow VALUES (1,?,?,?)",
                 (progress["id"], review["id"], label and label["id"]),
@@ -212,7 +166,7 @@ def eligible(session, row):
     ):
         return False
     issue = session["issue"]
-    if (
+    return not (
         not issue
         or (row["project"] and issue.get("project") != {"id": row["project"]})
         or issue["id"] != row["issue"]
@@ -223,9 +177,7 @@ def eligible(session, row):
         or issue["canceledAt"]
         or issue["trashed"]
         or issue["state"]["type"] in ("canceled", "completed", "duplicate")
-    ):
-        return False
-    return True
+    )
 
 
 async def handoff(linear, token, row, **options):
@@ -365,12 +317,8 @@ def matches_patch(issue, patch):
 async def execute(linear, job):
     """Only the receiver holds a token. Recheck the grant on every attempt."""
     key, action = job["request"], job["kind"]
-    if action == "board.ready":
-        draft = drafts.get(linear.db, key.removeprefix("result:"))
-        if draft and (
-            draft["conclusion"] != "success" or not await drafts.current(linear, draft)
-        ):
-            return None
+    if action == "board.ready" and not await packing_list.ready(linear, job):
+        return None
     checked = await current(linear, key)
     if not checked:
         return None
@@ -386,19 +334,6 @@ async def execute(linear, job):
         ):
             raise Uncertain("cannot confirm board update")
         return patch
-    # A model's ready outcome alone can never put a sample into review.
-    if (
-        row["project"]
-        and action == "board.ready"
-        and not linear.db.execute(
-            """SELECT 1 FROM patch_jobs j JOIN outbox o ON o.request='result:' || j.id
-            WHERE o.request=? AND o.kind='response' AND o.remote IS NOT NULL
-            AND j.thread=? AND j.stage='done' AND j.failure IS NULL
-            AND j.asset IS NOT NULL AND j.patch IS NOT NULL""",
-            (key, row["thread"]),
-        ).fetchone()
-    ):
-        return None
     patch = changes(row, session["issue"], action)
     if patch is None or not active(linear, key):
         return None

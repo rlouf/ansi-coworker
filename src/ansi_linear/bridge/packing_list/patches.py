@@ -5,8 +5,9 @@ import hashlib
 import json
 import time
 
-from . import artifacts, checkpoints, drafts, github, packing, state, workflow
-from .linear import Failure
+from .. import checkpoints, github, state, workflow
+from ..linear import Failure
+from . import artifacts, drafts, worker
 
 
 def target(db, thread):
@@ -14,7 +15,7 @@ def target(db, thread):
         """SELECT p.* FROM sample_profile p JOIN sample_threads s USING(project)
         JOIN threads t USING(thread) JOIN delegations d USING(thread)
         WHERE thread=? AND t.stopped=0 AND d.generation IS NOT NULL AND p.profile=?""",
-        (thread, packing.PROFILE),
+        (thread, worker.PROFILE),
     ).fetchone()
 
 
@@ -40,6 +41,30 @@ def phase(db, row):
     ):
         return "decision"
     return "revision" if latest(db, row["thread"]) else "ask"
+
+
+def question(db, row, body):
+    """Tell the requester about publication before they make a decision."""
+    if target(db, row["thread"]):
+        policy = db.execute("SELECT repo FROM draft_policy").fetchone()
+        if policy:
+            body += f"\n\nAfter you confirm, this project publishes the tested files to `{policy['repo']}` as a draft PR."
+    return body
+
+
+def handle_update(db, row, data):
+    if data.get("outcome") == "implement":
+        request_change(db, row, data)
+    elif data.get("outcome") == "ready" and phase(db, row):
+        state.enqueue(
+            db,
+            row["request"],
+            "error",
+            "A tested patch is required for review in this project. Reply to continue the sample task.",
+        )
+    else:
+        return False
+    return True
 
 
 def request_change(db, row, data):
@@ -315,7 +340,7 @@ async def test_job(db, root, job):
     work_id = job["id"]
     key = "worker:" + work_id
     try:
-        patch = await packing.verify(
+        patch = await worker.verify(
             json.loads(job["files"]),
             job["source"],
             job["tests"],
@@ -323,7 +348,7 @@ async def test_job(db, root, job):
             parent=root,
         )
         failure = None
-    except packing.Rejected as exc:
+    except worker.Rejected as exc:
         failure = str(exc)
     except (TimeoutError, OSError, ValueError):
         failure = "The isolated checks timed out or the sandbox was unavailable."
@@ -427,7 +452,7 @@ def handoff(db, row, data):
         "Changed packlist.py and added test_json.py in examples/packing-list. "
         "The original text tests are unchanged.\n\n"
         "Passed in that directory\n\n"
-        f"~~~sh\npython3 -m unittest -v test_packlist\n{packing.COMMAND}\n"
+        f"~~~sh\npython3 -m unittest -v test_packlist\n{worker.COMMAND}\n"
         "python3 packlist.py\npython3 packlist.py --json\n"
         "python3 packlist.py café 帽子 'spare socks' café\n"
         "python3 packlist.py --json café 帽子 'spare socks' café\n~~~\n\n"

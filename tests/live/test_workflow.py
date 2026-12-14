@@ -101,7 +101,7 @@ class Board:
         elif query == workflow.CURRENT:
             self.reads.append(args["thread"])
             issue = self.issue
-            if after := args.get("after"):
+            if self.history_pages and (after := args.get("after")):
                 issue = dict(issue, history=self.history_pages[after])
             data = {"agentSession": dict(self.session, id=args["thread"], issue=issue)}
             if self.after_read:
