@@ -34,6 +34,12 @@ class Guest(Clarifications):
             name, command, expected = "resume", "linear-turn", DECISION
         else:
             return await super().respond(trigger)
+        # Fail the real tool call if host state or receiver secrets reach the VM.
+        command = (
+            'test -z "$LINEAR_CLIENT_SECRET$LINEAR_WEBHOOK_SECRET$ANSI_LINEAR_STATE_DIR"'
+            " && test ! -e /etc/ansi-linear/receiver.env"
+            " && test ! -e /var/lib/ansi-linear/state/bridge.sqlite && " + command
+        )
         self.pending[name] = (trigger, expected)
         return self.chunk(
             tool_calls=[

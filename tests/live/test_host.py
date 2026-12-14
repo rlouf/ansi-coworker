@@ -87,6 +87,18 @@ class HostChecks(unittest.TestCase):
                 ):
                     CHECK["receiver"](self.state)
 
+    def test_share_contains_only_the_project_below_the_mount_root(self):
+        project = self.root / "work/live"
+        project.mkdir(parents=True)
+        with patch.dict(os.environ, ANSI_SHELL_WORKSPACE_ROOT=str(project)):
+            with self.assertRaisesRegex(ValueError, "dedicated parent"):
+                CHECK["check_share"](project)
+            os.environ["ANSI_SHELL_WORKSPACE_ROOT"] = str(project.parent)
+            CHECK["check_share"](project)
+            (project.parent / ".env").touch()
+            with self.assertRaisesRegex(ValueError, "dedicated parent"):
+                CHECK["check_share"](project)
+
     def test_specific_diagnostics_hide_raw_errors(self):
         samples = (
             (

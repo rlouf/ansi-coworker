@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from fixture import reply
+from fixture import event, reply
 from host_proxy import proxy
 from test_clarification import DECISION, Clarifications
 from vm import Guest
@@ -101,7 +101,7 @@ LINEAR_ACTOR_IDS=human
 
     async def activity(self, kind, thread="thread"):
         post, _, _ = await asyncio.wait_for(self.received.get(), 300)
-        self.assertEqual(post["content"]["type"], kind)
+        self.assertEqual(post["content"]["type"], kind, self.command_error)
         self.assertEqual(post["agentSessionId"], thread)
         await self.status(wait=True)
 
@@ -174,15 +174,26 @@ LINEAR_ACTOR_IDS=human
         async with asyncio.timeout(15):
             while (await self.status())["receiver"] != "running":
                 await asyncio.sleep(0.1)
-        await self.deliver(reply(DECISION), "decision")
-        await self.deliver(reply(DECISION), "decision")
+        mention = event("other", "different")
+        mention["agentSession"]["sourceCommentId"] = "mention"
+        async with asyncio.timeout(10):
+            await asyncio.wait_for(self.deliver(mention), 5)
+            post, _, _ = await self.received.get()
+        self.assertEqual(post["content"]["type"], "thought")
+        self.assertEqual(post["agentSessionId"], "other")
         self.assertEqual((await self.status())["work"]["pending_inbox"], 1)
         sudo("systemctl", "start", RUNTIME)
+        await self.activity("response", "other")
+        await self.waiting()
+        await self.deliver(reply(DECISION), "decision")
+        await self.deliver(reply(DECISION), "decision")
         await self.activity("response")
         await self.admin("receiver", "preflight", "running")
         self.assertEqual(self.executed, ["wait", "resume"], self.command_error)
-        self.assertEqual(self.turns, ["session:thread", "prompt:decision"])
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(
+            self.turns, ["session:thread", "session:other", "prompt:decision"]
+        )
+        self.assertEqual(len(self.calls), 5)
 
 
 if __name__ == "__main__":

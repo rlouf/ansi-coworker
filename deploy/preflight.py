@@ -110,6 +110,15 @@ def model(probe):
         )
 
 
+def check_share(workspace):
+    # ansi resolves a nonempty relative project name beneath the shared root.
+    require(
+        os.getenv("ANSI_SHELL_WORKSPACE_ROOT") == str(workspace.parent)
+        and list(workspace.parent.iterdir()) == [workspace],
+        "share the dedicated parent containing only live/ with the guest",
+    )
+
+
 def runtime(workspace, probe):
     storage(Path.home())
     virtualization()
@@ -126,9 +135,10 @@ def runtime(workspace, probe):
         ),
         "remove receiver credentials and shell overrides from runtime",
     )
+    check_share(workspace)
     require(
         Path.cwd() == workspace
-        and os.getenv("ANSI_SHELL_WORKSPACE_ROOT") == str(workspace)
+        and not os.access(workspace.parent, os.W_OK)
         and not os.access(workspace, os.W_OK)
         and not os.access(RELEASE, os.W_OK),
         "use the canonical, read-only release and workspace",

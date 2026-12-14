@@ -19,7 +19,7 @@ and a cold copy.
 | Resource | Owner and contents |
 | --- | --- |
 | `/opt/ansi-linear/releases/<commit>` and `current` | Root owns the reviewed code, Python environment, binaries and boot files. `current` selects the release. |
-| `/opt/ansi-linear/work/live` | Fixed, root-owned project with the sample reference. This is the only project in the guest mount. Keep code, secrets and persistent data outside it. |
+| `/opt/ansi-linear/work/live` | Fixed, root-owned project with the sample reference. The VM mounts its parent `work/`, which must contain only `live/`. Keep host executables, secrets and persistent data outside it. |
 | `/var/lib/ansi-linear/state` | Private receiver store, delivery IDs, questions, pending operations, locks and rotating OAuth tokens. |
 | `/var/lib/ansi-linear/profile/.ansi` | Dedicated model profile, installed plugin, revisions and ansi journal. |
 | `/run/ansi-linear` | Runtime-owned 0700 directory for the private 9P Unix socket. Recreated on boot. |
@@ -200,8 +200,9 @@ and the same test for `/etc/ansi-linear/receiver.env`. Both should succeed.
 
 The [hosted drill](../tests/live/host_services.py) uses a fresh runner,
 a real guest, systemd and loopback TLS with synthetic Linear and model
-responses. It stops both units, checks an offline copy, restarts the
-receiver first and delivers a repeated reply. Keep the reboot, external
+responses. It stops both units, checks an offline copy, sends a new
+mention with the runtime down and tests a duplicate reply after recovery.
+Keep the reboot, external
 reachability and real provider checks above in the operator acceptance test.
 
 ## Monitor without polling Linear

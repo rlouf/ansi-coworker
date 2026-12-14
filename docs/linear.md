@@ -58,7 +58,7 @@ same state directory paired with the same ansi journal across restarts.
 ```sh
 export PATH="$PWD/.venv/bin:$PATH"
 export ANSI_LINEAR_STATE_DIR="$HOME/.local/state/ansi-linear"
-export ANSI_LINEAR_WORKSPACE="$(realpath live)"
+export ANSI_LINEAR_WORKSPACE="$HOME/.local/share/ansi-linear/work/live"
 ```
 
 Prepare the workspace once, before starting either process. For an existing
@@ -70,8 +70,10 @@ umask 077
 mkdir -p "$ANSI_LINEAR_STATE_DIR"
 uv sync --locked --extra runtime --extra live
 make prepare-live
+mkdir -p "$ANSI_LINEAR_WORKSPACE/plugins"
+cp -R live/agents live/ansi.toml live/events live/reference live/skills "$ANSI_LINEAR_WORKSPACE/"
 (cd live && ansi plugins install ../plugins/liaison-listener --no-connect)
-(cd live && ansi doctor && ansi agents graph)
+(cd "$ANSI_LINEAR_WORKSPACE" && ansi doctor && ansi agents graph)
 ```
 
 The [liaison-listener manifest](../plugins/liaison-listener/plugin.yaml) lives outside `live/`.
@@ -81,7 +83,10 @@ only in the directory named by `ANSI_LINEAR_WORKSPACE`. It uses the private
 `ANSI_9P_SOCKET` supplied by ansi. Leave runtime HTTP disabled.
 
 `make prepare-live` copies the three original sample files into
-`live/reference/`. The sandbox protects the reference and project definitions.
+`live/reference/`. Use an empty, dedicated `work/` directory on first
+install. The VM mounts that parent and needs a project **below** it.
+Keep the checkout, credentials and all other files outside this mount.
+The sandbox protects the reference and project definitions.
 The [liaison](../live/agents/liaison.md) has two optional read grants.
 Keep `live/` disposable and free of credentials. The model still has its
 sandbox shell and scratch space. Do not start the listener in the editable
@@ -383,7 +388,7 @@ environment. Keep both services running.
 
 ```sh
 cd "$ANSI_LINEAR_WORKSPACE"
-export ANSI_SHELL_WORKSPACE_ROOT="$PWD"
+export ANSI_SHELL_WORKSPACE_ROOT="$(dirname "$PWD")"
 ansi runtime serve
 ```
 
@@ -594,7 +599,7 @@ create a Todo issue with this brief and choose ansi in the assignee picker.
 > cases and leave the files unchanged.
 
 1. Expect a question in the agent thread about printing `[]` or nothing.
-   The issue stays In Progress. From `live/`, run `ansi ls` and look for a
+   The issue stays In Progress. From `$ANSI_LINEAR_WORKSPACE`, run `ansi ls` and look for a
    session waiting on `linear.reply`. It holds no worker while you decide.
 2. Ask a separate question in a new mention. It should get its own answer.
    Stop and restart `ansi runtime serve` in the same workspace with the
@@ -925,7 +930,7 @@ up to 60 seconds when no longer delay is required. Later edits to the
 same issue wait in order. Other issues can proceed. When idle, both
 processes wait for notifications. There is no periodic Linear query.
 
-From `live/`, use `ansi ls` to check the session IDs and
+From `$ANSI_LINEAR_WORKSPACE`, use `ansi ls` to check the session IDs and
 `ansi events trace EVENT_ID` to inspect a particular turn locally.
 On v0.10.0 a `liaison.update` consumed by the external listener has no
 second agent subscriber. The runtime can record it as `unhandled` and show

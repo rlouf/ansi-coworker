@@ -54,7 +54,8 @@ disposable local CA. On a GitHub-hosted runner with KVM it also installs
 the [systemd services](deployment.md) under a dedicated account. The
 [installation drill](../tests/live/host_services.py) checks secret access,
 the private 9P socket, missing model and listener diagnostics, a real VM
-wait, a cold backup and a duplicated reply received while ansi is down.
+wait, a cold backup, an acknowledgement while ansi is down and a
+duplicate reply after recovery.
 The [restore test](../tests/live/test_clarification.py) runs the continuation
 from an isolated copy using local fixtures. The [operator checklist](deployment.md#test-loss-of-service)
 covers a machine reboot and a public HTTPS endpoint.
