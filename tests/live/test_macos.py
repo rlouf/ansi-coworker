@@ -87,7 +87,18 @@ class MacSetup(unittest.TestCase):
             owner = managed.Services(self.target)
             later = managed.Services(self.target)
             try:
-                owner.launch("runtime", ["/bin/sleep", "60"], {}, self.home)
+                program = """
+import signal, time
+from pathlib import Path
+signal.signal(signal.SIGINT, lambda *_: exit(0))
+try:
+    Path("ready").touch()
+    time.sleep(60)
+finally:
+    Path("finished").touch()
+"""
+                owner.launch("runtime", [sys.executable, "-c", program], {}, self.home)
+                host.until((self.home / "ready").exists, 5, "Service did not start")
                 self.assertTrue(later.running("runtime"))
                 record = owner.record("runtime")
                 original = record.read_text()
@@ -99,8 +110,10 @@ class MacSetup(unittest.TestCase):
                 finally:
                     wizard.save(record, original)
                 self.assertTrue(later.running("runtime"))
+                self.assertFalse((self.home / "finished").exists())
                 later.stop("runtime")
                 self.assertFalse(owner.running("runtime"))
+                self.assertTrue((self.home / "finished").exists())
                 self.assertFalse(list(self.target.state.glob(".ctl-*")))
             finally:
                 owner.rollback()
@@ -112,7 +125,7 @@ class MacSetup(unittest.TestCase):
         ):
             owner = managed.Services(self.target)
             owner.launch("tunnel", [sys.executable, "-c", "pass"], {}, self.home)
-            owner.children["tunnel"].wait(timeout=5)
+            self.assertEqual(owner.children["tunnel"].wait(timeout=5), 0)
             self.assertFalse(owner.running("tunnel"))
             owner.rollback()
             self.assertFalse(list(self.target.state.glob(".ctl-*")))
