@@ -11,10 +11,10 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
-from ansi_coworker import bootstrap, host, wizard
+from ansi_coworker import bootstrap, host, managed, wizard
 from ansi_coworker.__main__ import main
 from ansi_coworker.bridge import state
-from ansi_coworker.bridge.linear import Config
+from ansi_coworker.bridge.linear import Config, Failure, Linear
 from ansi_coworker.install import Installation
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -168,6 +168,74 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
         self.assertEqual(changed.read_text(), "customized")
         self.assertEqual(journal.read_bytes(), b"private journal")
+
+    def install_grant(self):
+        self.cli("setup", *self.args, "--apply")
+        with (
+            wizard.locked(self.target),
+            closing(state.connect(self.target.state)) as db,
+        ):
+            db.execute(
+                "INSERT INTO installation VALUES(1,'client','org',?,'app','access','refresh',0)",
+                (TEAM,),
+            )
+
+    def test_guided_uninstall_revokes_once_without_exporting_secrets(self):
+        self.install_grant()
+        del os.environ["LINEAR_CLIENT_SECRET"], os.environ["LINEAR_WEBHOOK_SECRET"]
+        original = self.target.receiver.read_bytes()
+        with (
+            patch.object(Linear, "post") as post,
+            patch.object(managed.Services, "stop") as stop,
+        ):
+            result = self.cli("uninstall")
+            self.assertIn("Linear access revoked", result)
+            self.assertEqual(
+                [call.args[0] for call in stop.call_args_list], list(managed.ROLES)
+            )
+            self.cli("uninstall")
+            post.assert_awaited_once_with(
+                "/oauth/revoke",
+                data={"token": "refresh", "token_type_hint": "refresh_token"},
+            )
+        with managed.database(self.target) as db:
+            self.assertEqual(
+                tuple(db.execute("SELECT access,refresh FROM installation").fetchone()),
+                (None, None),
+            )
+        self.assertNotIn("LINEAR_CLIENT_SECRET", os.environ)
+        self.assertEqual(original, self.target.receiver.read_bytes())
+        self.assertTrue(self.target.workspace.is_dir())
+
+    def test_uninstall_refuses_missing_unsafe_or_mismatched_state(self):
+        with (
+            patch.object(Linear, "post") as post,
+            patch.object(managed.Services, "stop") as stop,
+        ):
+            self.assertIn("No guided", self.cli("uninstall", status=2))
+            self.assertFalse(self.target.state.exists())
+            self.install_grant()
+            with patch.dict(os.environ, ANSI_LINEAR_STATE_DIR="relative"):
+                self.assertIn("ANSI_LINEAR_STATE_DIR", self.cli("uninstall", status=2))
+            with patch.dict(os.environ, LINEAR_TEAM_ID=OTHER):
+                self.assertIn("different Linear", self.cli("uninstall", status=2))
+            self.target.receiver.chmod(0o644)
+            self.assertIn("0600", self.cli("uninstall", status=2))
+            self.target.receiver.chmod(0o600)
+            (self.target.state / "RESTORE_PENDING").touch()
+            self.assertIn("offline", self.cli("uninstall", status=2))
+            post.assert_not_awaited()
+            stop.assert_not_called()
+
+    def test_uninstall_obeys_writer_lock_and_preserves_grant_on_failure(self):
+        self.install_grant()
+        with patch.object(Linear, "post", side_effect=Failure()) as post:
+            with state.channel(self.target.state, "writer"):
+                self.assertIn("writer already running", self.cli("uninstall", status=2))
+                post.assert_not_awaited()
+            self.assertIn("Revocation failed", self.cli("uninstall", status=2))
+        with managed.database(self.target) as db:
+            self.assertTrue(managed.authorized(db))
 
     def test_previous_installation_keeps_state_workspace_and_listener(self):
         self.assertEqual(self.target.state.name, "ansi-coworker")

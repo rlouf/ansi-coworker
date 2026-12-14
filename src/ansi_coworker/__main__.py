@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -82,7 +83,8 @@ def main() -> None:
 
     commands.add_parser("authorize", help="print a single-use Linear admin install URL")
     commands.add_parser(
-        "uninstall", help="revoke Linear credentials with the receiver stopped"
+        "uninstall",
+        help="stop a guided installation and revoke Linear access, keeping local files",
     )
     commands.add_parser("listen", help="run the trusted ansi plugin listener")
     health = commands.add_parser(
@@ -167,7 +169,9 @@ def main() -> None:
     args = parser.parse_args()
     root = Path.cwd()
     try:
-        if args.command in ("start", "stop", "status", "doctor"):
+        if args.command in ("start", "stop", "status", "doctor") or (
+            args.command == "uninstall" and "ANSI_LINEAR_STATE_DIR" not in os.environ
+        ):
             from . import managed
             from .install import Installation
 
