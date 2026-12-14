@@ -192,7 +192,7 @@ def feedback(existing, config, token=""):
     signing = ""
     if wizard.confirm("Enable a signed GitHub webhook for these events?"):
         ui.note(
-            "Use the same new random secret in GitHub and here. Keep it separate from the Linear secret."
+            "Use the same random secret in GitHub and here. It must be at least 20 characters and separate from your Linear credentials."
         )
         if (
             existing
@@ -213,10 +213,25 @@ def feedback(existing, config, token=""):
     return signing
 
 
-def connect_app(target, existing, config):
-    ui.heading("Install a GitHub App")
+def app_webhook(config):
+    ui.value(
+        "Webhook URL",
+        config.redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
+    )
+    ui.note(
+        "Keep SSL verification on. For a new webhook, set a random secret of at least 20 characters. You’ll paste it here later."
+    )
+    ui.note(
+        "Subscribe to Issue comment, Pull request review comment and Pull request review."
+    )
+
+
+def read_app(config):
+    ui.heading("1  Create or edit a GitHub App")
     ui.value("Create a private app", "https://github.com/settings/apps/new")
-    ui.note("Use your GitHub profile as the homepage. No OAuth callback is needed.")
+    ui.note(
+        "Pick a unique name, use your GitHub profile as the homepage and leave the OAuth callback blank."
+    )
     ui.heading("Repository permissions")
     ui.rows(
         [
@@ -225,32 +240,47 @@ def connect_app(target, existing, config):
             ("Issues", "Read-only"),
         ]
     )
-    ui.heading("PR feedback · optional")
+    ui.heading("2  PR feedback · optional")
+    ui.note(
+        "Enable the webhook to request changes from a PR. Otherwise turn it off and continue to step 3."
+    )
+    app_webhook(config)
+    ui.heading("3  Save and install")
+    ui.note(
+        "Save the app. Under General, generate a private key and keep the .pem file outside this checkout and the agent workspace."
+    )
     ui.value(
-        "Webhook URL",
-        config.redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
+        "Restrict the key in another terminal, using your file’s path",
+        "chmod 600 /path/to/your-app.pem",
     )
     ui.note(
-        "Set a new random secret and subscribe to Issue comment, Pull request review comment and Pull request review. Disable the webhook if you skip feedback."
+        "Choose Install App, select your account and grant access to all or selected repositories. You can change this in GitHub later."
     )
-    ui.heading("Key and installation")
+    ui.heading("4  Connect this installation")
     ui.note(
-        "Generate a private key and keep it outside the checkout. Run chmod 600 /path/to/your-app.pem."
+        "Find the numeric App ID under General. Open the installed app’s settings for the installation ID, e.g. 12345 in /settings/installations/12345."
     )
-    ui.note(
-        "Use Install App to choose all or selected repositories. The installation settings URL ends in the installation ID."
-    )
+    app_id = ui.ask("App ID (numeric, on General)")
+    installation = ui.ask("Installation ID (last number in the installation URL)")
+    ui.note("Enter only the file path. Keep the key file in place for future restarts.")
+    key = Path(ui.ask("Path to the .pem file")).expanduser()
+    return App(app_id, installation, str(key))
+
+
+def connect_app(target, existing, config):
     if (
         existing
         and existing.app
         and wizard.confirm("Reuse the saved App, installation and private key path?")
     ):
+        ui.heading("Check the webhook on your existing app")
+        ui.note(
+            "To enable PR feedback, check this URL and the selected events in GitHub."
+        )
+        app_webhook(config)
         app = existing.app
     else:
-        app_id = ui.ask("App ID (numeric, on General)")
-        installation = ui.ask("Installation ID (last number in the installation URL)")
-        key = Path(ui.ask("Path to the .pem file")).expanduser()
-        app = App(app_id, installation, str(key))
+        app = read_app(config)
     try:
         app.validate(target.workspace)
         account, count = app.verify()
@@ -265,6 +295,9 @@ def connect_app(target, existing, config):
         reviewer = ""
         if signing:
             if account["type"] != "User":
+                ui.note(
+                    "For an organization, choose one person whose comments and reviews can trigger follow-up work."
+                )
                 login = ui.ask("GitHub username whose reviews wake ansi")
                 require(
                     re.fullmatch(r"[a-zA-Z0-9-]+", login), "Enter your GitHub username."
@@ -402,11 +435,22 @@ def setup(target):
         "The agent can read code, issues and PRs. Your model and readers of the Linear thread may see repository content."
     )
     ui.heading("Choose GitHub access")
-    ui.choice(
-        1, "GitHub App", "Clone, edit and open draft PRs in installed repositories"
+    choice = ui.menu(
+        "Number",
+        [
+            (
+                "GitHub App",
+                "Clone, edit and open draft PRs in installed repositories",
+                "Choose the App for coding. You decide which repositories it can access. Enable PR feedback to have ansi revise drafts from your comments.",
+            ),
+            (
+                "Personal token",
+                "Read-only access to one repository",
+                "Choose a fine-grained personal token to ask questions about one repository. This grants no permission to push changes.",
+            ),
+        ],
+        default="1",
     )
-    ui.choice(2, "Personal token", "Read-only access to one repository")
-    choice = ui.ask("Number", default="1", choices=["1", "2"])
     if choice == "1":
         connection = connect_app(target, existing, config)
         ui.note(
@@ -435,6 +479,9 @@ def setup(target):
             ("PR events", "Your comments and reviews" if connection.signing else "Off"),
             ("Private settings", str(target.github)),
         ]
+    )
+    ui.note(
+        "The first build needs Git and Rust 1.91 or later and can take several minutes."
     )
     ui.note(
         "This restarts active Coworker services and keeps the tunnel running. Finish pending turns first."

@@ -40,6 +40,8 @@ cd ansi-coworker
 
 Run `./ansi-coworker setup --help` to see the setup options. Press Ctrl-C
 to pause and repeat `./ansi-coworker setup` from the checkout to resume.
+Type `?` and press Enter at the model provider, public endpoint or GitHub
+access menu to compare the options. You’ll return to the same question.
 Use `NO_COLOR=1 ./ansi-coworker setup` for plain output without color or a
 redrawing countdown. Redirected output also uses this format.
 
