@@ -55,6 +55,34 @@ class GitHubSetup(unittest.TestCase):
             self.assertNotIn(secret, self.output.getvalue())
         self.assertNotIn(setup.TOKEN, os.environ)
 
+    def test_build_uses_pinned_source_and_proxy_without_receiver_credentials(self):
+        root = self.target.data / "host"
+        (root / "bin").mkdir(parents=True)
+        proxy = "https://proxy.example.org"
+        with (
+            patch.dict(
+                os.environ,
+                HTTPS_PROXY=proxy,
+                GITHUB_PERSONAL_ACCESS_TOKEN=TOKEN,
+                LINEAR_CLIENT_SECRET=SECRET,
+            ),
+            patch("shutil.which", return_value="/bin/tool"),
+            patch("subprocess.run") as git,
+            patch("subprocess.Popen") as cargo,
+            patch("shutil.copy"),
+        ):
+            git.return_value.returncode = 0
+            git.return_value.stdout = github_host.REVISION.encode()
+            cargo.return_value.__enter__.return_value.wait.return_value = 0
+            github_host.build(root)
+        self.assertIn(github_host.REVISION, git.call_args_list[1].args[0])
+        self.assertIn("--locked", cargo.call_args.args[0])
+        for call in (*git.call_args_list, cargo.call_args):
+            env = call.kwargs["env"]
+            self.assertEqual(env["HTTPS_PROXY"], proxy)
+            self.assertNotIn(TOKEN, env.values())
+            self.assertNotIn(SECRET, env.values())
+
     def test_existing_installation_can_connect_rotate_and_disconnect(self):
         receiver = self.target.receiver.read_bytes()
         with (

@@ -47,6 +47,12 @@ def build(root):
             "RUSTUP_HOME",
             "SSL_CERT_FILE",
             "SSL_CERT_DIR",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
         )
         if k in os.environ
     }
