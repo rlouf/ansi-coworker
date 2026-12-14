@@ -31,7 +31,8 @@ WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
 AND i.mode IN ('advice','delegate','github','worker','result')
 -- Serialize revisions behind their correlated result, even during a restart.
 AND (i.mode IN ('worker','result') OR (
-    NOT EXISTS (SELECT 1 FROM patch_jobs j WHERE j.thread=i.thread AND j.stage!='done')
+    NOT EXISTS (SELECT 1 FROM patch_jobs j WHERE j.thread=i.thread
+                AND j.stage NOT IN ('done','ci','superseded'))
     AND NOT EXISTS (SELECT 1 FROM outbox o JOIN inbox b USING(request)
         WHERE b.thread=i.thread AND o.kind='work.start' AND o.remote IS NULL)))
 -- A second delegated task cannot replace an unanswered wait in this
@@ -238,6 +239,10 @@ def collect(db, event):
                     "SELECT 1 FROM questions WHERE request=?", (request,)
                 ).fetchone():
                     body = checkpoints.queue(db, row, data)
+                    if patches.phase(db, row):
+                        policy = db.execute("SELECT repo FROM draft_policy").fetchone()
+                        if policy:
+                            body += f"\n\nAfter you confirm, this project publishes the tested files to `{policy['repo']}` as a draft PR."
                     state.enqueue(db, request, "board.needs_input", "")
                     state.enqueue(db, request, "elicitation", body)
                 else:

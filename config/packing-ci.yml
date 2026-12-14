@@ -1,0 +1,22 @@
+# Copy to .github/workflows/packing-ci.yml in a disposable sample repository.
+name: Packing list
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  packing-list:
+    name: packing-list
+    if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'ansi/packing-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: python3 -m unittest discover -v
+        working-directory: examples/packing-list

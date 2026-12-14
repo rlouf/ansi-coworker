@@ -51,7 +51,7 @@ IMPLEMENT = {
 
 
 @unittest.skipUnless(shutil.which("bwrap"), "Requires Linux and Bubblewrap")
-class Patches(LogBoard, RuntimeExample):
+class PatchExample(LogBoard, RuntimeExample):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.issue["project"] = {"id": "project"}
@@ -175,7 +175,12 @@ class Patches(LogBoard, RuntimeExample):
         await self.deliver(dict(event(), promptContext=BRIEF))
         await self.activity("thought")
         body, _, _ = await self.activity("elicitation")
-        self.assertEqual(body, QUESTION)
+        if self.profile.get("draft_pr"):
+            self.assertTrue(body.startswith(QUESTION))
+            self.assertIn(self.config.github.repo, body)
+            self.assertIn("draft PR", body)
+        else:
+            self.assertEqual(body, QUESTION)
         self.assertEqual(self.work, [])
 
     async def decide(self):
@@ -208,6 +213,8 @@ class Patches(LogBoard, RuntimeExample):
         path.write_bytes(downloaded)
         self.git("apply", "--check", str(path))
 
+
+class Patches(PatchExample):
     async def test_restart_review_and_revise_against_original_base(self):
         (self.sample / "packlist.py").write_text("Local edit")
         async with self.runtime():

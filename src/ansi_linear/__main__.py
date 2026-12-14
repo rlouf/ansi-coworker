@@ -97,7 +97,7 @@ def main() -> None:
     )
     board.add_argument(
         "--sample-project",
-        help="Linear project UUID for tested packing-list patches and private uploads",
+        help="Linear project UUID for the tested packing-list sample",
     )
     board.add_argument(
         "--sample-repo",
@@ -105,6 +105,15 @@ def main() -> None:
     )
     board.add_argument(
         "--sample-base", help="Git revision to pin at setup (default: HEAD)"
+    )
+    board.add_argument(
+        "--draft-pr",
+        action="store_true",
+        help="publish the sample as a draft in ANSI_LINEAR_GITHUB_REPO and wait for CI",
+    )
+    board.add_argument("--ci-check", help="exact required GitHub check run name")
+    board.add_argument(
+        "--ci-app-id", type=int, help="numeric GitHub App ID that runs the check"
     )
     receiver = commands.add_parser(
         "serve", help="serve OAuth and webhooks on loopback behind HTTPS"

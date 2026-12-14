@@ -4,11 +4,11 @@ This guide connects one Linear OAuth app, one test team and one dedicated
 ansi runtime on a Linux host. Linear displays the final `agentActivityCreate`
 response in the session's thread. You can also enable [delegated board
 updates](#enable-delegated-board-updates), a [Work log](#keep-a-work-log),
-[tested packing-list patches](#deliver-a-tested-patch),
+[tested packing-list patches](#deliver-a-tested-patch), [draft PRs and CI](draft-pr.md),
 [PR wakeups](#watch-a-pull-request)
 and [project creation](#create-a-linear-project) for selected people.
-The receiver posts to the agent thread. Changes to the sample stay in a
-private patch until a reviewer chooses to apply them.
+The receiver posts to the agent thread. The sample worker returns a
+private patch by default. Publishing a GitHub branch requires a separate opt-in.
 
 ## Test before installing
 
@@ -232,6 +232,8 @@ mention is needed. The agent summarizes the feedback in that thread with a
 link to GitHub. Reply `unwatch PR #42` there to stop. The commands work
 on follow-ups from allowed Linear users. A link in the issue description,
 a model response or text on GitHub cannot subscribe a thread.
+With owner feedback enabled, a [draft created by this installation](draft-pr.md)
+automatically links to its originating thread.
 
 ### Configure the optional webhook
 
@@ -269,8 +271,9 @@ At startup the receiver calls [`GET /user`](https://docs.github.com/en/rest/user
 once with that token. Both the feedback author and webhook sender must
 match the returned numeric user ID. This works for an organization-owned
 repository and survives username changes. If identity verification fails,
-Linear stays online and GitHub deliveries get HTTP 503. Check the token,
-restart the receiver and redeliver the failed events.
+Linear stays online and owner feedback deliveries get HTTP 503. Check the
+token, restart the receiver and redeliver the failed events. Signed
+[CI events](draft-pr.md) work independently of the personal read token.
 
 Each distinct comment or review produces one turn. A review with inline
 comments can generate several turns. Edits, deletions, ordinary issue
@@ -630,7 +633,8 @@ Use a **dedicated disposable Linear project** in the installed test team.
 Every new verified delegation there follows the packing-list exercise.
 Mentions, PR feedback and work in other projects cannot start the specialist.
 Only the delegating human can request changes in the original thread.
-This example needs no GitHub connection. It never pushes a commit or merges.
+The private patch path needs no GitHub connection. To opt in to a draft
+PR and wait for CI, use the [GitHub publishing guide](draft-pr.md).
 
 ### Configure the project
 

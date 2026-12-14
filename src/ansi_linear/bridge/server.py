@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from . import checkpoints, github, patches, projects, state, workflow
+from . import checkpoints, drafts, github, patches, projects, state, workflow
 from .linear import Config, Failure, Linear, authorize
 from .webhooks import accept, identifier, signed_json, verify
 
@@ -164,11 +164,16 @@ def application(root, db, config):
             config.github.signing,
             prefix="sha256=",
         )
-        if config.github.owner is None:
-            raise web.HTTPServiceUnavailable()
         delivery = identifier(request.headers.get("X-GitHub-Delivery"))
         kind = request.headers.get("X-GitHub-Event", "")
-        if github.accept(db, config, kind, delivery, event):
+        if kind == "ping":
+            return web.Response()
+        if kind == "check_run":
+            if drafts.accept(db, config, delivery, event):
+                state.wake(root, "writer")
+        elif config.github.owner is None:
+            raise web.HTTPServiceUnavailable()
+        elif github.accept(db, config, kind, delivery, event):
             state.wake(root, "listener")
         return web.Response()
 

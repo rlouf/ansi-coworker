@@ -27,6 +27,7 @@ class GitHub:
     repo: str
     signing: str
     owner: int | None = None
+    publish_token: str | None = None
 
     @classmethod
     def load(cls):
@@ -36,11 +37,16 @@ class GitHub:
         repo = os.getenv("ANSI_LINEAR_GITHUB_REPO", "").strip()
         if not REPOSITORY.fullmatch(repo):
             raise ValueError("set ANSI_LINEAR_GITHUB_REPO to the webhook repository")
-        return cls(repo, secret)
+        token = os.getenv("ANSI_LINEAR_PUBLISH_TOKEN", "").strip()
+        if token and token == os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip():
+            raise ValueError("use a separate publish token from the GitHub read token")
+        return cls(repo, secret, publish_token=token or None)
 
     async def connected(self, http):
         """Resolve the connected user once per receiver start. Never infer it from a PR."""
         token = os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip()
+        if not token and self.publish_token:
+            return replace(self, owner=None)  # CI needs no personal read credential.
         if token:
             try:
                 async with http.get(
@@ -60,7 +66,7 @@ class GitHub:
             except (ClientError, TimeoutError, ValueError):
                 pass
         logging.getLogger(__name__).warning(
-            "GitHub wakeups unavailable. Check GITHUB_PERSONAL_ACCESS_TOKEN and restart the receiver."
+            "Owner feedback unavailable. Check GITHUB_PERSONAL_ACCESS_TOKEN to enable it."
         )
         return replace(self, owner=None)
 

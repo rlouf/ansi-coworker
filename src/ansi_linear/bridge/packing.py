@@ -187,6 +187,11 @@ async def probe():
     )
 
 
+def normalized(text):
+    """Use exactly the same bytes in the sandbox, diff and published commit."""
+    return text.rstrip("\n") + "\n"
+
+
 def diff(files, source, tests):
     changes = []
     for name, old, new in (
@@ -201,7 +206,7 @@ def diff(files, source, tests):
             or len(new.encode()) > 10000
         ):
             raise Rejected("The specialist returned invalid or oversized files.")
-        new = new.rstrip("\n") + "\n"
+        new = normalized(new)
         if old == new:
             raise Rejected("No implementation change was supplied.")
         path = f"{DIRECTORY}/{name}"
@@ -221,11 +226,11 @@ async def verify(files, source, tests, decision, *, parent=None):
     patch = diff(files, source, tests)
     with tempfile.TemporaryDirectory(prefix="ansi-pack-", dir=parent) as folder:
         path = Path(folder)
-        (path / "packlist.py").write_bytes((source.rstrip("\n") + "\n").encode())
+        (path / "packlist.py").write_bytes(normalized(source).encode())
         (path / "test_packlist.py").write_bytes(files["test_packlist.py"].encode())
         # Execute the original suite before introducing the proposed test module.
         await run(path, "-m", "unittest", "-v", "test_packlist")
-        (path / "test_json.py").write_bytes((tests.rstrip("\n") + "\n").encode())
+        (path / "test_json.py").write_bytes(normalized(tests).encode())
         results = await run(path, "-m", "unittest", "discover", "-v")
         if (
             b"test_json." not in results

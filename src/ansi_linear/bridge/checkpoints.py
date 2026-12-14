@@ -31,7 +31,7 @@ def settings(db):
 def queue(db, row, data):
     """Attach the log to a real handoff or question. Never emit a second comment."""
     body, log = data["body"], data.get("work_log")
-    if row["mode"] not in ("delegate", "result") or not worklog.valid(log):
+    if row["mode"] not in ("delegate", "worker", "result") or not worklog.valid(log):
         return body
     if policy := settings(db):
         # Enabling creation later must not promote a queued proposal to a write.
@@ -215,7 +215,7 @@ def fallback(db, job, data, section):
     else:
         db.execute(
             """UPDATE outbox SET body=body || ? WHERE request=?
-            AND kind IN ('response','elicitation') AND remote IS NULL""",
+            AND kind IN ('response','elicitation','error','thought') AND remote IS NULL""",
             ("\n\n" + note, job["request"]),
         )
 

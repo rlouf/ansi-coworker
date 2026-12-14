@@ -5,7 +5,7 @@ import hashlib
 import json
 import time
 
-from . import artifacts, checkpoints, packing, state, workflow
+from . import artifacts, checkpoints, drafts, github, packing, state, workflow
 from .linear import Failure
 
 
@@ -63,6 +63,10 @@ def request_change(db, row, data):
         return
     if row["matched"]:
         state.enqueue(db, row["request"], "board.resumed", "")
+    if previous and previous["stage"] == "ci":
+        db.execute(
+            "UPDATE patch_jobs SET stage='superseded' WHERE id=?", (previous["id"],)
+        )
     checkpoints.queue(db, row, data)
     state.enqueue(db, row["request"], "work.start", decision)
 
@@ -120,7 +124,7 @@ def start(db, job, profile):
     )
 
 
-def result(db, work_id, failure=None, asset=None):
+def result(db, work_id, failure=None, asset=None, *, draft=False):
     """Commit a single host result before waking the liaison again."""
     db.execute(
         "UPDATE patch_jobs SET stage='result',failure=?,asset=? WHERE id=?",
@@ -133,9 +137,13 @@ def result(db, work_id, failure=None, asset=None):
         work_id,
         {
             "work_id": work_id,
-            "passed": bool(asset),
+            "passed": bool(asset and not failure),
             "body": failure
-            or "The regression suite and CLI checks passed. The host uploaded the private patch to Linear.",
+            or (
+                "Local checks and the required CI run passed on the draft PR."
+                if draft
+                else "The regression suite and CLI checks passed. The host uploaded the private patch to Linear."
+            ),
         },
     )
 
@@ -171,6 +179,9 @@ async def dispatch(linear, job):
         raise Failure(403)
     asset, failure = None, None
     work_id = key.removeprefix("worker:")
+    if job["kind"] in ("work.publish", "work.ci"):
+        await deliver_draft(linear, job, work_id)
+        return
     if job["kind"] == "work.upload":
         patch = db.execute(
             "SELECT patch FROM patch_jobs WHERE id=? AND stage='uploading'", (work_id,)
@@ -200,6 +211,104 @@ async def dispatch(linear, job):
         )
 
 
+def draft_link(draft):
+    return f"[Draft PR #{draft['number']}](<{draft['url']}>)"
+
+
+def draft_log(db, row, change, evidence, next_step):
+    empty = "[]" if change["decision"] == "array" else "no output"
+    checkpoints.queue(
+        db,
+        row,
+        {
+            "body": evidence,
+            "work_log": {
+                "plan": "Add opt-in JSON export while preserving the original text output.",
+                "decisions": f"Empty JSON lists produce {empty}. Preserve Unicode and order.",
+                "evidence": evidence,
+                "next": next_step,
+            },
+        },
+    )
+
+
+async def deliver_draft(linear, job, work):
+    db, key = linear.db, job["request"]
+    publishing = job["kind"] == "work.publish"
+    expected = "publishing" if publishing else "ci"
+    change = db.execute("SELECT * FROM patch_jobs WHERE id=?", (work,)).fetchone()
+    draft = drafts.get(db, work)
+
+    def active():
+        grant = workflow.active(linear, key)
+        return bool(
+            grant
+            and grant["generation"] == draft["generation"]
+            and target(db, job["thread"])
+            and db.execute(
+                "SELECT stage FROM patch_jobs WHERE id=?", (work,)
+            ).fetchone()[0]
+            == expected
+        )
+
+    async def authorized(refresh=False):
+        if refresh and not await workflow.permits_delivery(linear, job):
+            return False
+        return active()
+
+    failure = None
+    try:
+        if active():
+            if publishing:
+                number, url = await drafts.publish(linear, job, change, authorized)
+            elif not await drafts.current(linear, draft):
+                failure = "The saved draft or its head changed. I couldn’t verify CI against the published revision."
+            elif draft["conclusion"] != "success":
+                failure = f"The required CI check finished with {draft['conclusion']}."
+    except Failure:
+        if job["tries"] < 3:
+            raise
+        failure = "I couldn’t confirm the GitHub operation. Inspect the repository before retrying."
+    except (drafts.Conflict, KeyError, AttributeError, TypeError, ValueError):
+        failure = "I couldn’t verify the configured repository, branch or draft PR. Check GitHub access and the pinned base."
+    with state.transaction(db):
+        if active():
+            if publishing and not failure:
+                state.finish_write(db, job)
+                db.execute(
+                    "UPDATE drafts SET number=?,url=? WHERE work=?", (number, url, work)
+                )
+                db.execute(
+                    "UPDATE patch_jobs SET stage='ci',asset=? WHERE id=?", (url, work)
+                )
+                published = drafts.get(db, work)
+                progress = f"{draft_link(published)} at {published['head']}. Local checks passed. Waiting for CI."
+                draft_log(
+                    db,
+                    job,
+                    change,
+                    progress,
+                    "Wait for the required GitHub check or reply here to revise.",
+                )
+                state.enqueue(db, key, "thought", progress)
+                if not draft["number"] and linear.config.github.owner:
+                    github.change_watch(
+                        db,
+                        draft["repo"],
+                        number,
+                        job["thread"],
+                        workflow.active(linear, key)["actor"],
+                        "watch",
+                    )
+                drafts.match_check(db, work)
+            else:
+                result(db, work, failure, draft["url"], draft=True)
+        db.execute(
+            "UPDATE outbox SET remote=?,sent=? WHERE id=?",
+            ("failed" if failure else "processed", time.time(), job["id"]),
+        )
+
+
 async def test_job(db, root, job):
     work_id = job["id"]
     key = "worker:" + work_id
@@ -222,6 +331,12 @@ async def test_job(db, root, job):
         db.execute("DELETE FROM executions WHERE request=?", (key,))
         if failure:
             result(db, work_id, failure)
+        elif drafts.reserve(db, job):
+            db.execute(
+                "UPDATE patch_jobs SET stage='publishing',patch=? WHERE id=?",
+                (patch, work_id),
+            )
+            state.enqueue(db, key, "work.publish", "")
         else:
             db.execute(
                 "UPDATE patch_jobs SET stage='uploading',patch=? WHERE id=?",
@@ -263,22 +378,45 @@ def handoff(db, row, data):
     if not job or not profile:
         return
     db.execute("UPDATE patch_jobs SET stage='done' WHERE id=?", (work_id,))
+    draft = drafts.get(db, work_id)
+    if draft and draft["url"]:
+        check_url = f"{draft['url']}/checks?check_run_id={draft['run']}"
+        evidence = f"[Draft PR #{draft['number']} · CI run](<{check_url}>) at {draft['head']}. "
+        evidence += job["failure"] or "The required check passed."
     if job["failure"] or not job["asset"] or not job["patch"]:
+        message = job["failure"] or "No verified patch was produced."
+        if draft and draft["url"]:
+            draft_log(
+                db, row, job, evidence, "Inspect the check and request a revision here."
+            )
+            message = evidence
         state.enqueue(
             db,
             row["request"],
             "error",
-            (job["failure"] or "No verified patch was produced.")
+            message
             + " I kept the issue in progress. Reply here to request a revision.",
         )
         return
     decision = "[]" if job["decision"] == "array" else "no output"
-    digest = hashlib.sha256(job["patch"].encode()).hexdigest()
-    link = f"[Download the patch](<{job['asset']}>)"
+    if draft:
+        introduction = (
+            f"{draft_link(draft)} at {draft['head']}. [CI run](<{check_url}>) passed.\n\n"
+            f"Branch `{draft['branch']}`. Base commit {profile['base']}. Empty JSON lists produce {decision}.\n\n"
+        )
+        next_step = "Review the draft or reply in this thread with a revision. Only a human can merge."
+    else:
+        digest = hashlib.sha256(job["patch"].encode()).hexdigest()
+        link = f"[Download the patch](<{job['asset']}>)"
+        introduction = (
+            f"{link} for the packing-list CLI. Empty JSON lists produce {decision}.\n\n"
+            f"Base commit {profile['base']}. Apply from the repository root with "
+            "`git apply --check packing-list.patch` and `git apply packing-list.patch`.\n\n"
+        )
+        next_step = "Accept the patch or reply in this thread with a revision. Nothing was pushed or merged."
+        evidence = f"{link} passed the regression suite and independent CLI checks."
     report = (
-        f"{link} for the packing-list CLI. Empty JSON lists produce {decision}.\n\n"
-        f"Base commit {profile['base']}. Apply from the repository root with "
-        "`git apply --check packing-list.patch` and `git apply packing-list.patch`.\n\n"
+        f"{introduction}"
         "Changed packlist.py and added test_json.py in examples/packing-list. "
         "The original text tests are unchanged.\n\n"
         "Passed in that directory\n\n"
@@ -288,27 +426,16 @@ def handoff(db, row, data):
         "python3 packlist.py --json café 帽子 'spare socks' café\n~~~\n\n"
         "Verified empty output, Unicode, spaces, duplicates and item order. "
         "The leading --json argument is now reserved. Review the code before running it outside the sandbox.\n\n"
-        f"Patch SHA-256 {digest}\n\n"
     )
+    if not draft:
+        report += f"Patch SHA-256 {digest}\n\n"
     if (
         isinstance(data, dict)
         and isinstance(data.get("body"), str)
         and 0 < len(data["body"]) <= 800
     ):
         report += data["body"] + "\n\n"
-    report += "Accept the patch or reply in this thread with a revision. Nothing was pushed or merged."
-    checkpoints.queue(
-        db,
-        row,
-        {
-            "body": report,
-            "work_log": {
-                "plan": "Add opt-in JSON export while preserving the original text output.",
-                "decisions": f"Empty JSON lists produce {decision}. Preserve Unicode and order.",
-                "evidence": f"{link} passed the regression suite and independent CLI checks.",
-                "next": "Review the patch or request a revision in this thread.",
-            },
-        },
-    )
+    report += next_step
+    draft_log(db, row, job, evidence, next_step)
     state.enqueue(db, row["request"], "response", report)
     state.enqueue(db, row["request"], "board.ready", "")

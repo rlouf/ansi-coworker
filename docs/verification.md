@@ -2,7 +2,7 @@
 
 ## Recorded local run
 
-All 107 tests in `make test-live` passed in groups on Linux with
+All 118 tests in `make test-live` passed in groups on Linux with
 Python 3.12 and the [pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
 The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
@@ -10,8 +10,8 @@ shortened event bodies based on the [webhook schema](https://github.com/linear/l
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **7 ms**. The first `thought` reached the stand-in for
-Linear in **7 ms** from the same start, rounded to milliseconds. The
+to HTTP 200 was **45 ms**. The first `thought` reached the stand-in for
+Linear in **53 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
@@ -182,7 +182,7 @@ a queued response. Revocation during OAuth prevents an old callback from
 reinstalling the app. A [project test](../tests/live/test_projects.py)
 loses the reply to a project creation already accepted when Stop arrives.
 The confirmation flags the uncertain outcome and restart sends no retry.
-GitHub access in this example is read-only. The sample worker has a
+The GitHub MCP stays read-only. The sample worker has a
 dedicated session and a separate sandbox for running tests.
 
 ## Tested packing-list patches
@@ -219,6 +219,31 @@ against Linear's [GraphQL schema](https://github.com/linear/linear/blob/master/p
 The local model provides fixed answers and never runs a guest shell.
 These tests exercise the host sandbox, journal, routing and HTTP delivery.
 Real model behavior and Linear storage permissions still need a live check.
+
+## Draft PRs and signed checks
+
+The [11 publishing tests](../tests/live/test_drafts.py) use disposable
+local Git clones behind a loopback GitHub API. The fixture commits the
+bytes from the receiver's request to the requested branch and verifies
+the expected parent. It checks the source, tests, unchanged default
+branch and sandbox results. The model and Linear API are local fixtures.
+No publishing credentials are needed to repeat these tests.
+
+- Losing all three write responses leaves one branch, one commit and one
+  draft PR. A check can arrive before the PR response. Restarting after
+  a lost PR response recovers the draft even without the read plugin.
+- The signed webhook tests cover success, failure, delivery replay, a new
+  delivery ID for the same run, a bad signature and mismatched repositories,
+  PRs, apps, checks or revisions. The current head advances once.
+- A revision during CI updates the same draft. The old result is ignored.
+  An unexpected human push blocks publication. A mention, undelegation
+  and Stop prevent subsequent writes. Stopped jobs ignore later CI events.
+
+The four GraphQL operations in [the host adapter](../src/ansi_linear/bridge/drafts.py)
+validate against [GitHub's schema](https://github.com/octokit/graphql-schema/blob/main/schema.graphql).
+The [sample workflow](../config/packing-ci.yml) passed actionlint 1.7.12.
+The installed listener and Linux sandbox ran locally. No GitHub Actions
+runner or provider webhook was involved.
 
 ## Live verification still needed
 
@@ -334,3 +359,19 @@ at the reported commit. Repeat the commands in the reply after review.
 Request a revision in the same thread. Check the original patch stays
 available and its replacement applies to the original base. Verify the
 human assignee is unchanged and no GitHub credentials were needed.
+
+### Verify publishing in a disposable repository
+
+Follow the [draft PR walkthrough](draft-pr.md) with a fresh repository,
+an installation token scoped to that repository and a test Linear project.
+Confirm the repository and draft destination in the question before
+answering. Compare the PR head, check run and Work log. Check that the
+draft stays open and the default branch stays unchanged.
+
+Redeliver a successful check and confirm that it produces no extra
+reply. Request a revision, redeliver the previous check while CI runs
+and confirm that only the new head can advance the issue. For a failure
+test, configure the disposable repository's CI to fail before pinning
+the base. Check that the issue stays In Progress and links to the failed
+run. Stop another waiting job and redeliver its check. Verify no further
+publication, response or board change.

@@ -5,7 +5,7 @@ import logging
 import time
 from datetime import datetime
 
-from . import packing, state
+from . import drafts, packing, state
 from .linear import Failure
 
 LOG = logging.getLogger(__name__)
@@ -70,6 +70,10 @@ def resolve(items, selector, option):
 async def configure(linear, args):
     if args.create_subissues and not args.work_log:
         raise ValueError("--create-subissues requires --work-log")
+    if args.draft_pr and not args.sample_project:
+        raise ValueError("--draft-pr requires --sample-project")
+    if not args.draft_pr and (args.ci_check is not None or args.ci_app_id is not None):
+        raise ValueError("CI settings require --draft-pr")
     if args.disable:
         with state.transaction(linear.db):
             retire_samples(linear.db)
@@ -77,7 +81,7 @@ async def configure(linear, args):
         print("Delegated board updates disabled.")
         return
     token = await linear.access()
-    profile = None
+    profile = policy = None
     if args.sample_project:
         project = (await linear.graphql(token, PROJECT, id=args.sample_project))[
             "project"
@@ -95,9 +99,12 @@ async def configure(linear, args):
         profile = (1, project["id"], repo, base, packing.PROFILE, json.dumps(files))
         print(f"Sample project {project['id']} in team {linear.config.team}")
         print(f"Worker {packing.PROFILE} using {repo} at {base}")
-        print(
-            "Applying this profile permits private Linear patch uploads for verified delegations in this project."
-        )
+        if args.draft_pr:
+            policy = await drafts.configure(linear, base, args.ci_check, args.ci_app_id)
+        else:
+            print(
+                "Applying this profile permits private Linear patch uploads for verified delegations in this project."
+            )
     elif args.sample_repo or args.sample_base:
         raise ValueError("Set --sample-project to enable the sample worker")
     labels, after = [], None
@@ -140,7 +147,11 @@ async def configure(linear, args):
     if args.apply:
         with state.transaction(linear.db):
             old = linear.db.execute("SELECT * FROM sample_profile").fetchone()
-            if old and tuple(old) != profile:
+            previous = linear.db.execute("SELECT * FROM draft_policy").fetchone()
+            if old and (
+                tuple(old) != profile
+                or (tuple(previous) if previous else None) != policy
+            ):
                 retire_samples(linear.db)
             linear.db.execute(
                 "INSERT OR REPLACE INTO workflow VALUES (1,?,?,?)",
@@ -149,6 +160,10 @@ async def configure(linear, args):
             if profile:
                 linear.db.execute(
                     "INSERT INTO sample_profile VALUES(?,?,?,?,?,?)", profile
+                )
+            if policy:
+                linear.db.execute(
+                    "INSERT INTO draft_policy VALUES(?,?,?,?,?,?)", policy
                 )
             if args.work_log:
                 linear.db.execute(
@@ -341,6 +356,12 @@ async def current(linear, key, **options):
 async def execute(linear, job):
     """Only the receiver holds a token. Recheck the grant on every attempt."""
     key, action = job["request"], job["kind"]
+    if action == "board.ready":
+        draft = drafts.get(linear.db, key.removeprefix("result:"))
+        if draft and (
+            draft["conclusion"] != "success" or not await drafts.current(linear, draft)
+        ):
+            return False
     checked = await current(linear, key)
     if not checked:
         return False

@@ -66,6 +66,9 @@ class Board:
             "sample_project": None,
             "sample_repo": None,
             "sample_base": None,
+            "draft_pr": False,
+            "ci_check": None,
+            "ci_app_id": None,
             "apply": True,
             "disable": False,
         }

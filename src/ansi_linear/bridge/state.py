@@ -97,6 +97,25 @@ CREATE TABLE IF NOT EXISTS patch_jobs (
     source TEXT, tests TEXT, patch TEXT, asset TEXT, failure TEXT
 );
 CREATE INDEX IF NOT EXISTS patch_by_thread ON patch_jobs(thread,stage);
+CREATE TABLE IF NOT EXISTS draft_policy (
+    singleton INTEGER PRIMARY KEY REFERENCES workflow ON DELETE CASCADE,
+    repo TEXT NOT NULL, repo_id INTEGER NOT NULL, base_ref TEXT NOT NULL,
+    check_name TEXT NOT NULL, app_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS drafts (
+    work TEXT PRIMARY KEY REFERENCES patch_jobs, generation TEXT NOT NULL,
+    repo TEXT NOT NULL, repo_id INTEGER NOT NULL,
+    base_ref TEXT NOT NULL, base_sha TEXT NOT NULL, branch TEXT NOT NULL,
+    parent TEXT NOT NULL, head TEXT, number INTEGER, url TEXT,
+    run INTEGER, conclusion TEXT
+);
+CREATE INDEX IF NOT EXISTS draft_branch ON drafts(repo_id,branch);
+-- A fast check can arrive before GitHub returns the new PR number or head.
+CREATE TABLE IF NOT EXISTS check_events (
+    repo_id INTEGER NOT NULL, run INTEGER NOT NULL, work TEXT NOT NULL REFERENCES drafts,
+    number INTEGER NOT NULL, head TEXT NOT NULL, conclusion TEXT NOT NULL,
+    PRIMARY KEY (repo_id,run)
+);
 -- Keep only the owned section. The rest of the description belongs to the team.
 CREATE TABLE IF NOT EXISTS work_logs (
     issue TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
@@ -226,7 +245,8 @@ def retire(db, thread, *, actor=None, activity=None):
         JOIN inbox USING(request) WHERE thread=?""",
         (thread,),
     ):
-        body += f" A {effect} request was already sent and may have taken effect. Check Linear for its outcome."
+        service = "GitHub" if effect.startswith("GitHub") else "Linear"
+        body += f" A {effect} request was already sent and may have taken effect. Check {service} for its outcome."
     enqueue(db, request, "response", body)
 
 
