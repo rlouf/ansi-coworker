@@ -9,7 +9,7 @@ from datetime import datetime
 
 from aiohttp import web
 
-from . import github, projects, workflow
+from . import checkpoints, github, projects, workflow
 from .state import disable, enqueue, retire, transaction
 
 
@@ -58,16 +58,19 @@ def timestamp(value):
     raise web.HTTPBadRequest()
 
 
-def new_control(db, event):
+def control_key(event):
     # Linear can retry with a new delivery header and webhook timestamp.
     # Keep a fingerprint of the signed control, never a copy of the issue.
     body = dict(event)
     if body.get("createdAt") or obj(body.get("data") or {}).get("updatedAt"):
         body.pop("webhookTimestamp", None)
         body.pop("webhookId", None)
-    key = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def new_control(db, event):
     return db.execute(
-        "INSERT OR IGNORE INTO deliveries VALUES(?)", ("control:" + key,)
+        "INSERT OR IGNORE INTO deliveries VALUES(?)", ("control:" + control_key(event),)
     ).rowcount
 
 
@@ -78,6 +81,13 @@ def issue_control(db, app, event):
     moved = issue.get("teamId") != app["team"]
     if moved and old.get("teamId") != app["team"]:
         return
+    if action == "remove" or (
+        action == "update"
+        and {"stateId", "parentId", "teamId", "archivedAt", "trashed"}.intersection(old)
+    ):
+        checkpoints.child_changed(
+            db, identifier(issue.get("id")), "child:" + control_key(event)
+        )
     closed = (
         moved
         or action == "remove"

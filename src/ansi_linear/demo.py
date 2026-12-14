@@ -6,6 +6,7 @@ import json
 import secrets
 from dataclasses import asdict, dataclass
 
+from . import worklog
 from .sample import Event, Settings, conversation
 
 
@@ -20,6 +21,8 @@ class FakeLinear:
     def __init__(self):
         self.secret = secrets.token_bytes(32)
         self.activities: list[Activity] = []
+        self.description = ""
+        self.owned = None
 
     def sign(self, event: Event) -> tuple[bytes, str]:
         # Sign the fixture's normalized event, not a production webhook.
@@ -28,6 +31,13 @@ class FakeLinear:
 
     def create_activity(self, thread: str, kind: str, body: str) -> None:
         self.activities.append(Activity(thread, kind, body))
+
+    def checkpoint(self, thread: str, data: dict[str, str]) -> None:
+        section = worklog.render(data, f"https://example.test/threads/{thread}")
+        updated = worklog.replace_section(self.description, self.owned, section)
+        if updated is not None:
+            self.description = updated
+            self.owned = {"section": section, "digest": worklog.digest(section)}
 
 
 class ScriptedWorker:
@@ -53,6 +63,15 @@ class ScriptedWorker:
             self.waiting_for = None
             kind = "progress"
             body = "Resumed. I’ll test [] in JSON mode and preserve empty text output."
+            self.linear.checkpoint(
+                thread,
+                {
+                    "plan": "Keep text output unchanged and add optional JSON export.",
+                    "decisions": event.payload["body"],
+                    "evidence": "test_preserves_unicode covers text. JSON coverage is still missing.",
+                    "next": "Add the empty-array and Unicode JSON regression tests.",
+                },
+            )
         elif event.payload["mode"] == "advice":
             kind = "response"
             body = "Nothing. The loop in packlist.py prints one line per item."
@@ -60,6 +79,16 @@ class ScriptedWorker:
             self.waiting_for = event.thread
             kind = "question"
             body = "Should an empty JSON list print [] or nothing? I recommend []."
+            self.linear.description = event.payload["body"]
+            self.linear.checkpoint(
+                thread,
+                {
+                    "plan": "Check the text tests and agree on the JSON contract.",
+                    "decisions": "Empty JSON output is undecided.",
+                    "evidence": "TASK.md requires preserving the current text output.",
+                    "next": "Wait for the empty-list decision.",
+                },
+            )
 
         self.linear.create_activity(thread, kind, body)
         self.seen.add(event.key)
@@ -76,4 +105,6 @@ def demo(settings: Settings) -> None:
         print(f"{settings.app_name} ({activity.kind})  {activity.body}")
         if worker.waiting_for:
             print("  Waiting for input in the task thread.")
+        if linear.owned:
+            print(f"\nIssue after {step}\n\n{linear.description}")
     print("\nEnd of replay. No files changed or messages sent.")

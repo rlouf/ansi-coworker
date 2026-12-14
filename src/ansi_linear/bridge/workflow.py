@@ -21,12 +21,18 @@ TEAM = """query Workflow($team: String!, $after: String) {
 
 # The session's type is shared by mentions and delegations. Check the
 # authenticated actor and the latest actual change of delegate instead.
-CURRENT = """query Delegation($thread: String!) {
+CURRENT = """query Delegation($thread: String!, $log: Boolean! = false, $children: [ID!]! = []) {
   agentSession(id: $thread) {
     id createdAt dismissedAt archivedAt sourceComment { id } sourceMetadata
-    appUser { id } creator { id app } comment { user { id } }
+    appUser { id } creator { id app } url @include(if: $log)
+    comment { user { id } url @include(if: $log) }
     issue {
       id team { id } delegate { id } state { id type } labelIds
+      description @include(if: $log)
+      children(first: 250, filter: {id: {in: $children}}) @include(if: $log) {
+        nodes { id identifier url state { name } team { id } }
+        pageInfo { hasNextPage }
+      }
       archivedAt completedAt canceledAt trashed
       history(first: 50, orderBy: createdAt) {
         nodes { id createdAt actorId fromDelegate { id } toDelegate { id } }
@@ -50,6 +56,8 @@ def resolve(items, selector, option):
 
 
 async def configure(linear, args):
+    if args.create_subissues and not args.work_log:
+        raise ValueError("--create-subissues requires --work-log")
     if args.disable:
         linear.db.execute("DELETE FROM workflow")
         print("Delegated board updates disabled.")
@@ -88,11 +96,21 @@ async def configure(linear, args):
         ("Needs input", label),
     ):
         print(role, f"{item['name']} ({item['id']})" if item else "disabled")
+    print("Work log", "enabled" if args.work_log else "disabled")
+    print(
+        "Sub-issues", "create in this team" if args.create_subissues else "propose only"
+    )
     if args.apply:
-        linear.db.execute(
-            "INSERT OR REPLACE INTO workflow VALUES (1,?,?,?)",
-            (progress["id"], review["id"], label and label["id"]),
-        )
+        with state.transaction(linear.db):
+            linear.db.execute(
+                "INSERT OR REPLACE INTO workflow VALUES (1,?,?,?)",
+                (progress["id"], review["id"], label and label["id"]),
+            )
+            if args.work_log:
+                linear.db.execute(
+                    "INSERT INTO work_log_settings VALUES (1,?)",
+                    (args.create_subissues,),
+                )
         print("Delegated board updates enabled.")
     else:
         print("Dry run. No workflow settings or issues changed.")
@@ -239,7 +257,7 @@ def active(linear, request):
         FROM work_items i JOIN delegations d USING(thread,actor)
         JOIN installation JOIN workflow w
         WHERE request=? AND i.stopped=0 AND access IS NOT NULL
-        AND i.mode IN ('checking','delegate')
+        AND i.mode IN ('checking','delegate','log_refresh')
     """,
         (request,),
     ).fetchone()
@@ -251,25 +269,36 @@ def active(linear, request):
         return row
 
 
-async def execute(linear, job):
-    """Only the receiver holds a token. Recheck the grant on every attempt."""
-    key, action = job["request"], job["kind"]
+async def current(linear, key, **options):
+    """Recheck the handoff and local authority after the last network read."""
     row = active(linear, key)
     if not row:
-        return False
+        return None
     token = await linear.access()
     if not active(linear, key):
-        return False
-    result = await linear.graphql(token, CURRENT, thread=row["thread"])
+        return None
+    result = await linear.graphql(token, CURRENT, thread=row["thread"], **options)
+    if not active(linear, key):
+        return None
     session = result["agentSession"]
     grant = generation(session, row)
     if row["generation"] and grant != row["generation"]:
         # A previous handoff cannot speak on behalf of its replacement.
         with state.transaction(linear.db):
             state.retire(linear.db, row["thread"])
-        return False
+        return None
     if not grant:
+        return None
+    return row, token, session, grant
+
+
+async def execute(linear, job):
+    """Only the receiver holds a token. Recheck the grant on every attempt."""
+    key, action = job["request"], job["kind"]
+    checked = await current(linear, key)
+    if not checked:
         return False
+    row, token, session, grant = checked
     patch = changes(row, session["issue"], action)
     if patch is None or not active(linear, key):
         return False

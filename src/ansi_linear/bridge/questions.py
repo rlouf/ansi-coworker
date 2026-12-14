@@ -3,11 +3,11 @@
 import json
 
 
-def prior_context(db, row):
+def prior_context(db, row, reserved=0):
     """Rebuild the human brief and decision trail from the authenticated thread."""
     # The runtime can restore assistant text without earlier event bodies.
     # Leave space for the envelope in the SDK's single 64 KiB publish.
-    remaining = 56000 - len(json.dumps(row["body"]))
+    remaining = 56000 - len(json.dumps(row["body"])) - reserved
     prior = []
     for item in db.execute(
         """SELECT i.body, o.body AS question FROM inbox i

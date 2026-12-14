@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ansi import ProtocolError, Runtime
 
-from . import cancellation, projects, questions, state
+from . import cancellation, checkpoints, projects, questions, state
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,14 @@ async def publish(db, runtime, row):
         if row["activity"]:
             payload["activity_id"] = row["activity"]
             if row["mode"] == "delegate":
-                payload.update(questions.prior_context(db, row))
+                summary = checkpoints.previous(db, row["thread"])
+                if summary and len(json.dumps(summary)) < 7000:
+                    payload["previous_work_log"] = summary
+                payload.update(
+                    questions.prior_context(
+                        db, row, len(json.dumps(payload.get("previous_work_log")))
+                    )
+                )
     receipt = await runtime.publish(
         kind,
         payload,
@@ -172,7 +179,13 @@ def collect(db, event):
         if update:
             data = event["payload"]
             if (
-                set(data) not in ({"body"}, {"body", "project"}, {"body", "outcome"})
+                set(data)
+                not in (
+                    {"body"},
+                    {"body", "project"},
+                    {"body", "outcome"},
+                    {"body", "outcome", "work_log"},
+                )
                 or not isinstance(data["body"], str)
                 or not data["body"].strip()
                 or len(data["body"]) > 8000
@@ -183,8 +196,9 @@ def collect(db, event):
                 if db.execute(
                     "SELECT 1 FROM questions WHERE request=?", (request,)
                 ).fetchone():
+                    body = checkpoints.queue(db, row, data)
                     state.enqueue(db, request, "board.needs_input", "")
-                    state.enqueue(db, request, "elicitation", data["body"])
+                    state.enqueue(db, request, "elicitation", body)
                 else:
                     state.enqueue(
                         db,
@@ -195,8 +209,9 @@ def collect(db, event):
             elif row["mode"] == "delegate" and (
                 outcome == "ready" or (outcome == "resumed" and row["matched"])
             ):
+                body = checkpoints.queue(db, row, data)
                 state.enqueue(db, request, "board." + outcome, "")
-                state.enqueue(db, request, "response", data["body"])
+                state.enqueue(db, request, "response", body)
             elif "project" not in data:
                 state.enqueue(db, request, "response", data["body"])
             elif not projects.propose(db, request, data["project"], data["body"]):

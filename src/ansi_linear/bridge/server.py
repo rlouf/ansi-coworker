@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from . import github, projects, state, workflow
+from . import checkpoints, github, projects, state, workflow
 from .linear import Config, Failure, Linear, authorize
 from .webhooks import accept, identifier, signed_json, verify
 
@@ -40,6 +40,10 @@ async def dispatch(linear, sock, root):
             try:
                 if row["kind"].startswith("board."):
                     await workflow.dispatch(linear, row)
+                    state.wake(root, "listener")
+                    continue
+                if row["kind"] == "work_log":
+                    await checkpoints.dispatch(linear, row)
                     state.wake(root, "listener")
                     continue
                 if not await workflow.permits_delivery(linear, row):

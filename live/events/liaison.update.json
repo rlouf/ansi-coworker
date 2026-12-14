@@ -4,6 +4,21 @@
   "properties": {
     "body": {"type": "string", "minLength": 1, "maxLength": 8000},
     "outcome": {"type": "string", "enum": ["ready", "question", "resumed"]},
+    "work_log": {
+      "type": "object",
+      "properties": {
+        "plan": {"type": "string", "minLength": 1, "maxLength": 400},
+        "decisions": {"type": "string", "minLength": 1, "maxLength": 400},
+        "evidence": {"type": "string", "minLength": 1, "maxLength": 400},
+        "next": {"type": "string", "minLength": 1, "maxLength": 400},
+        "subissues": {
+          "type": "array", "maxItems": 3,
+          "items": {"type": "string", "minLength": 1, "maxLength": 120}
+        }
+      },
+      "required": ["plan", "decisions", "evidence", "next"],
+      "additionalProperties": false
+    },
     "project": {
       "type": "object",
       "properties": {

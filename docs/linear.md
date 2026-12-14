@@ -3,7 +3,8 @@
 This guide connects one Linear OAuth app, one test team and one dedicated
 ansi runtime on a Linux host. Linear displays the final `agentActivityCreate`
 response in the session's thread. You can also enable [delegated board
-updates](#enable-delegated-board-updates), [PR wakeups](#watch-a-pull-request)
+updates](#enable-delegated-board-updates), a [Work log](#keep-a-work-log),
+[PR wakeups](#watch-a-pull-request)
 and [project creation](#create-a-linear-project) for selected people.
 The receiver never posts a separate comment or executes a code change.
 
@@ -91,7 +92,8 @@ state directory. Verify the installed names before restarting the runtime.
 The example works without either MCP connection. A mention, a follow-up
 and a reviewed project draft use the Linear **app**. Its signed webhooks
 wake the listener. The receiver uses the app identity to post activities,
-manage delegated status updates and submit an approved project. These operations need the original thread,
+manage delegated status updates, maintain a Work log, create linked
+sub-issues and submit an approved project. These operations need the original thread,
 a verified person and durable retry state.
 
 For additional context, ansi mounts read tools during a turn. The listener
@@ -301,7 +303,8 @@ the watches. Repeat the watch command after re-enabling.
    and the webhook URL to `https://ansi.example.org/webhooks/linear`, replacing
    the hostname in both. Enable **Agent session events**, **Issues** and
    permission changes. Keep revocation events enabled. Issue events can
-   stop work on closure, removal or loss of delegation. They never start it.
+   stop work on closure, removal or loss of delegation. Changes to a linked
+   child can refresh its parent’s Work log. Neither path starts a model turn.
 3. Forward the paths below to the loopback receiver over HTTPS. Include
    `/webhooks/github` only for [PR wakeups](#watch-a-pull-request). Preserve
    the request bytes, `Linear-Signature` and `Linear-Delivery`. Disable
@@ -360,7 +363,8 @@ The [authorization code flow](https://linear.app/developers/oauth-2-0-authentica
 uses an app actor, S256 PKCE and a one-use state valid for ten minutes.
 Generating a new link invalidates the previous one. The callback checks
 `viewer.id`, organization and exact team access. The pilot requests
-`read` for identity and access checks, `write` for activities, optional board updates and approved projects,
+`read` for identity and access checks, `write` for activities, optional board
+updates, Work logs, sub-issues and approved projects,
 `app:mentionable` for mentions and `app:assignable` for the delegate
 picker. The write scope is broad. Verify the minimum grant in the test
 workspace before expanding access. Personal API keys cannot post agent
@@ -482,14 +486,94 @@ Missing or ambiguous evidence means no board write. One history ID can
 authorize one thread only. A later handoff gets a different ID.
 
 Only the receiver can send `issueUpdate`. It supplies the issue ID from the
-verified thread and only a mapped state or label change. It never writes
-`assigneeId`, `delegateId`, the description or a complete label list.
+verified thread. The basic mapping allows only a mapped state or label
+change. The Work log option adds a separate description update. Neither
+operation writes `assigneeId`, `delegateId` or a complete label list.
 The read and mutation are separate API calls. Stop cannot recall an update
 already sent to Linear. The live example supports questions and revisions.
 It leaves file edits and final acceptance to a human.
 
 See the [picker and API checks](verification.md#verify-delegation-in-a-test-team)
 before enabling this on real work.
+
+## Keep a Work log
+
+Use this for delegated work that takes several turns. To see the example
+offline first, run `make demo`. In Linear, stop the receiver, load the
+receiver environment and preview the workflow with the option below.
+Repeat your team's state and label overrides on every invocation. Applying
+a mapping replaces the previous settings.
+
+```sh
+ansi-linear workflow --dry-run --work-log --needs-input "Needs input"
+ansi-linear workflow --apply --work-log --needs-input "Needs input"
+ansi-linear serve --port 8787
+```
+
+Omit `--needs-input` if you do not use that label. Run the
+[JSON export walkthrough](#answer-a-question-after-a-restart). While the
+question is open, add a link or checklist above the Work log. After your
+reply the brief and your edit should remain, with one updated section
+and a link back to the original discussion. A typical snapshot follows.
+
+> **Work log**
+>
+> **Plan** — Keep the current text output and add optional JSON export.
+>
+> **Decisions** — Empty JSON lists produce `[]`. Unicode must round-trip.
+>
+> **Evidence** — `test_preserves_unicode` covers the text path. JSON coverage is still missing.
+>
+> **Next** — Review the empty-list and Unicode regression cases.
+
+The agent supplies a short snapshot only at a decision, blocker or
+reviewable milestone. The receiver gets the discussion URL from Linear.
+An unchanged section costs no description write. Short answers, mentions,
+GitHub feedback and project drafts leave the description alone.
+
+### What happens when someone edits the issue
+
+The receiver reads the current description and handoff immediately before
+writing. It appends a single `## Work log` the first time and saves the
+owned text through its discussion link and a SHA-256 digest. Later edits
+replace just that exact section in the latest Markdown. Text before and
+after it passes through unchanged. An existing unowned heading, a missing,
+duplicated or edited section, or an unverifiable write sends the snapshot
+in the existing question or answer instead. Check the discussion before
+restoring the last version of a section you want ansi to manage again.
+
+**Concurrent edits have a race window.** Linear’s
+[`issueUpdate` input](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql)
+replaces the full description and provides no version check. An edit
+between the final read and mutation can be overwritten. Linear can also
+normalize Markdown. For heavily edited issues, leave `--work-log` off.
+After a lost mutation response, ansi checks for the intended section
+before recording success. It never blindly repeats the replacement.
+
+### Coordinate sub-issues
+
+Ask for independently reviewable outputs in the delegated thread. For
+example, ask ansi to propose separate issues for JSON encoding and CLI
+regression tests. By default these are suggestions in the Work log or,
+when logs are disabled, the reply. To let the receiver create them
+automatically, explicitly add `--create-subissues` to **both** workflow
+commands above. Only enable this for people you trust to create issues.
+There is no additional approval step for each child.
+
+The host accepts up to three titles per checkpoint. It fixes the parent
+and team from the verified delegation and links each new child back to
+the discussion. The receiver reserves a UUID per parent and title,
+ignoring case and repeated whitespace. Reuse the same title for retries.
+A materially different title counts as another output. The host checks
+the saved ID on the parent after an interrupted creation. Check Linear
+before manually recreating an unverified child.
+
+The parent lists the linked children and their current states. A signed
+child state change triggers a fresh parent read and a log refresh, without
+a model call or a recurring query. Moving a tracked child away removes
+its link. Stop or loss of delegation also stops refreshes. Reapply the
+mapping without `--create-subissues` to return to proposals, or omit both
+options to stop editing descriptions. Existing issues stay in Linear.
 
 ## Answer a question after a restart
 

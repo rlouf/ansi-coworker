@@ -2,7 +2,7 @@
 
 ## Recorded local run
 
-All 82 tests in `make test-live` passed in three groups on Linux with
+All 94 tests in `make test-live` passed in three groups on Linux with
 Python 3.12 and the [pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
 The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
@@ -10,8 +10,8 @@ shortened event bodies based on the [webhook schema](https://github.com/linear/l
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **19 ms**. The first `thought` reached the stand-in for
-Linear in **25 ms** from the same start, rounded to milliseconds. The
+to HTTP 200 was **6 ms**. The first `thought` reached the stand-in for
+Linear in **7 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
@@ -106,8 +106,8 @@ delivered the original link. These tests never create a live project.
 ## Delegated questions
 
 [Workflow tests](../tests/live/test_workflow.py) run the installed listener
-and a scripted model against a temporary Linear API. They inspect every
-issue mutation and reject any field except `stateId`, `addedLabelIds` and
+and a scripted model against a temporary Linear API. With Work logs off
+they inspect every issue mutation and reject any field except `stateId`, `addedLabelIds` and
 `removedLabelIds`. The fixture deliberately puts the review state first
 and uses custom names.
 
@@ -131,6 +131,28 @@ the original brief, question and reply. A later follow-up arrived once as
 `linear.reply`. Other cases cover two early replies, a repeated delivery,
 another sender, another thread, a second decision and a missing or
 misdirected wait.
+
+## Work log and sub-issues
+
+The [checkpoint tests](../tests/live/test_work_log.py) delegate the packing
+list brief, restart the receiver and runtime, and answer the question.
+The model sees the previous snapshot on its next turn. The test inserts
+human text above and below the log during execution. After the decision
+and a test coverage review there is one section with the original thread
+URL. The formatted brief, link, checklist and footer are intact.
+
+The [renderer tests](../tests/test_worklog.py) cover exact whitespace,
+duplicate headings, a missing section and a digest mismatch. A modified
+section in the integration test leaves the human version intact and adds
+the new snapshot to the existing reply. A lost mutation response followed
+by a human replacement causes no second write. Stop during the final
+read prevents both description edits and child creation.
+
+With creation enabled, the server accepts a child and drops its response,
+then does the same for the parent edit. The receiver finds both effects
+on the next read. A repeated child status webhook refreshes the parent
+once with no model turn. A later policy change cannot promote a saved
+proposal into an automatic creation. The tests use no live Linear data.
 
 ## Stopping work
 
@@ -247,3 +269,18 @@ The receiver never initiates delegation. Run the mutation above only
 from the human's test client. Then run the [restart walkthrough](linear.md#answer-a-question-after-a-restart)
 with the real app and model. Verify the guest can run `linear-turn`, the
 thread shows a free-text question, and the reply resumes it exactly once.
+
+### Verify the Work log in a disposable team
+
+1. [Enable the Work log](linear.md#keep-a-work-log) and repeat the JSON
+   walkthrough. Check the real link opens the correct thread. Edit a
+   checklist above the section during the wait. Confirm it survives the
+   next checkpoint. Check the rendered Markdown on a second update.
+2. Edit a line inside the section and ask for a revision. Verify the app
+   preserves your version and includes its proposed update in the thread.
+3. Use a fresh parent for the
+   [sub-issue walkthrough](linear.md#coordinate-sub-issues). Check that
+   proposals alone create no issues. With creation enabled in the test
+   team, verify each child’s parent, team and link. Change one child’s
+   state and check the parent refreshes without a new turn. Redeliver
+   the signed event and confirm there are no duplicate children or posts.

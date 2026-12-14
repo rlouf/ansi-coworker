@@ -61,6 +61,8 @@ class Board:
             "in_progress": "Building",
             "in_review": "Ready to check",
             "needs_input": "Blocked",
+            "work_log": False,
+            "create_subissues": False,
             "apply": True,
             "disable": False,
         }

@@ -85,6 +85,16 @@ def main() -> None:
         "--in-review", default="In Review", help="started state name or ID"
     )
     board.add_argument("--needs-input", help="optional label name or ID")
+    board.add_argument(
+        "--work-log",
+        action="store_true",
+        help="maintain a Work log on delegated issues",
+    )
+    board.add_argument(
+        "--create-subissues",
+        action="store_true",
+        help="create proposed sub-issues in the same team (requires --work-log)",
+    )
     receiver = commands.add_parser(
         "serve", help="serve OAuth and webhooks on loopback behind HTTPS"
     )

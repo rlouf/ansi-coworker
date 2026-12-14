@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS workflow (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), progress TEXT NOT NULL,
     review TEXT NOT NULL, needs_input TEXT
 );
+CREATE TABLE IF NOT EXISTS work_log_settings (
+    singleton INTEGER PRIMARY KEY REFERENCES workflow ON DELETE CASCADE,
+    create_subissues INTEGER NOT NULL
+);
 -- An eligible thread has no authority until the writer binds a unique
 -- Linear history record. A second thread cannot claim the same delegation.
 CREATE TABLE IF NOT EXISTS delegations (
@@ -78,6 +82,18 @@ CREATE TABLE IF NOT EXISTS outbox (
 );
 CREATE TABLE IF NOT EXISTS pending_writes (
     id TEXT PRIMARY KEY REFERENCES outbox, effect TEXT NOT NULL, started REAL NOT NULL
+);
+-- Keep only the owned section. The rest of the description belongs to the team.
+CREATE TABLE IF NOT EXISTS work_logs (
+    issue TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
+    section TEXT NOT NULL, digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS log_attempts (
+    id TEXT PRIMARY KEY REFERENCES outbox, section TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS subissues (
+    issue TEXT NOT NULL, title_key TEXT NOT NULL, title TEXT NOT NULL,
+    id TEXT PRIMARY KEY, pending_creation TEXT REFERENCES outbox, UNIQUE(issue,title_key)
 );
 -- The only permitted post to a stopped thread is its one host-authored
 -- receipt. Wait for the listener to finish the cancellation first.
