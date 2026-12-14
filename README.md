@@ -8,7 +8,15 @@ the assignee. If ansi asks a question, reply in that thread when you're
 ready, even after a restart. You decide when to close the issue.
 
 On a dedicated x86-64 Ubuntu 24.04 host with KVM, Git and Python 3, run
-these commands as a regular user.
+this in a private terminal as a regular user.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-linear/main/install.sh | sh
+```
+
+The [installer](install.sh) clones `main` into `~/ansi-linear` and opens
+the setup wizard. It leaves existing directories alone. To choose another
+location or review the code first, run these commands instead.
 
 ```sh
 git clone https://github.com/rlouf/ansi-linear.git
@@ -67,6 +75,7 @@ issues. Only the receiver writes to Linear.
 
 ## Set up the host
 
+After a curl install, run `cd ~/ansi-linear` first.
 Run `./ansi-linear setup` again to resume. Use `./ansi-linear status`
 to check the receiver and listener, `./ansi-linear configure` to edit
 one setting and `./ansi-linear stop` to stop the processes the wizard

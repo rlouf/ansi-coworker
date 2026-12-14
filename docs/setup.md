@@ -7,14 +7,31 @@ nested virtualization. You need a Linear workspace admin, a test team
 and a model account. SSH works. You can approve Linear in a browser on
 another computer.
 
+## Install and start the wizard
+
+With curl installed, run the [installer](../install.sh) in a private
+terminal. For a remote command, allocate a terminal with `ssh -t`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-linear/main/install.sh | sh
+```
+
+This runs the current installer from `main`. It creates `~/ansi-linear`,
+clones the repository there and starts `./ansi-linear setup` with input
+from your terminal. It stops if the path already exists. To resume your
+installation, run `cd ~/ansi-linear && ./ansi-linear setup`.
+
+To review a checkout before running setup or choose a different parent
+directory, use Git directly.
+
 ```sh
 git clone https://github.com/rlouf/ansi-linear.git
 cd ansi-linear
 ./ansi-linear setup
 ```
 
-Run the wizard in a private terminal. Press Ctrl-C to pause and repeat
-the last command to resume. Keep the checkout in place while the services
+Press Ctrl-C to pause and repeat `./ansi-linear setup` from the checkout
+to resume. Keep the checkout in place while the services
 are running. Use one receiver and one journal per installation. If you
 already use the [systemd deployment](deployment.md), manage it through that guide.
 
@@ -92,7 +109,8 @@ optional. See [adapt the agent](adapt.md).
 
 ## Manage the installation
 
-Run commands from the same checkout as the same user.
+Run commands from the same checkout as the same user. After a curl
+install, run `cd ~/ansi-linear` first.
 
 | Command | Effect |
 | --- | --- |

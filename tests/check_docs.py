@@ -34,6 +34,41 @@ def headings(text):
 
 
 class PublicExamples(unittest.TestCase):
+    def test_installer_requires_a_terminal_and_a_fresh_destination(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def run(*command):
+            return subprocess.run(
+                command,
+                check=False,
+                cwd=ROOT,
+                env={
+                    "HOME": str(home),
+                    "PATH": os.environ["PATH"],
+                    "GIT_ALLOW_PROTOCOL": "file",
+                },
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=10,
+            )
+
+        checkout = home / "ansi-linear"
+        result = run("sh", "install.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"terminal", result.stdout)
+        self.assertFalse(checkout.exists())
+
+        checkout.mkdir()
+        launcher = checkout / "ansi-linear"
+        launcher.write_text('#!/bin/sh\ntouch "$HOME/ran"\n')
+        launcher.chmod(0o700)
+        result = run("script", "-qefc", "cat install.sh | sh", "/dev/null")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"fresh directory", result.stdout)
+        self.assertTrue(launcher.exists())
+        self.assertFalse((home / "ran").exists())
+
     def test_links_shell_and_public_data(self):
         names = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
         files = {ROOT / os.fsdecode(name) for name in names.split(b"\0") if name}

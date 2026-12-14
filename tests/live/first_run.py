@@ -84,16 +84,17 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
 
     async def test_terminal_to_two_responses(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.checkout = root / "checkout"
-        self.checkout.mkdir()
+        upstream = root / "upstream"
+        upstream.mkdir()
         await asyncio.to_thread(
             subprocess.run,
-            ["git", "checkout-index", "-a", f"--prefix={self.checkout}/"],
+            ["git", "checkout-index", "-a", f"--prefix={upstream}/"],
             cwd=WORKSPACE.parent,
             check=True,
         )
         home = root / "home"
         home.mkdir(mode=0o700)
+        self.checkout = home / "ansi-linear"
         self.team, self.actor = str(uuid4()), str(uuid4())
         self.secret, self.signing, self.model = (secrets.token_hex() for _ in range(3))
         self.answers = []
@@ -134,7 +135,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             file.write_text(content.replace(old, new))
 
         local = str(api.make_url("/")).rstrip("/")
-        source = self.checkout / "src/ansi_linear"
+        source = upstream / "src/ansi_linear"
         substitute(source / "bridge/linear.py", "https://api.linear.app", local)
         substitute(
             source / "routing.py",
@@ -142,12 +143,34 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             f'http, "{public._base_url.origin()}",',
         )
 
+        # Exercise curl | sh, a real clone and the terminal handoff offline.
+        substitute(
+            upstream / "install.sh",
+            "https://github.com/rlouf/ansi-linear.git",
+            upstream.as_uri(),
+        )
+        for args in (
+            ["init", "-q", "-b", "main"],
+            ["add", "."],
+            [
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "Local setup fixture",
+            ],
+        ):
+            await asyncio.to_thread(
+                subprocess.run, ["git", *args], cwd=upstream, env=self.env, check=True
+            )
         process = await asyncio.create_subprocess_exec(
             "script",
             "-qefc",
-            "./ansi-linear setup",
+            'curl -fsSL "file://$PWD/install.sh" | sh',
             "/dev/null",
-            cwd=self.checkout,
+            cwd=upstream,
             env=self.env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
