@@ -106,7 +106,7 @@ class GitHubSetup(unittest.TestCase):
         with (
             patch(
                 "click.termui.visible_prompt_func",
-                side_effect=["", "41", "317", str(key), "y", "y"],
+                side_effect=["?", "", "41", "317", str(key), "y", "y"],
             ),
             patch.object(wizard, "hidden", return_value=HOOK),
             patch.object(
@@ -130,6 +130,8 @@ class GitHubSetup(unittest.TestCase):
         self.assertEqual(api.call_args_list[0].args[1], "/app/installations/317")
         self.assertEqual(api.call_args.args[1], "/installation/repositories?per_page=1")
         self.assertIn("2 accessible repositories", self.output.getvalue())
+        self.assertIn("Choose the App for coding", self.output.getvalue())
+        self.assertIn("/settings/installations/12345", self.output.getvalue())
         self.assertIn("follow-up commit", self.output.getvalue())
         connection = setup.load(self.target)
         self.assertEqual(connection.repo, "operator/*")
@@ -158,6 +160,24 @@ class GitHubSetup(unittest.TestCase):
         key.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "0600"):
             connection.runtime(self.target)
+
+    def test_reusing_an_app_skips_new_credentials_and_keeps_webhook_guidance(self):
+        app = github_app.App("41", "317", str(self.target.home / "coworker.pem"))
+        existing = setup.Connection("operator/*", "", HOOK, app, "13")
+        account = {"type": "User", "id": 13, "login": "operator"}
+        with (
+            patch.object(github_app.App, "validate"),
+            patch.object(github_app.App, "verify", return_value=(account, 2)),
+            patch("click.termui.visible_prompt_func", side_effect=["y", "y", "y"]),
+            patch.object(wizard, "hidden") as hidden,
+        ):
+            updated = setup.connect_app(
+                self.target, existing, linear.Config.load(self.settings)
+            )
+        self.assertEqual(updated, existing)
+        hidden.assert_not_called()
+        self.assertNotIn("generate a private key", self.output.getvalue())
+        self.assertIn("/webhooks/github", self.output.getvalue())
 
     def test_existing_installation_can_connect_rotate_and_disconnect(self):
         receiver = self.target.receiver.read_bytes()

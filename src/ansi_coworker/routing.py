@@ -295,14 +295,28 @@ def choose(services, previous):
 
     while not redirect:
         ui.heading("How should Linear reach this computer?")
-        ui.choice(1, "Tailscale Funnel", "Stable URL with a Tailscale account")
-        ui.choice(
-            2, "Cloudflare Quick Tunnel", "Temporary URL for testing, no account needed"
+        ui.note(
+            "Linear sends events to a public HTTPS address. Choose how to provide it."
         )
-        ui.choice(3, "My own HTTPS hostname", "Use your domain and reverse proxy")
-        print()
-        choice = ui.ask(
-            "Public endpoint [1/2/3]", choices=["1", "2", "3"], default=None
+        choice = ui.menu(
+            "Public endpoint",
+            [
+                (
+                    "Tailscale Funnel",
+                    "Stable URL with a Tailscale account",
+                    "For everyday use, choose Funnel if your tailnet allows it. On macOS it needs the open-source tailscaled daemon.",
+                ),
+                (
+                    "Cloudflare Quick Tunnel",
+                    "Temporary URL for testing, no account needed",
+                    "For a quick trial, use test data. Cloudflare sees traffic and the URL changes when the tunnel restarts.",
+                ),
+                (
+                    "My own HTTPS hostname",
+                    "Use your domain and reverse proxy",
+                    "Choose your own hostname if you control DNS and a reverse proxy. Setup provides a Caddy template.",
+                ),
+            ],
         )
         if choice == "1":
             try:
@@ -328,6 +342,7 @@ def choose(services, previous):
             ui.busy("Opening a temporary tunnel…")
             redirect = tunnel(services)
         elif choice == "3":
+            ui.note(wizard.HINTS["endpoint"])
             while True:
                 try:
                     redirect = wizard.validate(

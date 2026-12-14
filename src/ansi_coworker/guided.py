@@ -16,8 +16,13 @@ FOLLOWUP = "Does that include a newline?"
 
 def approval(db, config):
     ui.heading("Authorize ansi in your browser")
-    ui.note("Sign in as a Linear admin and grant access only to the selected team.")
-    ui.note("This private link works once and expires in 10 minutes.")
+    ui.note(
+        "Open the link below on any device. Sign in as a Linear admin and grant access only to your selected team."
+    )
+    ui.note(
+        "This lets you mention ansi and delegate issues to it. Return here after Linear confirms installation."
+    )
+    ui.note("Keep the link private. It works once and expires in 10 minutes.")
     ui.rows([("Permissions", linear.SCOPES)])
     print(flush=True)
     # The one-use state must not be sent to a redirected stdout or logfile.
@@ -146,13 +151,18 @@ def retry_help(stage, initial):
     else:
         ui.note(f"Last update — {stage}.")
     ui.heading("Try again")
+    ui.note("Check ./ansi-coworker status for the receiver and listener.")
     ui.note("Run ./ansi-coworker setup for a fresh code. Leave the agent running.")
 
 
 def conversation(target, timeout=120):
     ui.section("Try a conversation", 5)
-    ui.note("Open a test issue in the selected Linear team before starting.")
-    ui.note("You’ll post two messages. You have two minutes for each step.")
+    ui.note(
+        "Open a test issue in the selected team as one of the allowed Linear users."
+    )
+    ui.note(
+        "Keep this terminal open beside Linear. You’ll send two messages, with two minutes per step including the response."
+    )
     if not wizard.confirm(
         "Check a live reply in a test issue now? This uses your model."
     ):
@@ -169,6 +179,9 @@ def conversation(target, timeout=120):
                 ui.heading("1 of 2   Post a new comment in Linear")
                 ui.note("Start a new top-level comment on the issue.")
                 ui.note("Type @ansi and select the agent from the mention menu.")
+                ui.note(
+                    "Include the code in brackets. Send the comment, then come back here for the second message."
+                )
             print()
             ui.value(
                 "Paste this entire line and send"
@@ -192,6 +205,7 @@ def conversation(target, timeout=120):
             ui.ok(stage)
             initial = receipt
     ui.ok("Two deliveries confirmed. Check the answers in your Linear thread.")
+    ui.note("The sample should print nothing for an empty list, including no newline.")
 
 
 def setup(target, args):
@@ -228,11 +242,24 @@ def setup(target, args):
         if wizard.confirm("Connect GitHub now?"):
             github_setup.setup(target)
     ui.section("Your coworker is running")
+    ui.note(
+        "For a question, select @ansi in a new issue comment. Reply in the same thread to continue."
+    )
+    ui.note(
+        "To delegate a task, open Assignee and choose ansi. You stay assigned while ansi works."
+    )
+    ui.heading("From this checkout")
     ui.rows(
-        [("Check status", "./ansi-coworker status"), ("Stop", "./ansi-coworker stop")]
+        [
+            ("Check status", "./ansi-coworker status"),
+            ("Diagnose", "./ansi-coworker doctor"),
+            ("Stop", "./ansi-coworker stop"),
+        ]
     )
     if routing.temporary(config.redirect):
         ui.warn(
-            "Stopping this tunnel expires both Linear URLs. Repeat setup to renew them."
+            "Stopping this tunnel expires its URLs. Run ./ansi-coworker setup again and update both Linear URLs and any GitHub webhook."
         )
+    else:
+        ui.note("After a restart, run ./ansi-coworker start to reconnect.")
     ui.note("Manage GitHub later with ./ansi-coworker setup --github.")

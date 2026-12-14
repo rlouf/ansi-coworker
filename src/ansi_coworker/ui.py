@@ -121,6 +121,23 @@ def ask(label, *, default="", choices=None):
     ).strip()
 
 
+def menu(label, options, *, default=None):
+    """Offer more context on demand without advancing the interview."""
+    tips = {}
+    for number, (title, detail, tip) in enumerate(options, 1):
+        choice(number, title, detail)
+        tips[str(number)] = tip
+    choice("?", "Help me choose")
+    if default is None:
+        label += f" [{'/'.join(tips)}]"
+    while True:
+        answer = ask(label, default=default, choices=[*tips, "?"])
+        if answer != "?":
+            return answer
+        for number, tip in tips.items():
+            _line(tip, Text(f"  {number}  ", ACCENT))
+
+
 def resource(title, *, exists):
     action = Text("  Keep    ", "dim") if exists else Text("  Create  ", "green")
     _line(title, action)

@@ -114,6 +114,15 @@ class Setup(unittest.TestCase):
         self.hidden = hidden.call_count
         return output
 
+    def test_guidance_before_credentials_and_review(self):
+        output = self.cli("setup", "--prepare-only", answers=[*ANSWERS, "n"])
+        self.assertIn("Agent session events", output)
+        self.assertIn("36-character ID", output)
+        self.assertIn("your Linear user profile", output)
+        self.assertIn("separate signing secret", output)
+        self.assertEqual(self.hidden, 2)
+        self.assertFalse(self.target.receiver.exists())
+
     def test_interrupt_after_every_answer_and_rerun_with_existing_journal(self):
         journal = self.home / ".ansi/ansi.sqlite"
         journal.parent.mkdir()

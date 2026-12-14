@@ -131,12 +131,27 @@ def model(installation, *, replace=False):
     else:
         ui.heading("Choose a model")
         ui.note("This provider will receive the Linear issue and conversation.")
-        ui.choice(1, "Anthropic Messages")
-        ui.choice(2, "OpenAI Chat Completions")
-        choices = {"1": ("anthropic", "claude-sonnet-4-6"), "2": ("openai", "gpt-4.1")}
         ui.note("For other providers, configure ~/.ansi/models.toml.")
-        choice = ui.ask("Provider [1/2]", choices=choices, default=None)
+        choice = ui.menu(
+            "Provider",
+            [
+                (
+                    "Anthropic Messages",
+                    "",
+                    "Choose Anthropic for Claude. You’ll need an Anthropic API key with API credits.",
+                ),
+                (
+                    "OpenAI Chat Completions",
+                    "",
+                    "Choose OpenAI for GPT models. You’ll need an OpenAI API key with API billing, separate from a ChatGPT subscription.",
+                ),
+            ],
+        )
+        choices = {"1": ("anthropic", "claude-sonnet-4-6"), "2": ("openai", "gpt-4.1")}
         provider, example = choices[choice]
+        ui.note(
+            "Press Enter for the model in brackets or type a model ID available to your account."
+        )
         while True:
             name = ui.ask("Model ID", default=example)
             if re.fullmatch(r"[A-Za-z0-9._:-]+", name):
@@ -146,6 +161,7 @@ def model(installation, *, replace=False):
     ui.note("Your key stays in a private runtime.env file for restarts.")
     key = os.getenv(variable)
     if not key or not wizard.confirm(f"Save the existing {variable} from this shell?"):
+        ui.note("Paste your API key and press Enter. The terminal hides what you type.")
         key = wizard.hidden(ui.prompt(f"{variable} (hidden) > "))
     require(key.strip() and key.isprintable(), "Supply a model key and retry setup.")
     require(

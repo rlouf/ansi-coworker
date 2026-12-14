@@ -101,7 +101,7 @@ class FirstUse(unittest.TestCase):
         with (
             patch(
                 "click.termui.visible_prompt_func",
-                side_effect=["1", "", "y", "y", "y", "y"],
+                side_effect=["?", "1", "", "y", "y", "y", "y"],
             ),
             patch.object(wizard, "hidden", side_effect=[SECRET, SIGNING]),
             patch.object(
@@ -120,6 +120,7 @@ class FirstUse(unittest.TestCase):
         ):
             prerequisites.verify_model(self.target)
         init.assert_called_once_with("anthropic", "claude-sonnet-4-6")
+        self.assertIn("Anthropic API key", self.output.getvalue())
         for file in (self.target.runtime, self.target.profile):
             self.assertEqual(file.stat().st_mode & 0o777, 0o600)
         os.environ.update(
@@ -154,11 +155,12 @@ class FirstUse(unittest.TestCase):
 
     def test_declined_tunnel_does_not_download_or_start(self):
         with (
-            patch("click.termui.visible_prompt_func", side_effect=["2", "n"]),
+            patch("click.termui.visible_prompt_func", side_effect=["?", "2", "n"]),
             patch.object(bootstrap, "install") as install,
             self.assertRaisesRegex(ValueError, "No tunnel"),
         ):
             routing.choose(self.services, None)
+        self.assertIn("open-source tailscaled", self.output.getvalue())
         self.assertFalse(install.called)
         self.assertFalse(self.services.children)
 
@@ -509,6 +511,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         first = f"{guided.QUESTION} [first]"
         second = f"{guided.FOLLOWUP} [second]"
         self.assertIn("two minutes", output)
+        self.assertIn("code in brackets", output)
         self.assertLess(output.index("select the agent"), output.index(first))
         self.assertNotIn("@ansi " + first, output)
         self.assertLess(output.index(first), output.index("Reply in the same thread"))

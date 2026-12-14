@@ -30,14 +30,21 @@ FIELDS = {
     "webhook_secret": "Webhook signing secret",
 }
 HINTS = {
-    "client_id": "Copy the client ID from your Linear OAuth app.",
-    "team_id": "In Linear, use Copy ID on the team where ansi should work.",
-    "actor_ids": (
-        "Who can ask ansi to work? Use Copy ID on your Linear profile. "
-        "Separate multiple user IDs with commas."
+    "endpoint": "Enter the public origin only, such as https://ansi.example.org. Setup adds the paths.",
+    "client_id": "Copy the client ID from the saved app. You’ll enter the secrets later.",
+    "team_id": (
+        "Use Copy ID on the Linear team that owns your test issue. "
+        "Paste the 36-character ID with hyphens. A team key like ENG won’t work."
     ),
-    "client_secret": "Copy the OAuth client secret. Your input will stay hidden.",
-    "webhook_secret": "Copy the separate signing secret from the app’s Webhooks section.",
+    "actor_ids": (
+        "Who can ask ansi to work? Use Copy ID on your Linear user profile. "
+        "Start with your own ID so you can test. Separate additional user IDs with commas."
+    ),
+    "client_secret": "Paste the same app’s OAuth client secret. Your input stays hidden.",
+    "webhook_secret": (
+        "Open Webhooks in that app and copy its separate signing secret. "
+        "ansi uses it to verify events from Linear. Your input stays hidden."
+    ),
 }
 SECRETS = ("client_secret", "webhook_secret")
 CALLBACK = "/oauth/callback"
@@ -232,12 +239,20 @@ def endpoints(redirect):
 def app_instructions(redirect):
     ui.heading("In Linear  →  Workspace settings  →  API")
     ui.note("Create or edit the OAuth app named ansi. Use assets/ansi.png as its icon.")
-    ui.note("Enable webhooks and copy these two addresses into the app.")
+    ui.note("Enable webhooks on the app itself. Paste both addresses exactly as shown.")
     print()
     endpoints(redirect)
-    ui.heading("Webhook events")
-    ui.note("Select Agent session events, Issues and Permission changes.")
-    ui.note("Keep OAuth app revocation enabled and save the app.")
+    ui.heading("Enable these webhook events")
+    ui.rows(
+        [
+            ("Agent session events", "Mentions, delegation, replies and Stop"),
+            ("Issues", "Issue closure and changes to delegation"),
+            ("Permission changes", "Loss of team access"),
+        ]
+    )
+    ui.note(
+        "Keep OAuth app revocation enabled and save the app. You’ll authorize it later."
+    )
 
 
 def interview(installation, args, current, original, select_endpoint=None):
@@ -306,6 +321,9 @@ def interview(installation, args, current, original, select_endpoint=None):
             endpoints(redirect)
     if args.command == "setup" and key("webhook_secret") in (current | changes):
         ui.ok("Using your saved webhook signing secret")
+        ui.note(
+            "If your tunnel URL changed, update both addresses on the same Linear app. Its signing secret still works."
+        )
     if not fields:
         return {}
     if args.command == "configure":
@@ -315,7 +333,7 @@ def interview(installation, args, current, original, select_endpoint=None):
         )
     for field in fields:
         name = key(field)
-        if name not in changes and field in HINTS:
+        if name not in changes:
             print()
             ui.note(HINTS[field])
         while name not in changes:
@@ -449,6 +467,10 @@ def configure(installation, args, config, select_endpoint=None):
         ui.note("Preview only. Repeat with --apply to install.")
         return
     else:
+        if select_endpoint:
+            ui.note(
+                "Apply to prepare these files. You’ll approve background startup separately."
+            )
         if config is None and not confirm("Apply these changes?"):
             installation.draft.unlink(missing_ok=True)
             ui.note("Cancelled. Active settings are unchanged.")
@@ -508,8 +530,8 @@ def run(args, checkout):
     if guided:
         ui.banner(
             "Setup",
-            "Connect one Linear team, then optionally add GitHub.",
-            "Ctrl-C pauses setup. Your answers are saved privately on this computer.",
+            "Have Linear admin access and a test issue ready. GitHub is optional.",
+            "Ctrl-C pauses setup. Run ./ansi-coworker setup again to resume.",
         )
     else:
         ui.banner("Setup" if args.command == "setup" else "Settings")
@@ -517,6 +539,10 @@ def run(args, checkout):
     if guided:
         from .prerequisites import prepare_tools
 
+        ui.note(
+            "ansi runs tools in an isolated Linux microVM. Keep this computer awake to receive requests."
+        )
+        ui.note("Setup saves unfinished Linear answers privately on this computer.")
         installation.paths(confirm_profile=confirm)
         prepare_tools(installation)
     if not installation.check(model=not guided):
