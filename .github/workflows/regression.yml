@@ -118,6 +118,18 @@ jobs:
           sudo chown -R root:root "$release"
           sudo "$release/deploy/install-host"
           deploy/stage-sample
+          # Run a fixed import probe with the listener's mount protections.
+          # Only the probe can send sandbox output to the Actions log.
+          sudo systemd-run --quiet --wait --collect --pipe -p User=ansi-linear \
+            -p ProtectSystem=strict -p ProtectKernelTunables=yes -p PrivateTmp=yes \
+            -p NoNewPrivileges=yes -p ReadWritePaths=/var/lib/ansi-linear/state \
+            "$release/.venv/bin/python" -I - <<'PY'
+          import subprocess, tempfile
+          from ansi_linear.bridge.packing import sandbox
+          with tempfile.TemporaryDirectory(dir='/var/lib/ansi-linear/state') as work:
+              subprocess.run([*sandbox(work), 'python3', '-c', 'import json, unittest'],
+                             cwd='/', env={}, check=True)
+          PY
           trap 'sudo journalctl --namespace=ansi-linear --no-pager -n 40' ERR
           PATH="$PWD/.venv/bin:$PATH" .venv/bin/python tests/live/host_services.py
       - name: Check draft publication against local fixtures

@@ -120,6 +120,13 @@ LINEAR_ACTOR_IDS=human
 
     async def activity(self, kind, thread="thread"):
         post, key, when = await asyncio.wait_for(self.received.get(), 300)
+        if post["content"]["type"] == "error" and kind != "error":
+            # Only fixed host diagnostics from the synthetic packing-list job.
+            if self.finished and not self.finished[-1]["passed"]:
+                self.fail(self.finished[-1]["body"])
+            self.fail(
+                f"Patch failed after {len(self.work)} jobs and {self.signatures} upload requests"
+            )
         self.assertEqual(post["content"]["type"], kind, self.command_error)
         self.assertEqual(post["agentSessionId"], thread)
         await self.status(wait=True)

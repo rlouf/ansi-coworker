@@ -245,7 +245,7 @@ The [hosted drill](../tests/live/host_services.py) uses a fresh runner,
 a real guest, systemd and loopback TLS with synthetic Linear and model
 responses. It stops both units, checks an offline copy, sends a new
 mention with the runtime down and tests a duplicate reply after recovery.
-It also runs the sandbox in the receiver service, checks a private patch
+It also runs the sandbox from the runtime listener, checks a private patch
 against the original sample, and revokes the test grant. Keep the reboot,
 external reachability and real provider checks in the operator acceptance test.
 
