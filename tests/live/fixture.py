@@ -85,6 +85,8 @@ class Example(unittest.IsolatedAsyncioTestCase):
         self.tokens = []
         self.received = asyncio.Queue()
         self.calls = []
+        self.activities = {}
+        self.activity_reads = []
         self.fail_once = False
         self.project_inputs = []
         self.projects = {}
@@ -183,14 +185,31 @@ class Example(unittest.IsolatedAsyncioTestCase):
             key = data["variables"]["id"]
             self.lookups.append(key)
             return web.json_response({"data": {"project": self.projects.get(key)}})
+        if data["query"] == linear.LOOKUP:
+            key = data["variables"]["id"]
+            self.activity_reads.append(key)
+            if key not in self.activities:
+                return web.json_response(
+                    {"errors": [{"extensions": {"code": "ENTITY_NOT_FOUND"}}]}
+                )
+            return web.json_response({"data": {"agentActivity": self.activities[key]}})
         self.assertIn("agentActivityCreate(", data["query"])
         self.assertNotIn("commentCreate", data["query"])
         post = data["variables"]["input"]
         self.calls.append(post)
         if self.fail_once:
             self.fail_once = False
-            raise web.HTTPServiceUnavailable()
-        activity = str(uuid4())
+            raise web.HTTPTooManyRequests()
+        activity = post["id"]
+        self.activities[activity] = {
+            "id": activity,
+            "agentSession": {"id": post["agentSessionId"]},
+            "user": {"id": "app"},
+            "archivedAt": None,
+            "content": post["content"],
+            "signal": post.get("signal"),
+            "signalMetadata": post.get("signalMetadata"),
+        }
         self.received.put_nowait((post, activity, time.monotonic()))
         return web.json_response(
             {
@@ -233,4 +252,11 @@ class Example(unittest.IsolatedAsyncioTestCase):
         post, activity, when = await asyncio.wait_for(self.received.get(), timeout=8)
         self.assertEqual(post["content"]["type"], kind)
         self.assertEqual(post["agentSessionId"], thread)
+        # A visible activity can still be in flight. Normal callers need the
+        # durable receipt. Crash tests take directly from received instead.
+        async with asyncio.timeout(3):
+            while not self.db.execute(
+                "SELECT 1 FROM outbox WHERE remote=?", (activity,)
+            ).fetchone():
+                await asyncio.sleep(0.01)
         return post["content"]["body"], activity, when

@@ -15,6 +15,7 @@ so you can verify the answer yourself.
 | [Review a draft PR](docs/draft-pr.md) | Opt the sample project into GitHub publishing. Follow the draft and CI result in Linear. A revision updates the same PR and waits for its own check. |
 | [Keep a Work log](docs/linear.md#keep-a-work-log) | Track the plan, decisions, evidence and next step in one section. Review proposed sub-issues or let ansi create them and report their status on the parent. |
 | [Stop a thread](docs/linear.md#stop-a-thread-or-revoke-access) | Use Linear’s Stop button to cancel a turn or an unanswered question. Other conversations can continue. Closing the issue stops all its threads. |
+| [Recover an interrupted reply](docs/linear.md#inspect-and-recover) | Run `ansi-linear deliveries` on the host. Inspect an uncertain write and recheck that operation without asking the agent to repeat the work. |
 | [Connect Linear reads](docs/linear.md#connect-linear-reads) | Look up issues, comments, projects, teams and documents through this repository’s [read-only plugin](plugins/linear-reads/plugin.yaml) and Linear’s hosted MCP server. |
 | [Connect GitHub](docs/linear.md#connect-github) | Inspect one repository through [github-reads](plugins/github-reads/plugin.yaml) and GitHub’s official MCP server. Requires a read token. |
 | [Watch a pull request](docs/linear.md#watch-a-pull-request) | Reply `watch PR #42` in a Linear agent thread. The connected GitHub user's comments, inline comments and submitted reviews wake ansi. Summaries go back to that thread. |

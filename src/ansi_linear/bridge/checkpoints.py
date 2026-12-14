@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from .. import worklog
 from . import state, workflow
-from .linear import Failure
+from .linear import Failure, Uncertain
 
 EDIT = """mutation UpdateWorkLog($id: String!, $input: IssueUpdateInput!) {
   issueUpdate(id: $id, input: $input) { success issue { id description } }
@@ -113,6 +113,20 @@ def outputs(db, job, board, children, proposed):
     return items
 
 
+async def mutate(linear, job, token, query, **variables):
+    try:
+        return await linear.graphql(token, query, **variables)
+    except Failure as err:
+        if err.rejected:
+            with state.transaction(linear.db):
+                linear.db.execute("DELETE FROM log_attempts WHERE id=?", (job["id"],))
+                linear.db.execute(
+                    "DELETE FROM subissues WHERE pending_creation=?", (job["id"],)
+                )
+                state.finish_write(linear.db, job)
+        raise
+
+
 async def create_child(linear, job, board, token, key, title, discussion):
     # Reserve one UUID per normalized title on a parent, across retries and
     # later turns. An ambiguous response is resolved by reading the parent.
@@ -123,7 +137,9 @@ async def create_child(linear, job, board, token, key, title, discussion):
             (board["issue"], key, title, child, job["id"]),
         )
         state.begin_write(db, job, "sub-issue creation")
-    result = await linear.graphql(
+    result = await mutate(
+        linear,
+        job,
         token,
         CREATE,
         input={
@@ -157,7 +173,7 @@ async def publish(linear, job, data, create):
     issue = row["issue"]
     saved = db.execute("SELECT * FROM work_logs WHERE issue=?", (issue,)).fetchone()
     attempt = db.execute(
-        "SELECT section FROM log_attempts WHERE id=?", (job["id"],)
+        "SELECT section,original FROM log_attempts WHERE id=?", (job["id"],)
     ).fetchone()
     # Each iteration either returns or reserves a different proposed title.
     while True:
@@ -174,7 +190,13 @@ async def publish(linear, job, data, create):
         if attempt:
             if matches(description, attempt["section"]):
                 return attempt["section"]
-            # Never repeat a full-description write with an unknown outcome.
+            if (
+                not attempt["original"]
+                or worklog.digest(description) == attempt["original"]
+            ):
+                raise Uncertain("cannot confirm description update")
+            # A different replacement is authoritative. Preserve it and use
+            # the thread for the handoff instead of writing the description.
             raise Conflict(attempt["section"])
         discussion = link((session["comment"] or {}).get("url") or session["url"])
         proposed = worklog.proposals(data)
@@ -190,10 +212,13 @@ async def publish(linear, job, data, create):
             continue
         if updated != description:
             with state.transaction(db):
-                db.execute("INSERT INTO log_attempts VALUES(?,?)", (job["id"], section))
+                db.execute(
+                    "INSERT INTO log_attempts VALUES(?,?,?)",
+                    (job["id"], section, worklog.digest(description)),
+                )
                 state.begin_write(db, job, "description update")
-            result = await linear.graphql(
-                token, EDIT, id=issue, input={"description": updated}
+            result = await mutate(
+                linear, job, token, EDIT, id=issue, input={"description": updated}
             )
             changed = result["issueUpdate"]
             if (
@@ -201,7 +226,7 @@ async def publish(linear, job, data, create):
                 or changed["issue"]["id"] != issue
                 or not matches(changed["issue"]["description"], section)
             ):
-                raise Conflict(section)
+                raise Failure()
         return section
 
 
@@ -236,9 +261,11 @@ async def dispatch(linear, job):
             )
             section = await publish(linear, job, data, create)
         except Failure as err:
-            if err.status == 401:
-                db.execute("UPDATE installation SET expires=0")
-            if err.status not in (400, 403, 404) and job["tries"] < 3:
+            if (
+                state.pending(db, job)
+                or err.status == 429
+                or (err.status not in (400, 403, 404) and job["tries"] < 3)
+            ):
                 raise
             failure = Conflict()
         except Conflict as err:
@@ -259,10 +286,15 @@ async def dispatch(linear, job):
             )
             state.finish_write(db, job)
         elif row and failure:
+            if state.pending(db, job) and not failure.section:
+                raise Uncertain("cannot verify work log")
+            state.finish_write(db, job)
             fallback(db, job, data, failure.section)
+        elif state.pending(db, job):
+            raise Uncertain("cannot verify work log")
         db.execute("DELETE FROM log_attempts WHERE id=?", (job["id"],))
         db.execute(
-            "UPDATE outbox SET remote=?,sent=? WHERE id=?",
+            "UPDATE outbox SET remote=?,sent=?,problem=NULL WHERE id=?",
             (
                 "applied" if section else "thread" if failure else "skipped",
                 time.time(),

@@ -91,6 +91,9 @@ CREATE TABLE IF NOT EXISTS outbox (
 CREATE TABLE IF NOT EXISTS pending_writes (
     id TEXT PRIMARY KEY REFERENCES outbox, effect TEXT NOT NULL, started REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS board_attempts (
+    id TEXT PRIMARY KEY REFERENCES pending_writes ON DELETE CASCADE, patch TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS patch_jobs (
     id TEXT PRIMARY KEY REFERENCES outbox, thread TEXT NOT NULL REFERENCES threads,
     decision TEXT NOT NULL, stage TEXT NOT NULL,
@@ -179,13 +182,48 @@ def connect(root):
     # Adopt active turns and parked waits once. Repeating this on startup
     # would resurrect old waits after their cancellation had been confirmed.
     with transaction(db):
-        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
             db.execute("""INSERT OR IGNORE INTO executions(request,waiting)
                 SELECT i.request, i.finished FROM inbox i LEFT JOIN questions q USING(request)
                 WHERE i.event IS NOT NULL AND (i.finished=0 OR
                     (q.handle IS NOT NULL AND q.reply IS NULL))""")
-            db.execute("PRAGMA user_version=1")
+        if version < 2:
+            migrate_deliveries(db)
+            db.execute("PRAGMA user_version=2")
     return db
+
+
+def migrate_deliveries(db):
+    if "original" not in {
+        r["name"] for r in db.execute("PRAGMA table_info(log_attempts)")
+    }:
+        db.execute("ALTER TABLE log_attempts ADD COLUMN original TEXT")
+    if "position" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+        db.execute("ALTER TABLE outbox ADD COLUMN position INTEGER")
+        db.execute("ALTER TABLE outbox ADD COLUMN generation TEXT")
+        db.execute("ALTER TABLE outbox ADD COLUMN problem TEXT")
+        db.execute("ALTER TABLE outbox ADD COLUMN held INTEGER NOT NULL DEFAULT 0")
+        db.execute("""UPDATE outbox SET position=rowid, generation=(
+            SELECT d.generation FROM inbox i JOIN delegations d USING(thread)
+            WHERE i.request=outbox.request)""")
+        # Older receivers removed the intent before recording the receipt.
+        # Even a row with zero retries can already be public.
+        db.execute("""INSERT OR IGNORE INTO pending_writes
+            SELECT id,'Linear activity',due FROM outbox WHERE remote IS NULL
+            AND kind IN ('thought','response','elicitation','error')""")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS delivery_order ON outbox(position)")
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS external_activity ON outbox(remote)
+        WHERE kind IN ('thought','response','elicitation','error') AND remote IS NOT NULL""")
+    db.execute("""CREATE VIEW IF NOT EXISTS delivery_queue AS
+        SELECT o.*, i.thread, i.mode, i.issue,
+            (o.kind LIKE 'board.%' OR o.kind='work_log') AS edits_issue
+        FROM outbox o JOIN deliverable i USING(request)
+        LEFT JOIN delegations d USING(thread)
+        WHERE o.remote IS NULL AND (i.mode='stop' OR o.generation IS d.generation)""")
+    db.execute("""CREATE VIEW IF NOT EXISTS blocked_threads AS
+        SELECT q.thread FROM delivery_queue q LEFT JOIN pending_writes p USING(id)
+        WHERE q.held OR p.id IS NOT NULL""")
 
 
 @contextmanager
@@ -262,10 +300,19 @@ def finish_write(db, job):
     db.execute("DELETE FROM pending_writes WHERE id=?", (job["id"],))
 
 
+def pending(db, job):
+    row = db.execute(
+        "SELECT effect FROM pending_writes WHERE id=?", (job["id"],)
+    ).fetchone()
+    return row and row["effect"]
+
+
 def enqueue(db, request, kind, body):
     db.execute(
-        """INSERT INTO outbox(id,request,kind,body,due) VALUES(?,?,?,?,?)
-                  ON CONFLICT(request,kind) DO NOTHING""",
+        """INSERT INTO outbox(id,request,kind,body,due,position,generation)
+           VALUES(?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM outbox),
+               (SELECT d.generation FROM inbox i JOIN delegations d USING(thread) WHERE i.request=?2))
+           ON CONFLICT(request,kind) DO NOTHING""",
         (str(uuid4()), request, kind, body, time.time()),
     )
 

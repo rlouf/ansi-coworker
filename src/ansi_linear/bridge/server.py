@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import random
 import sqlite3
 import time
 from contextlib import closing, suppress
@@ -10,22 +11,92 @@ from dataclasses import replace
 from aiohttp import ClientSession, ClientTimeout, web
 
 from . import checkpoints, drafts, github, patches, projects, state, workflow
-from .linear import Config, Failure, Linear, authorize
+from .linear import Config, Failure, Linear, Uncertain, authorize
 from .webhooks import accept, identifier, signed_json, verify
 
 logger = logging.getLogger(__name__)
 
-# A failing receipt must not block other sessions. Keep answers behind their
-# thread's receipt even when the answer finishes before the HTTP request.
+# Hold the head of each thread, and the head of the shared issue-edit queue,
+# even when delayed or quarantined. Sleep until the earliest runnable deadline.
 PENDING = """
-SELECT o.*, i.thread, i.mode FROM outbox o JOIN deliverable i USING(request) JOIN installation
-WHERE o.remote IS NULL AND access IS NOT NULL
-AND (o.kind='thought' OR NOT EXISTS (
-    SELECT 1 FROM outbox prev JOIN deliverable p USING(request)
-    WHERE p.thread=i.thread AND prev.remote IS NULL
-    AND (prev.kind='thought' OR prev.rowid<o.rowid)))
-ORDER BY o.due>?, o.kind!='thought', o.due, o.rowid LIMIT 1
+SELECT q.* FROM delivery_queue q JOIN installation
+WHERE access IS NOT NULL AND NOT q.held AND NOT EXISTS (
+    SELECT 1 FROM delivery_queue prev WHERE prev.position < q.position
+    AND (prev.thread=q.thread OR
+         (q.edits_issue AND prev.edits_issue AND prev.issue=q.issue)))
+ORDER BY q.due>?1, CASE WHEN q.due<=?1 THEN q.kind!='thought' END, q.due, q.position LIMIT 1
 """
+
+
+async def deliver(linear, row):
+    db = linear.db
+    if row["kind"].startswith("board."):
+        await workflow.dispatch(linear, row)
+    elif row["kind"] == "work_log":
+        await checkpoints.dispatch(linear, row)
+    elif await workflow.permits_delivery(linear, row):
+        if row["kind"].startswith("work."):
+            await patches.dispatch(linear, row)
+        elif row["kind"] == "project.create":
+            await projects.execute(linear, row)
+        else:
+            signal = (
+                projects.selection(db, row["request"])
+                if row["kind"] == "elicitation"
+                else {}
+            )
+            remote = await linear.send(row, **signal)
+            with state.transaction(db):
+                state.finish_write(db, row)
+                db.execute(
+                    "UPDATE outbox SET remote=?,sent=?,problem=NULL WHERE id=?",
+                    (remote, time.time(), row["id"]),
+                )
+
+
+def hold(db, row, reason):
+    db.execute(
+        "UPDATE outbox SET held=1,tries=tries+1,problem=? WHERE id=?",
+        (reason, row["id"]),
+    )
+    logger.error(
+        "Held delivery %s (%s). Inspect with ansi-linear deliveries.", row["id"], reason
+    )
+
+
+def failed(db, row, err):
+    if not db.execute(
+        "SELECT 1 FROM delivery_queue WHERE id=?", (row["id"],)
+    ).fetchone():
+        return
+    if err.status == 401:
+        db.execute("UPDATE installation SET expires=0")
+    uncertain = state.pending(db, row)
+    denied = err.status in (400, 403, 404)
+    if not uncertain:
+        if row["mode"] == "stop" and denied:
+            db.execute(
+                "UPDATE inbox SET mode='withdrawn' WHERE request=?", (row["request"],)
+            )
+            return
+        if row["kind"] == "project.create" and (
+            denied or (row["tries"] >= 3 and err.status != 429)
+        ):
+            projects.finish(db, row)
+            return
+    reason = "rate limited" if err.status == 429 else "provider unavailable"
+    if uncertain:
+        reason = "awaiting reconciliation"
+    if denied or (row["tries"] >= 5 and err.status != 429):
+        hold(db, row, "cannot verify write" if uncertain else "delivery failed")
+        return
+    limit = min(60, 2 ** min(6, row["tries"]))
+    delay = max(err.retry_after, random.uniform(limit / 2, limit))
+    db.execute(
+        "UPDATE outbox SET tries=tries+1,due=?,problem=? WHERE id=?",
+        (time.time() + delay, reason, row["id"]),
+    )
+    logger.warning("Retrying delivery %s in %.2fs (%s)", row["id"], delay, reason)
 
 
 async def dispatch(linear, sock, root):
@@ -36,61 +107,15 @@ async def dispatch(linear, sock, root):
             if row is None or row["due"] > time.time():
                 await state.wait(sock, row["due"] - time.time() if row else None)
                 continue
-            project = row["kind"] == "project.create"
+            if row["tries"]:
+                logger.info("Local retry timer due for delivery %s", row["id"])
             try:
-                if row["kind"].startswith("board."):
-                    await workflow.dispatch(linear, row)
-                    state.wake(root, "listener")
-                    continue
-                if row["kind"] == "work_log":
-                    await checkpoints.dispatch(linear, row)
-                    state.wake(root, "listener")
-                    continue
-                if not await workflow.permits_delivery(linear, row):
-                    state.wake(root, "listener")
-                    continue
-                if row["kind"].startswith("work."):
-                    await patches.dispatch(linear, row)
-                    state.wake(root, "listener")
-                    continue
-                if project:
-                    await projects.execute(linear, row)
-                    continue
-                signal = (
-                    projects.selection(db, row["request"])
-                    if row["kind"] == "elicitation"
-                    else {}
-                )
-                remote = await linear.send(row, **signal)
+                await deliver(linear, row)
+            except Uncertain as err:
+                hold(db, row, str(err))
             except Failure as err:
-                if not db.execute(
-                    "SELECT 1 FROM deliverable WHERE request=?", (row["request"],)
-                ).fetchone():
-                    continue
-                if row["mode"] == "stop" and err.status in (400, 403, 404):
-                    db.execute(
-                        "UPDATE inbox SET mode='withdrawn' WHERE request=?",
-                        (row["request"],),
-                    )
-                    continue
-                if project:
-                    if err.status in (400, 403, 404) or row["tries"] >= 3:
-                        projects.finish(db, row)
-                        continue
-                    if err.status == 401:
-                        db.execute("UPDATE installation SET expires=0")
-                logger.warning(
-                    "Linear delivery failed. Retrying with the same operation ID."
-                )
-                db.execute(
-                    "UPDATE outbox SET tries=tries+1,due=? WHERE id=?",
-                    (time.time() + 2 ** min(6, row["tries"]), row["id"]),
-                )
-            else:
-                db.execute(
-                    "UPDATE outbox SET remote=?,sent=? WHERE id=?",
-                    (remote, time.time(), row["id"]),
-                )
+                failed(db, row, err)
+            state.wake(root, "listener")
         except sqlite3.Error:
             logger.error("Activity store unavailable. Retrying.")
             await asyncio.sleep(1)
@@ -222,6 +247,9 @@ def run(args):
                         "revocation failed. Check the installation in Linear."
                     ) from None
         else:
+            if args.verbose:
+                logging.basicConfig(level=logging.WARNING)
+                logging.getLogger("ansi_linear.bridge").setLevel(logging.INFO)
             web.run_app(
                 application(root, db, config),
                 host="127.0.0.1",

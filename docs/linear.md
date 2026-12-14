@@ -27,8 +27,8 @@ temporary home directories, a signed HTTP fixture, local OAuth and GraphQL
 endpoints, the installed listener and a scripted chat-completions server.
 The shell controller rejects all commands. The MCP tests use a temporary
 profile, a loopback Linear endpoint and a GitHub stdio fixture. No live
-credentials, model or VM are needed. The intentional HTTP 503 test logs
-a retry. The optional patch tests run Python in real Linux sandboxes.
+credentials, model or VM are needed. The interruption tests deliberately
+log retries and held operations. The optional patch tests run Python in real Linux sandboxes.
 Install Bubblewrap and util-linux to include them. Check for skipped tests
 on hosts without Bubblewrap.
 
@@ -776,6 +776,84 @@ finish, so check Linear before issuing a new request.
 
 ## Inspect and recover
 
+**Restart both processes with the original directories.** The receiver
+commits the signed request and its scheduled receipt before returning
+HTTP 200. If storage fails, it returns 503. The listener reuses the same
+input key after an interrupted publish. It reads `journal/stream` from
+`consumers/ansi-linear/cursor` and commits the resulting operations and
+local cursor together before advancing `consumers/ansi-linear/ctl`.
+Replaying the gap repeats the checkpoint without creating a second reply.
+
+Stop both processes before upgrading. Back up the private state directory
+and runtime journal together. The first start migrates the queue in place.
+Old unsent activities get a lookup even if their retry count is zero.
+An older receiver could lose the receipt after sending. If the runtime
+cursor is ahead of SQLite, the listener stops accepting journal records.
+Restore the matching pair of backups before continuing. Keep this runtime
+dedicated to one installation. The local store retains history until you
+remove it, including keys needed to reject duplicate events.
+
+### Find a blocked reply
+
+Use the host account with `ANSI_LINEAR_STATE_DIR` set. These commands
+work offline without loading the app credentials.
+
+```sh
+ansi-linear deliveries
+ansi-linear deliveries "$operation_id"
+```
+
+Copy the exact `id` from the first command into `operation_id`. The output
+includes the operation, issue and thread IDs, delegation generation, retry
+count, Unix timestamps and a short reason. Message text, tokens and
+private asset links stay out of the report.
+
+| Status | What to do |
+| --- | --- |
+| `queued` | Allow the receiver to run. Check `due` and earlier operations in the same thread. |
+| `unconfirmed` | A write might be in flight. Let the receiver check Linear on its next attempt. |
+| `held` | Inspect the external object and the reason. The thread cannot start another worker or send a later reply. |
+| `inactive` | The destination is no longer eligible. An old generation cannot be retried. |
+| `finished` | The host recorded the disposition. For an activity, compare `activity` with the ID in Linear. |
+
+### Recheck one operation
+
+After restoring visibility or resolving the discrepancy in Linear, run
+
+```sh
+ansi-linear deliveries "$operation_id" --retry
+```
+
+This wakes the writer for a held operation. It preserves any evidence of
+a previous send. The receiver checks the same activity UUID, app author,
+thread, content and signal. It checks status and label changes against
+the saved edit. A conflicting Work log replacement stays intact and the
+handoff goes to the thread. A retry never republishes the original prompt.
+
+**Only for an activity reported as `activity not found`**, independently
+verify that the app can see the right session and that the activity
+was never accepted. A missing result alone can mean delayed visibility
+or lost access. If absence is certain, allow another send with the
+original UUID.
+
+```sh
+ansi-linear deliveries "$operation_id" --confirm-absent
+```
+
+Leave it held if unsure. Repeating an accepted write can create a
+duplicate. The receiver makes no exactly-once guarantee across services.
+Use Linear’s Stop control to withdraw work that should no longer run.
+
+### Trace delivery
+
+Use `ansi-linear serve --verbose` to distinguish a local retry deadline,
+an activity lookup and an on-demand OAuth refresh. A rate limit delays
+the affected thread. The receiver respects Linear’s retry and reset
+hints, including GraphQL errors on HTTP 200, and adds randomized backoff
+up to 60 seconds when no longer delay is required. Later edits to the
+same issue wait in order. Other issues can proceed. When idle, both
+processes wait for notifications. There is no periodic Linear query.
+
 From `live/`, use `ansi ls` to check the session IDs and
 `ansi events trace EVENT_ID` to inspect a particular turn locally.
 On v0.10.0 a `liaison.update` consumed by the external listener has no
@@ -784,11 +862,6 @@ a failed session in `ansi ls` even after a successful response. Check
 the committed update and returned Linear activity ID before retrying.
 Avoid sharing raw journal entries.
 
-- Restart the receiver or runtime with the same directories. Each side
-  drains pending rows before waiting for local notifications. SQLite
-  commits precede HTTP 200. An unavailable store returns 503. The writer
-  prioritizes receipts and reuses the saved activity UUID on retries with
-  backoff. There is no periodic Linear issue or comment query.
 - On token expiry the single writer refreshes and replaces the token pair
   together. After revocation, expired refresh credentials or removal of
   team access, restore access and run `authorize` again. Stopped threads

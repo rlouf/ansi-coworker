@@ -6,7 +6,7 @@ import time
 from datetime import datetime
 
 from . import drafts, packing, state
-from .linear import Failure
+from .linear import Failure, Uncertain
 
 LOG = logging.getLogger(__name__)
 
@@ -259,7 +259,9 @@ async def permits_delivery(linear, job):
     if not row:
         # Mentions and host-authored Stop receipts have no delegation.
         # All deliveries check local permissions again at the actual write.
-        return True
+        return job["generation"] is None or job["mode"] == "stop"
+    if row["generation"] != job["generation"]:
+        return False
     if row["actor"] in linear.config.actors and row["team"] == linear.config.team:
         token = await linear.access()
         if not db.execute(
@@ -339,7 +341,8 @@ async def current(linear, key, **options):
     if not active(linear, key):
         return None
     result = await linear.graphql(token, CURRENT, thread=row["thread"], **options)
-    if not active(linear, key):
+    latest = active(linear, key)
+    if not latest or latest["generation"] != row["generation"]:
         return None
     session = result["agentSession"]
     grant = generation(session, row)
@@ -353,6 +356,16 @@ async def current(linear, key, **options):
     return row, token, session, grant
 
 
+def matches_patch(issue, patch):
+    return (
+        ("stateId" not in patch or patch["stateId"] == issue["state"]["id"])
+        and all(label in issue["labelIds"] for label in patch.get("addedLabelIds", []))
+        and all(
+            label not in issue["labelIds"] for label in patch.get("removedLabelIds", [])
+        )
+    )
+
+
 async def execute(linear, job):
     """Only the receiver holds a token. Recheck the grant on every attempt."""
     key, action = job["request"], job["kind"]
@@ -361,11 +374,22 @@ async def execute(linear, job):
         if draft and (
             draft["conclusion"] != "success" or not await drafts.current(linear, draft)
         ):
-            return False
+            return None
     checked = await current(linear, key)
     if not checked:
-        return False
+        return None
     row, token, session, grant = checked
+    if job["generation"] != row["generation"]:
+        return None
+    if state.pending(linear.db, job):
+        attempt = linear.db.execute(
+            "SELECT patch FROM board_attempts WHERE id=?", (job["id"],)
+        ).fetchone()
+        if not attempt or not matches_patch(
+            session["issue"], patch := json.loads(attempt[0])
+        ):
+            raise Uncertain("cannot confirm board update")
+        return patch
     # A model's ready outcome alone can never put a sample into review.
     if (
         row["project"]
@@ -378,13 +402,13 @@ async def execute(linear, job):
             (key, row["thread"]),
         ).fetchone()
     ):
-        return False
+        return None
     patch = changes(row, session["issue"], action)
     if patch is None or not active(linear, key):
-        return False
+        return None
     if not row["generation"]:
         if row["activity"] or action != "board.start":
-            return False
+            return None
         with state.transaction(linear.db):
             bound = linear.db.execute(
                 """UPDATE OR IGNORE delegations SET generation=?
@@ -392,54 +416,77 @@ async def execute(linear, job):
                 (grant, row["thread"]),
             )
             if not bound.rowcount:
-                return False
+                return None
+            linear.db.execute(
+                """UPDATE outbox SET generation=? WHERE generation IS NULL AND remote IS NULL
+                AND request IN (SELECT request FROM inbox WHERE thread=?)""",
+                (grant, row["thread"]),
+            )
             linear.db.execute(
                 """INSERT INTO sample_threads SELECT ?, project FROM sample_profile WHERE project=?""",
                 (row["thread"], (session["issue"].get("project") or {}).get("id")),
             )
     if patch:
-        state.begin_write(linear.db, job, "board update")
-        result = await linear.graphql(token, UPDATE, id=row["issue"], input=patch)
+        with state.transaction(linear.db):
+            state.begin_write(linear.db, job, "board update")
+            linear.db.execute(
+                "INSERT INTO board_attempts VALUES(?,?)", (job["id"], json.dumps(patch))
+            )
+        try:
+            result = await linear.graphql(token, UPDATE, id=row["issue"], input=patch)
+        except Failure as err:
+            if err.rejected:
+                state.finish_write(linear.db, job)
+            raise
         update = result.get("issueUpdate") or {}
         if (
             not update.get("success")
             or (update.get("issue") or {}).get("id") != row["issue"]
         ):
             raise Failure()
-    state.finish_write(linear.db, job)
-    if "addedLabelIds" in patch or (
-        action in ("board.ready", "board.resumed") and row["owned_label"]
-    ):
-        owned = row["needs_input"] if "addedLabelIds" in patch else None
-        linear.db.execute(
-            "UPDATE delegations SET owned_label=? WHERE generation=?", (owned, grant)
-        )
-    return True
+    return patch
 
 
 async def dispatch(linear, job):
-    """Retry transient errors through the ordered outbox. Never strand a check."""
+    """Commit label ownership, the board receipt and any runnable turn together."""
+    db = linear.db
     try:
-        allowed = await execute(linear, job)
+        patch = await execute(linear, job)
     except Failure as err:
-        if err.status == 401:
-            linear.db.execute("UPDATE installation SET expires=0")
-        if err.status not in (400, 403, 404) and job["tries"] < 3:
+        if (
+            state.pending(db, job)
+            or err.status == 429
+            or (err.status not in (400, 403, 404) and job["tries"] < 3)
+        ):
             raise
         LOG.warning(
             "Could not verify or update the Linear workflow. Check the installed app."
         )
-        allowed = False
+        patch = None
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
         LOG.warning("Unexpected Linear workflow data. Withholding board access.")
-        allowed = False
-    with state.transaction(linear.db):
+        patch = None
+    with state.transaction(db):
+        allowed = patch is not None
+        if allowed:
+            state.finish_write(db, job)
+            if "addedLabelIds" in patch or job["kind"] in (
+                "board.ready",
+                "board.resumed",
+            ):
+                owned = patch["addedLabelIds"][0] if "addedLabelIds" in patch else None
+                db.execute(
+                    "UPDATE delegations SET owned_label=? WHERE thread=? AND generation=?",
+                    (owned, job["thread"], job["generation"]),
+                )
+        elif state.pending(db, job):
+            raise Uncertain("cannot verify board update")
         if job["kind"] == "board.start":
-            linear.db.execute(
+            db.execute(
                 """UPDATE inbox SET mode=? WHERE request=? AND mode='checking'""",
                 ("delegate" if allowed else "advice", job["request"]),
             )
-        linear.db.execute(
-            "UPDATE outbox SET remote=?,sent=? WHERE id=?",
+        db.execute(
+            "UPDATE outbox SET remote=?,sent=?,problem=NULL WHERE id=?",
             ("applied" if allowed else "skipped", time.time(), job["id"]),
         )

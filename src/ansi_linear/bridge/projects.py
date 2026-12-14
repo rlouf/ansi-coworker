@@ -6,7 +6,7 @@ import time
 from uuid import uuid4
 
 from . import state
-from .linear import Failure
+from .linear import Failure, Uncertain
 
 CREATE = """mutation CreateProject($input: ProjectCreateInput!) {
   projectCreate(input: $input) { success project { id url } }
@@ -144,7 +144,7 @@ def finish(db, row, url=None):
             ("created" if url else "failed", url, row["request"]),
         )
         db.execute(
-            """UPDATE outbox SET kind=?,body=?,tries=0,due=? WHERE id=?""",
+            """UPDATE outbox SET kind=?,body=?,tries=0,due=?,problem=NULL WHERE id=?""",
             (kind, body, time.time(), row["id"]),
         )
 
@@ -172,32 +172,40 @@ async def execute(linear, row):
     draft = active(linear, row)
     token = await linear.access()
     active(linear, row)
-    project = None
     if draft["status"] == "creating":
-        try:
-            result = await linear.graphql(token, LOOKUP, id=draft["id"])
-            project = result.get("project")
-        except Failure as err:
-            if err.status != 404:
-                raise
-    if project is None:
+        result = await linear.graphql(token, LOOKUP, id=draft["id"])
+        project = result.get("project")
+        if not project:
+            raise Uncertain("cannot confirm project creation")
+    else:
         active(linear, row)
-        linear.db.execute(
-            "UPDATE project_drafts SET status='creating' WHERE id=?", (draft["id"],)
-        )
-        state.begin_write(linear.db, row, "project creation")
-        data = await linear.graphql(
-            token,
-            CREATE,
-            input={
-                "id": draft["id"],
-                "teamIds": [draft["team"]],
-                "leadId": draft["actor"],
-                "name": draft["name"],
-                "description": draft["summary"],
-                "content": draft["overview"],
-            },
-        )
+        with state.transaction(linear.db):
+            linear.db.execute(
+                "UPDATE project_drafts SET status='creating' WHERE id=?", (draft["id"],)
+            )
+            state.begin_write(linear.db, row, "project creation")
+        try:
+            data = await linear.graphql(
+                token,
+                CREATE,
+                input={
+                    "id": draft["id"],
+                    "teamIds": [draft["team"]],
+                    "leadId": draft["actor"],
+                    "name": draft["name"],
+                    "description": draft["summary"],
+                    "content": draft["overview"],
+                },
+            )
+        except Failure as err:
+            if err.rejected:
+                with state.transaction(linear.db):
+                    state.finish_write(linear.db, row)
+                    linear.db.execute(
+                        "UPDATE project_drafts SET status='approved' WHERE id=? AND status='creating'",
+                        (draft["id"],),
+                    )
+            raise
         result = data.get("projectCreate")
         if not isinstance(result, dict) or not result.get("success"):
             raise Failure()

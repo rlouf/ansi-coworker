@@ -67,6 +67,21 @@ def main() -> None:
         "uninstall", help="revoke Linear credentials with the receiver stopped"
     )
     commands.add_parser("listen", help="run the trusted ansi plugin listener")
+    deliveries = commands.add_parser(
+        "deliveries", help="inspect pending deliveries or recover one held operation"
+    )
+    deliveries.add_argument("id", nargs="?", help="exact outbox operation UUID")
+    recovery = deliveries.add_mutually_exclusive_group()
+    recovery.add_argument(
+        "--retry",
+        action="store_true",
+        help="recheck one held operation, preserving evidence of a possible write",
+    )
+    recovery.add_argument(
+        "--confirm-absent",
+        action="store_true",
+        help="allow resending a missing activity after independently verifying its absence",
+    )
     board = commands.add_parser(
         "workflow", help="preview or enable delegated Linear status updates"
     )
@@ -119,10 +134,20 @@ def main() -> None:
         "serve", help="serve OAuth and webhooks on loopback behind HTTPS"
     )
     receiver.add_argument("--port", type=int, default=8787)
+    receiver.add_argument(
+        "--verbose",
+        action="store_true",
+        help="log local retries, reconciliation and OAuth refresh",
+    )
 
     args = parser.parse_args()
     root = Path.cwd()
     try:
+        if args.command == "deliveries":
+            from .bridge.recovery import run
+
+            run(args)
+            return
         if args.command in ("serve", "authorize", "uninstall", "workflow"):
             from .bridge.server import run
 

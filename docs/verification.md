@@ -2,7 +2,7 @@
 
 ## Recorded local run
 
-All 118 tests in `make test-live` passed in groups on Linux with
+All 133 tests in `make test-live` passed in groups on Linux with
 Python 3.12 and the [pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
 The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
@@ -10,8 +10,8 @@ shortened event bodies based on the [webhook schema](https://github.com/linear/l
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **45 ms**. The first `thought` reached the stand-in for
-Linear in **53 ms** from the same start, rounded to milliseconds. The
+to HTTP 200 was **10 ms**. The first `thought` reached the stand-in for
+Linear in **11 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
@@ -40,6 +40,36 @@ uninstall, tampered and stale events, wrong identity, duplicate deliveries,
 a failed storage transaction, a failed post, restart before dispatch, an
 early follow-up, a matched wait, an active stop with another thread queued,
 and the same issue ID in a second organization.
+
+## Interrupted delivery
+
+The [delivery tests](../tests/live/test_delivery.py) use SQLite triggers,
+interrupted HTTP responses, and a journal fixture that disconnects on
+either side of a consumer checkpoint. A separate test exits the receiver
+process abruptly inside the SQLite receipt transaction, immediately
+after deleting the send marker. It restarts both services with the same
+store and journal and uses the installed listener and actual ansi runtime.
+
+| Interruption | Observed on recovery |
+| --- | --- |
+| Roll back the local journal transaction | Neither the queued result nor the new cursor survives. Replay creates one operation. |
+| Lose the checkpoint request or its receipt | The recorded starting cursors were `0, 0, 0, 1` across the rollback and two disconnects. Both checkpoint attempts saw the same committed operation ID from a second SQLite connection. |
+| Lose the response after a label add | Reading the issue restores ownership. A later resume removes only the owned label. |
+| Lose a status or description edit with conflicting evidence | The writer holds the operation for inspection. Recovery checks the external state without a second edit. |
+| Interrupt the local receipt after Linear accepts a response | Restarting the receiver and ansi finds one activity by UUID and runs only the new follow-up. |
+| Return a different activity author | A queued worker stays blocked. Another issue receives its receipt. A targeted recheck resolves the hold when the expected activity is visible. |
+
+The idle test expired the access token and woke the writer with no work.
+It observed zero requests in 1.1 seconds. A signed webhook then produced
+one token refresh, one rate-limited `Send`, a timer-driven retry and the
+answer. The next 1.1 seconds had zero requests. The trace contained no
+issue, comment or activity discovery calls.
+
+The activity create and lookup, delegation read, board update, project
+create and lookup, Work log update and child creation operations
+validated against [Linear's SDK schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
+The loopback service honors the submitted UUID. Hosted behavior still
+needs the [test below](#verify-activity-identity-in-a-disposable-session).
 
 ## MCP reads
 
@@ -261,7 +291,7 @@ SELECT i.rowid AS request_number, o.kind, o.tries AS retries,
        o.remote IS NOT NULL AS delivered
 FROM inbox i JOIN outbox o USING(request)
 WHERE o.kind IN ('thought','response','elicitation','error')
-ORDER BY i.rowid, o.rowid;'
+ORDER BY i.rowid, o.position;'
 ```
 
 Record whether the first receipt met both limits, whether the response
@@ -284,6 +314,27 @@ For an installation that enables project creation, also run the
 [project walkthrough](linear.md#create-a-linear-project) in a disposable
 team. Check the actual selection payload, the app's project permissions,
 the returned URL, team and lead. Test Cancel before approving a draft.
+
+### Verify activity identity in a disposable session
+
+Use the app identity and a disposable test issue. Keep the token and
+activity content private. These checks can produce visible activities.
+
+1. Use the [receiver's `ACTIVITY` mutation](../src/ansi_linear/bridge/linear.py)
+   to send one test `thought` with a fresh UUID v4 and the test
+   `agentSessionId`. Record whether Linear returns the supplied UUID.
+2. Read that UUID with `LOOKUP`. Check the session, app author, archive
+   status, type and Markdown body. Repeat with a selection elicitation
+   and compare the signal and options.
+3. In the disposable session only, repeat the exact test mutation with
+   its original UUID. Record the HTTP status, GraphQL error code or
+   returned ID and number of visible activities. Never assume that the
+   provider deduplicates a create based on its schema.
+4. On another test issue, stop the receiver after a write reaches Linear
+   and before its local receipt commits. Restart both processes with the
+   same state. Use [the recovery commands](linear.md#inspect-and-recover)
+   to check the original operation and confirm a single visible result.
+   Repeat with a board edit. If visibility is uncertain, leave it held.
 
 ### Verify delegation in a test team
 

@@ -3,17 +3,23 @@
 import asyncio
 import base64
 import hashlib
+import json
+import logging
+import math
 import os
 import secrets
 import time
 from dataclasses import dataclass
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode, urlsplit
 
 from aiohttp import ClientError
 
 from .github import GitHub
-from .state import begin_write, disable, finish_write, transaction, wake
+from .state import begin_write, disable, finish_write, pending, transaction, wake
 
+LOG = logging.getLogger(__name__)
 API = "https://api.linear.app"
 SCOPES = "read,write,app:assignable,app:mentionable"
 IDENTITY = """query Installation($team: String!) {
@@ -22,6 +28,17 @@ IDENTITY = """query Installation($team: String!) {
 }"""
 ACTIVITY = """mutation Send($input: AgentActivityCreateInput!) {
     agentActivityCreate(input: $input) { success agentActivity { id } }
+}"""
+LOOKUP = """query ActivityById($id: String!) {
+  agentActivity(id: $id) {
+    id archivedAt agentSession { id } user { id } signal signalMetadata
+    content {
+      ... on AgentActivityThoughtContent { type body }
+      ... on AgentActivityResponseContent { type body }
+      ... on AgentActivityElicitationContent { type body }
+      ... on AgentActivityErrorContent { type body }
+    }
+  }
 }"""
 
 
@@ -109,12 +126,105 @@ def authorize(db, config):
     )
 
 
+class Uncertain(Exception):
+    """Only fixed, non-sensitive reasons may be stored for an operator."""
+
+
 class Failure(Exception):
     """Never include credentials, request URLs or provider response text."""
 
-    def __init__(self, status=0):
+    def __init__(self, status=0, retry_after=0, *, partial=False):
         self.status = status
+        self.retry_after = retry_after
+        self.rejected = not partial and status in (400, 401, 403, 404, 429)
         super().__init__("Linear request failed")
+
+
+def seconds(value, *, reset=False):
+    """Linear reset timestamps are Unix milliseconds. Retry-After also permits HTTP dates."""
+    try:
+        number = float(value)
+        if not math.isfinite(number):
+            return 0
+        if reset:
+            return (number / 1000 if number >= 1e12 else number) - time.time()
+        return number
+    except (TypeError, ValueError, OverflowError):
+        if not isinstance(value, str):
+            return 0
+    try:
+        date = datetime.fromisoformat(value) if reset else parsedate_to_datetime(value)
+        return date.timestamp() - time.time() if date.tzinfo else 0
+    except (ValueError, TypeError, OSError, OverflowError):
+        return 0
+
+
+def rejection(status, headers, result):
+    """Normalize HTTP and GraphQL failures without retaining provider messages."""
+    errors = result.get("errors")
+    extensions = (
+        [
+            e["extensions"]
+            for e in errors
+            if isinstance(e, dict) and isinstance(e.get("extensions"), dict)
+        ]
+        if isinstance(errors, list)
+        else []
+    )
+    codes = [ext.get("code") for ext in extensions]
+    delay = max(0, seconds(headers.get("Retry-After")))
+    if status == 429 or any(code in ("RATELIMITED", "RATE_LIMITED") for code in codes):
+        status = 429
+        for key, value in headers.items():
+            if key.lower().startswith("x-ratelimit-") and key.lower().endswith(
+                "-reset"
+            ):
+                delay = max(delay, seconds(value, reset=True))
+        for ext in extensions:
+            delay = max(
+                delay,
+                seconds(ext.get("retryAfter")),
+                seconds(ext.get("retryAfterMs")) / 1000,
+                seconds(ext.get("resetAt"), reset=True),
+            )
+    elif status in (200, 400) and errors:
+        status = 0
+        for code in codes:
+            if code in ("UNAUTHENTICATED", "AUTHENTICATION_ERROR"):
+                status = 401
+            elif code in ("ENTITY_NOT_FOUND", "NOT_FOUND"):
+                status = 404
+            elif code == "FORBIDDEN":
+                status = 403
+            elif code in ("BAD_USER_INPUT", "GRAPHQL_VALIDATION_FAILED"):
+                status = 400
+    data = result.get("data")
+    partial = (
+        any(value is not None for value in data.values())
+        if isinstance(data, dict)
+        else data is not None
+    )
+    return Failure(status, delay, partial=partial)
+
+
+def matches_activity(activity, expected, app):
+    if not isinstance(activity, dict):
+        return False
+    metadata = activity.get("signalMetadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return False
+    return (
+        activity.get("id") == expected["id"]
+        and activity.get("archivedAt", True) is None
+        and activity.get("user") == {"id": app}
+        and activity.get("agentSession") == {"id": expected["agentSessionId"]}
+        and activity.get("content") == expected["content"]
+        and activity.get("signal") == expected.get("signal")
+        and metadata == expected.get("signalMetadata")
+    )
 
 
 class Linear:
@@ -130,33 +240,24 @@ class Linear:
             async with self.http.post(
                 API + path, allow_redirects=False, **options
             ) as response:
-                if response.status != 200:
-                    raise Failure(response.status)
-                if path == "/oauth/revoke":
+                if path == "/oauth/revoke" and response.status == 200:
                     return
-                result = await response.json()
+                try:
+                    result = await response.json()
+                except (ClientError, ValueError):
+                    if response.status == 200:
+                        raise Failure() from None
+                    result = {}
+                if response.status != 200:
+                    raise rejection(
+                        response.status,
+                        response.headers,
+                        result if isinstance(result, dict) else {},
+                    )
                 if not isinstance(result, dict):
                     raise Failure()
-                errors = result.get("errors")
-                if errors:
-                    if not isinstance(errors, list):
-                        raise Failure()
-                    for error in errors:
-                        extension = (
-                            error.get("extensions") if isinstance(error, dict) else None
-                        )
-                        if not isinstance(extension, dict):
-                            continue
-                        code = extension.get("code")
-                        if code in ("UNAUTHENTICATED", "AUTHENTICATION_ERROR"):
-                            raise Failure(401)
-                        if code in ("ENTITY_NOT_FOUND", "NOT_FOUND"):
-                            raise Failure(404)
-                        if code == "FORBIDDEN":
-                            raise Failure(403)
-                        if code == "BAD_USER_INPUT":
-                            raise Failure(400)
-                    raise Failure()
+                if result.get("errors"):
+                    raise rejection(response.status, response.headers, result)
                 return result
         except (ClientError, TimeoutError, ValueError):
             raise Failure() from None
@@ -246,6 +347,7 @@ class Linear:
                 raise Failure()
             if row["expires"] > time.time() + 90:
                 return row["access"]
+            LOG.info("Refreshing Linear token for pending work")
             try:
                 pair = await self.tokens(
                     grant_type="refresh_token", refresh_token=row["refresh"]
@@ -270,32 +372,37 @@ class Linear:
     async def send(self, row, **signal):
         access = await self.access()
         target = self.db.execute(
-            """SELECT i.actor,i.mode FROM deliverable i JOIN installation
-            WHERE i.request=? AND i.thread=? AND access=?""",
-            (row["request"], row["thread"], access),
+            """SELECT i.actor,i.mode,app FROM delivery_queue q JOIN inbox i USING(request)
+            JOIN installation WHERE q.id=? AND q.thread=? AND access=?""",
+            (row["id"], row["thread"], access),
         ).fetchone()
         if not target:
             raise Failure()
         if target["mode"] == "stop" and target["actor"] not in self.config.actors:
             raise Failure(403)
-        if target["mode"] != "stop":
-            begin_write(self.db, row, "Linear activity")
+        payload = {
+            "id": row["id"],
+            "agentSessionId": row["thread"],
+            "content": {"type": row["kind"], "body": row["body"]},
+            **signal,
+        }
+        if pending(self.db, row):
+            LOG.info("Reconciling Linear activity %s", row["id"])
+            try:
+                data = await self.graphql(access, LOOKUP, id=row["id"])
+            except Failure as err:
+                if err.status == 404 and err.rejected:
+                    raise Uncertain("activity not found") from None
+                raise
+            if not matches_activity(data.get("agentActivity"), payload, target["app"]):
+                raise Uncertain("activity missing or different")
+            return row["id"]
+        begin_write(self.db, row, "Linear activity")
         try:
-            data = await self.graphql(
-                access,
-                ACTIVITY,
-                input={
-                    "id": row["id"],
-                    "agentSessionId": row["thread"],
-                    "content": {"type": row["kind"], "body": row["body"]},
-                    **signal,
-                },
-            )
+            data = await self.graphql(access, ACTIVITY, input=payload)
         except Failure as err:
-            if err.status == 401:
-                self.db.execute(
-                    "UPDATE installation SET expires=0 WHERE access=?", (access,)
-                )
+            if err.rejected:
+                finish_write(self.db, row)
             raise
         result = data.get("agentActivityCreate")
         if (
@@ -305,9 +412,8 @@ class Linear:
         ):
             raise Failure()
         activity = result["agentActivity"].get("id")
-        if not isinstance(activity, str) or not activity:
-            raise Failure()
-        finish_write(self.db, row)
+        if activity != row["id"]:
+            raise Uncertain("unexpected activity ID")
         return activity
 
     async def uninstall(self):

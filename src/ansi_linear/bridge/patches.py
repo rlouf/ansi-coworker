@@ -188,7 +188,9 @@ async def dispatch(linear, job):
         ).fetchone()
         try:
             asset = await artifacts.upload(linear, job, patch["patch"])
-        except (Failure, KeyError, ValueError, TypeError, AttributeError):
+        except (Failure, KeyError, ValueError, TypeError, AttributeError) as err:
+            if isinstance(err, Failure) and err.status == 429:
+                raise
             failure = "The checks passed but I couldn’t verify the private patch upload. Check Linear before retrying."
     with state.transaction(db):
         if workflow.active(linear, key):
@@ -265,8 +267,8 @@ async def deliver_draft(linear, job, work):
                 failure = "The saved draft or its head changed. I couldn’t verify CI against the published revision."
             elif draft["conclusion"] != "success":
                 failure = f"The required CI check finished with {draft['conclusion']}."
-    except Failure:
-        if job["tries"] < 3:
+    except Failure as err:
+        if job["tries"] < 3 or err.status == 429:
             raise
         failure = "I couldn’t confirm the GitHub operation. Inspect the repository before retrying."
     except (drafts.Conflict, KeyError, AttributeError, TypeError, ValueError):
@@ -363,7 +365,12 @@ async def schedule(db, root, group, tasks):
     for job in pending:
         if len(tasks) == 2:
             break
-        if job["id"] not in tasks:
+        if (
+            job["id"] not in tasks
+            and not db.execute(
+                "SELECT 1 FROM blocked_threads WHERE thread=?", (job["thread"],)
+            ).fetchone()
+        ):
             tasks[job["id"]] = group.create_task(test_job(db, root, job))
 
 

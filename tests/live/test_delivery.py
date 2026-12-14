@@ -1,0 +1,573 @@
+"""Interrupt host commits, journal checkpoints and Linear sends on loopback."""
+
+import asyncio
+import io
+import json
+import os
+import sqlite3
+import sys
+import time
+from contextlib import closing, redirect_stdout
+from email.utils import formatdate
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from aiohttp import web
+from ansi import Runtime
+from fixture import Example, event
+from test_runtime import RuntimeExample
+from test_work_log import PLAN, LogBoard
+from test_workflow import Board
+
+from ansi_linear.__main__ import main
+from ansi_linear.bridge import linear, listener, recovery, server, state, webhooks
+
+
+async def wait_row(db, query):
+    async with asyncio.timeout(5):
+        while not (row := db.execute(query).fetchone()):
+            await asyncio.sleep(0.01)
+        return row
+
+
+class Delivery(Example):
+    fault = None
+
+    async def graphql(self, request):
+        body = await request.json()
+        if body["query"] == linear.ACTIVITY and self.fault:
+            fault, self.fault = self.fault, None
+            if fault == "rate":
+                self.calls.append(body["variables"]["input"])
+                return web.json_response(
+                    {
+                        "errors": [
+                            {
+                                "message": "private error",
+                                "extensions": {
+                                    "code": "RATELIMITED",
+                                    "retryAfterMs": 60000,
+                                },
+                            }
+                        ]
+                    },
+                    headers={"Retry-After": "30"},
+                )
+            response = await super().graphql(request)
+            if fault == "partial":
+                return web.json_response(
+                    {
+                        **json.loads(response.body),
+                        "errors": [{"extensions": {"code": "RATE_LIMITED"}}],
+                    }
+                )
+            if fault == "lost":
+                raise web.HTTPServiceUnavailable()
+        return await super().graphql(request)
+
+    def cli(self, *args):
+        output = io.StringIO()
+        with (
+            patch.dict(os.environ, ANSI_LINEAR_STATE_DIR=str(self.root)),
+            patch("sys.argv", ["ansi-linear", "deliveries", *args]),
+            redirect_stdout(output),
+        ):
+            main()
+        return json.loads(output.getvalue())
+
+    async def test_unconfirmed_reply_blocks_the_thread_and_recovers_by_id(self):
+        await self.deliver(event())
+        await self.activity("thought")
+        self.db.execute("UPDATE inbox SET event='evt',finished=1")
+        self.fault = "lost"
+        state.enqueue(self.db, "session:thread", "response", "private result")
+        state.wake(self.root, "writer")
+        post, key, _ = await self.received.get()
+        self.activities[key]["user"] = {"id": "another-app"}
+        await self.deliver(event(prompt="another"))
+        await wait_row(self.db, "SELECT 1 FROM outbox WHERE held")
+        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        self.db.execute("UPDATE inbox SET mode='worker' WHERE activity='another'")
+        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        held = self.cli()
+        self.assertEqual(len(held), 1)
+        self.assertEqual(held[0]["status"], "held")
+        self.assertEqual(held[0]["id"], key)
+        for value in (post["content"]["body"], *self.tokens[-1], self.config.signing):
+            self.assertNotIn(value, json.dumps(held))
+        with self.assertRaises(ValueError):
+            recovery.recover(self.db, key, confirm_absent=True)
+        await self.deliver(event("second", "other"))
+        await self.activity("thought", "second")
+        self.assertEqual(self.db.execute(listener.NEXT).fetchone()["thread"], "second")
+        self.activities[key]["user"] = {"id": "app"}
+        self.cli(key, "--retry")
+        await wait_row(
+            self.db, "SELECT 1 FROM outbox WHERE kind='response' AND remote IS NOT NULL"
+        )
+        self.assertEqual(self.cli(key)[0]["activity"], key)
+        self.assertEqual(self.activity_reads, [key, key])
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(
+            self.db.execute(listener.NEXT).fetchone()["activity"], "another"
+        )
+        with self.assertRaises(ValueError):
+            recovery.recover(self.db, key)
+
+    async def test_interrupt_after_intent_before_send_requires_explicit_absence(self):
+        await self.client.close()
+        webhooks.accept(self.db, self.config, "initial", event())
+        job = self.db.execute(server.PENDING, (time.time(),)).fetchone()
+        state.begin_write(self.db, job, "Linear activity")
+        await self.start_receiver()
+        await wait_row(self.db, "SELECT 1 FROM outbox WHERE held")
+        self.assertFalse(self.calls)
+        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        self.cli(job["id"], "--confirm-absent")
+        _, key, _ = await self.activity("thought")
+        self.assertEqual(key, job["id"])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.activity_reads, [key])
+
+    async def test_rolling_back_send_intent_cannot_publish(self):
+        await self.client.close()
+        webhooks.accept(self.db, self.config, "initial", event())
+        self.db.execute("""CREATE TRIGGER cut AFTER INSERT ON pending_writes
+            BEGIN SELECT RAISE(ABORT,'disk full'); END""")
+        with self.assertLogs(server.logger, level="ERROR") as errors:
+            await self.start_receiver()
+            async with asyncio.timeout(3):
+                while not errors.records:
+                    await asyncio.sleep(0.01)
+            await self.client.close()
+        self.assertFalse(self.calls)
+        self.assertFalse(self.db.execute("SELECT 1 FROM pending_writes").fetchone())
+        self.db.execute("DROP TRIGGER cut")
+        await self.start_receiver()
+        await self.activity("thought")
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_partial_graphql_result_reconciles_even_on_http_200(self):
+        self.fault = "partial"
+        await self.deliver(event())
+        _, key, _ = await self.activity("thought")
+        self.assertEqual(self.activity_reads, [key])
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_rate_limit_keeps_order_across_restart_without_stalling_another_issue(
+        self,
+    ):
+        self.fault = "rate"
+        start = time.time()
+        await self.deliver(event())
+        row = await wait_row(self.db, "SELECT * FROM outbox WHERE tries=1")
+        self.assertGreaterEqual(row["due"], start + 60)
+        self.assertEqual(row["problem"], "rate limited")
+        self.assertFalse(state.pending(self.db, row))
+        self.assertNotIn("private error", json.dumps(self.cli()))
+        await self.client.close()
+        state.enqueue(self.db, "session:thread", "response", "later")
+        await self.start_receiver()
+        await self.deliver(event("independent", "another"))
+        await self.activity("thought", "independent")
+        self.assertEqual(len(self.calls), 2)
+        self.db.execute("UPDATE outbox SET due=0 WHERE id=?", (row["id"],))
+        state.wake(self.root, "writer")
+        self.assertEqual((await self.activity("thought"))[1], row["id"])
+        self.assertEqual((await self.activity("response"))[0], "later")
+        self.assertEqual(self.calls[0], self.calls[2])
+        self.assertFalse(self.activity_reads)
+
+    def test_rate_headers_and_graphql_hints(self):
+        now = 1800000000
+        with patch.object(time, "time", return_value=now):
+            for headers, delay in [
+                ({"Retry-After": formatdate(now + 8, usegmt=True)}, 8),
+                (
+                    {
+                        "Retry-After": "3",
+                        "X-RateLimit-Requests-Reset": str((now + 12) * 1000),
+                    },
+                    12,
+                ),
+                ({"X-RateLimit-Endpoint-Requests-Reset": str((now + 1) * 1000)}, 1),
+                ({"Retry-After": "inf", "X-RateLimit-Complexity-Reset": "broken"}, 0),
+            ]:
+                self.assertEqual(linear.rejection(429, headers, {}).retry_after, delay)
+            error = linear.rejection(
+                400,
+                {},
+                {
+                    "errors": [
+                        {
+                            "extensions": {
+                                "code": "RATELIMITED",
+                                "retryAfter": 2,
+                                "resetAt": now + 9,
+                            }
+                        }
+                    ]
+                },
+            )
+            self.assertEqual((error.status, error.retry_after), (429, 9))
+
+    async def test_identity_signal_and_content_must_all_match(self):
+        await self.deliver(event())
+        _, key, _ = await self.activity("thought")
+        payload = dict(
+            self.calls[0], signal="select", signalMetadata={"options": ["first"]}
+        )
+        remote = dict(
+            self.activities[key],
+            signal="select",
+            signalMetadata=json.dumps(payload["signalMetadata"]),
+        )
+        self.assertTrue(linear.matches_activity(remote, payload, "app"))
+        for change in (
+            {"id": "other"},
+            {"agentSession": {"id": "other"}},
+            {"user": None},
+            {"archivedAt": "yesterday"},
+            {"content": {"type": "response", "body": "other"}},
+            {"signal": "auth"},
+            {"signalMetadata": {}},
+            {"signalMetadata": "broken"},
+        ):
+            self.assertFalse(linear.matches_activity(remote | change, payload, "app"))
+
+    async def test_shared_issue_order_and_stale_generation(self):
+        await self.client.close()
+        for thread in ("first", "second"):
+            webhooks.accept(self.db, self.config, thread, event(thread))
+        self.db.execute("UPDATE outbox SET remote=id")
+        self.db.execute("INSERT INTO delegations VALUES('first','human','old',NULL)")
+        state.enqueue(self.db, "session:first", "work_log", "private")
+        state.enqueue(self.db, "session:second", "board.start", "")
+        self.db.execute(
+            "UPDATE outbox SET due=? WHERE kind='work_log'", (time.time() + 60,)
+        )
+
+        def next_job():
+            return self.db.execute(server.PENDING, (time.time(),)).fetchone()
+
+        self.assertEqual(next_job()["kind"], "work_log")
+        self.db.execute("UPDATE outbox SET held=1 WHERE kind='work_log'")
+        self.assertIsNone(next_job())
+        webhooks.accept(self.db, self.config, "third", event("third", "other"))
+        self.assertEqual(next_job()["thread"], "third")
+        self.db.execute("UPDATE outbox SET remote=id WHERE kind='thought'")
+        self.db.execute("UPDATE delegations SET generation='new'")
+        self.assertEqual(next_job()["thread"], "second")
+        key = self.db.execute("SELECT id FROM outbox WHERE kind='work_log'").fetchone()[
+            0
+        ]
+        with self.assertRaises(ValueError):
+            recovery.recover(self.db, key)
+        self.assertEqual(self.cli(key)[0]["status"], "inactive")
+
+
+class Checkpoint(Example):
+    async def test_v1_unsent_replies_are_checked_even_without_a_marker(self):
+        old = self.root / "previous"
+        old.mkdir()
+        with closing(sqlite3.connect(old / "bridge.sqlite")) as db:
+            db.executescript(state.SCHEMA)
+            db.executescript("""
+                PRAGMA user_version=1;
+                INSERT INTO threads(thread,issue) VALUES('session','issue');
+                INSERT INTO delegations VALUES('session','human','grant',NULL);
+                INSERT INTO inbox(request,thread,actor,mode,body,received)
+                    VALUES('request','session','human','delegate','',1);
+                INSERT INTO outbox VALUES('sent','request','thought','','external',0,1,1);
+                INSERT INTO outbox VALUES('reply','request','response','text',NULL,0,2,NULL);
+                UPDATE checkpoint SET seq=9;
+            """)
+        for _ in range(2):
+            with closing(state.connect(old)) as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+                self.assertEqual(
+                    db.execute("SELECT seq FROM checkpoint").fetchone()[0], 9
+                )
+                self.assertEqual(
+                    [
+                        tuple(r)
+                        for r in db.execute(
+                            "SELECT id,position,generation,remote FROM outbox ORDER BY position"
+                        )
+                    ],
+                    [("sent", 1, "grant", "external"), ("reply", 2, "grant", None)],
+                )
+                self.assertEqual(state.pending(db, {"id": "reply"}), "Linear activity")
+                state.enqueue(db, "request", "response", "duplicate")
+                self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    async def test_journal_commit_and_both_sides_of_consumer_checkpoint(self):
+        await self.client.close()
+        db = self.db
+        webhooks.accept(db, self.config, "initial", event())
+        db.execute("UPDATE inbox SET event='evt',attempt='turn'")
+        update = {
+            "cursor": 1,
+            "type": "liaison.update",
+            "source": "agent:liaison",
+            "caused_by": "turn",
+            "session_id": "agent/liaison/linear-org-issue",
+            "payload": {"body": "answer"},
+        }
+        saved, afters, observed = 0, [], []
+
+        async def read(path):
+            self.assertEqual(path, "consumers/ansi-linear/cursor")
+            return json.dumps({"consumer": "ansi-linear", "cursor": saved}).encode()
+
+        async def records(path, *, after):
+            self.assertEqual(path, "journal/stream")
+            afters.append(after)
+            if after == 0:
+                yield update
+
+        async def call(path, record):
+            nonlocal saved
+            self.assertEqual(
+                (path, record), ("consumers/ansi-linear/ctl", {"cursor": 1})
+            )
+            # The transaction must already be visible through a second connection.
+            with closing(state.connect(self.root)) as other:
+                self.assertEqual(
+                    other.execute("SELECT seq FROM checkpoint").fetchone()[0], 1
+                )
+                observed.append(
+                    other.execute(
+                        "SELECT id FROM outbox WHERE kind='response'"
+                    ).fetchone()[0]
+                )
+            if len(observed) == 1:
+                raise ConnectionError("before saving the checkpoint")
+            saved = 1
+            raise ConnectionError("after saving the checkpoint")
+
+        ns = SimpleNamespace(read=read, records=records, call=call)
+
+        async def restart(error):
+            with (
+                state.channel(self.root, "listener") as sock,
+                self.assertRaises(ExceptionGroup) as raised,
+            ):
+                await listener.bridge(
+                    self.root, db, SimpleNamespace(namespace=ns), sock
+                )
+            self.assertIsInstance(raised.exception.exceptions[0], error)
+
+        db.execute("""CREATE TRIGGER cut AFTER INSERT ON outbox
+            BEGIN SELECT RAISE(ABORT,'before local commit'); END""")
+        await restart(sqlite3.IntegrityError)
+        self.assertEqual(db.execute("SELECT seq FROM checkpoint").fetchone()[0], 0)
+        self.assertFalse(observed)
+        db.execute("DROP TRIGGER cut")
+        await restart(ConnectionError)
+        await restart(ConnectionError)
+        await restart(ConnectionError)
+        self.assertEqual(afters, [0, 0, 0, 1])
+        self.assertEqual(len(observed), 2)
+        self.assertEqual(*observed)
+        self.assertEqual(
+            db.execute("SELECT count(*) FROM outbox WHERE kind='response'").fetchone()[
+                0
+            ],
+            1,
+        )
+        saved = 2
+        with self.assertRaises(ConnectionError):
+            await listener.resume(db, ns)
+
+
+class BoardRecovery(Board, Example):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.setup_board()
+        await self.deliver(event())
+        await self.activity("thought")
+        self.db.execute("UPDATE delegations SET generation='handoff-1'")
+        self.db.execute("UPDATE inbox SET mode='delegate'")
+        self.issue["state"] = self.states[2]
+        self.lose_response = True
+
+    async def test_lost_label_acknowledgement_keeps_ownership_across_restart(self):
+        state.enqueue(self.db, "session:thread", "board.needs_input", "")
+        state.wake(self.root, "writer")
+        await wait_row(self.db, "SELECT 1 FROM outbox WHERE tries=1")
+        await self.client.close()
+        self.assertEqual(self.writes, [{"addedLabelIds": ["input"]}])
+        self.assertIsNone(
+            self.db.execute("SELECT owned_label FROM delegations").fetchone()[0]
+        )
+        await self.start_receiver()
+        await wait_row(self.db, "SELECT 1 FROM delegations WHERE owned_label='input'")
+        self.assertIsNone(self.db.execute("SELECT 1 FROM pending_writes").fetchone())
+        state.enqueue(self.db, "session:thread", "board.resumed", "")
+        state.wake(self.root, "writer")
+        await wait_row(
+            self.db,
+            "SELECT 1 FROM outbox WHERE kind='board.resumed' AND remote='applied'",
+        )
+        self.assertEqual(
+            self.writes, [{"addedLabelIds": ["input"]}, {"removedLabelIds": ["input"]}]
+        )
+        self.assertEqual(self.issue["labelIds"], ["existing"])
+
+    async def test_human_override_holds_board_and_later_reply_without_another_write(
+        self,
+    ):
+        state.enqueue(self.db, "session:thread", "board.ready", "")
+        state.enqueue(self.db, "session:thread", "response", "ready")
+        state.wake(self.root, "writer")
+        await wait_row(self.db, "SELECT 1 FROM outbox WHERE tries=1")
+        self.issue["state"] = {"id": "manual", "type": "started"}
+        job = await wait_row(self.db, "SELECT * FROM outbox WHERE held")
+        self.assertEqual(job["kind"], "board.ready")
+        self.assertFalse(self.db.execute(listener.NEXT).fetchone())
+        self.assertFalse(self.received.qsize())
+        self.assertEqual(self.writes, [{"stateId": "verify"}])
+        self.assertEqual(self.issue["state"]["id"], "manual")
+        self.issue["state"] = self.states[0]
+        recovery.recover(self.db, job["id"])
+        state.wake(self.root, "writer")
+        self.assertEqual((await self.activity("response"))[0], "ready")
+        self.assertEqual(len(self.writes), 1)
+
+
+class LogRecovery(LogBoard, Example):
+    async def test_unconfirmed_description_does_not_repeat_a_full_issue_edit(self):
+        await self.setup_board(work_log=True)
+        await self.deliver(event())
+        await self.activity("thought")
+        self.db.execute("UPDATE delegations SET generation='handoff-1'")
+        self.db.execute("UPDATE inbox SET mode='delegate'")
+        self.drop_edit = True
+        self.overwrite_after_edit = self.issue["description"]
+        state.enqueue(
+            self.db, "session:thread", "work_log", json.dumps({"snapshot": PLAN})
+        )
+        state.enqueue(self.db, "session:thread", "response", "result")
+        state.wake(self.root, "writer")
+        job = await wait_row(self.db, "SELECT * FROM outbox WHERE held")
+        self.assertEqual(job["kind"], "work_log")
+        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        self.assertEqual(len(self.edits), 1)
+        self.issue["description"] = self.edits[0]
+        recovery.recover(self.db, job["id"])
+        state.wake(self.root, "writer")
+        self.assertEqual((await self.activity("response"))[0], "result")
+        self.assertEqual(len(self.edits), 1)
+
+
+class RuntimeDelivery(RuntimeExample):
+    async def cursor(self):
+        status = json.loads(await self.ansi("runtime", "status", "--json"))
+        async with Runtime.connect("unix://" + status["socket"]) as runtime:
+            return await listener.resume(self.db, runtime.namespace)
+
+    async def test_restart_both_processes_after_remote_acceptance_before_local_receipt(
+        self,
+    ):
+        await self.deliver(event())
+        await self.activity("thought")
+        await self.client.close()
+        # Interrupt the real writer between deleting the send marker and
+        # saving the receipt. No context manager or cleanup handler can run.
+        interrupt = """
+import os
+from ansi_linear.__main__ import main
+from ansi_linear.bridge import linear, state
+
+linear.API = os.environ["LOOPBACK_API"]
+finish = state.finish_write
+
+def cut(db, job):
+    finish(db, job)
+    if job["kind"] == "response":
+        os._exit(73)
+
+state.finish_write = cut
+main()
+"""
+        async with self.runtime():
+            writer = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-c",
+                interrupt,
+                "serve",
+                "--port",
+                "0",
+                env={
+                    **self.env,
+                    "LOOPBACK_API": str(self.api.make_url("")).rstrip("/"),
+                    "LINEAR_CLIENT_ID": self.config.client,
+                    "LINEAR_CLIENT_SECRET": self.config.secret,
+                    "LINEAR_WEBHOOK_SECRET": self.config.signing,
+                    "LINEAR_REDIRECT_URI": self.config.redirect,
+                    "LINEAR_TEAM_ID": self.config.team,
+                    "LINEAR_ACTOR_IDS": "human",
+                },
+            )
+            try:
+                self.assertEqual(await asyncio.wait_for(writer.wait(), 10), 73)
+            finally:
+                if writer.returncode is None:
+                    writer.kill()
+                    await writer.wait()
+            _, key, _ = self.received.get_nowait()
+            cursor = await self.cursor()
+            self.assertGreater(cursor, 0)
+        self.assertEqual(recovery.inspect(self.db, key)[0]["status"], "unconfirmed")
+        self.db.close()
+        self.db = state.connect(self.root)
+        self.addCleanup(self.db.close)
+        async with self.runtime():
+            await self.start_receiver()
+            await wait_row(
+                self.db,
+                "SELECT 1 FROM outbox WHERE kind='response' AND remote IS NOT NULL",
+            )
+            self.assertGreaterEqual(await self.cursor(), cursor)
+            await self.deliver(event())
+            await self.deliver(event(prompt="answer"))
+            self.assertIn("no newline", (await self.activity("response"))[0])
+        self.assertEqual(self.activity_reads, [key])
+        self.assertEqual(self.turns, ["session:thread", "prompt:answer"])
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(recovery.inspect(self.db), [])
+
+    async def test_idle_traffic_and_local_timer(self):
+        # The routes already hold bound methods. Trace the host HTTP client.
+        traffic = []
+        post = linear.Linear.post
+
+        async def traced(client, path, **options):
+            traffic.append(
+                options["json"]["query"].split("(")[0] if path == "/graphql" else path
+            )
+            return await post(client, path, **options)
+
+        with (
+            patch.object(linear.Linear, "post", traced),
+            self.assertLogs("ansi_linear.bridge", level="INFO") as logs,
+        ):
+            async with self.runtime():
+                self.db.execute("UPDATE installation SET expires=0")
+                state.wake(self.root, "writer")
+                await asyncio.sleep(1.1)
+                self.assertEqual(traffic, [])
+                self.fail_once = True
+                await self.deliver(event())
+                await self.activity("thought")
+                await self.activity("response")
+                self.assertEqual(
+                    traffic,
+                    ["/oauth/token", "mutation Send", "mutation Send", "mutation Send"],
+                )
+                await asyncio.sleep(1.1)
+                self.assertEqual(len(traffic), 4)
+            self.assertEqual(len(self.tokens), 2)
+        self.assertTrue(any("Refreshing Linear token" in line for line in logs.output))
+        self.assertTrue(any("Local retry timer" in line for line in logs.output))

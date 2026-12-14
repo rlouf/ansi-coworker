@@ -13,6 +13,7 @@ from ansi import ProtocolError, Runtime
 from . import cancellation, checkpoints, patches, projects, questions, state
 
 logger = logging.getLogger(__name__)
+CONSUMER = "ansi-linear"
 
 NEXT = """
 SELECT i.*, org, team, EXISTS (
@@ -29,6 +30,7 @@ SELECT i.*, org, team, EXISTS (
 FROM work_items i JOIN installation
 WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
 AND i.mode IN ('advice','delegate','github','worker','result')
+AND NOT EXISTS (SELECT 1 FROM blocked_threads b WHERE b.thread=i.thread)
 -- Serialize revisions behind their correlated result, even during a restart.
 AND (i.mode IN ('worker','result') OR (
     NOT EXISTS (SELECT 1 FROM patch_jobs j WHERE j.thread=i.thread
@@ -58,7 +60,8 @@ async def publish(db, runtime, row):
     with state.transaction(db):
         if not db.execute(
             """SELECT 1 FROM work_items JOIN installation
-            WHERE request=? AND stopped=0 AND access IS NOT NULL""",
+            WHERE request=? AND stopped=0 AND access IS NOT NULL
+            AND thread NOT IN (SELECT thread FROM blocked_threads)""",
             (row["request"],),
         ).fetchone():
             return
@@ -286,11 +289,37 @@ def collect(db, event):
         return True
 
 
+def cursor_value(receipt):
+    try:
+        result = json.loads(receipt)
+        value = result["cursor"]
+        if result["consumer"] == CONSUMER and type(value) is int and value >= 0:
+            return value
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise ConnectionError("Invalid ansi consumer checkpoint")
+
+
+async def resume(db, namespace):
+    cursor = cursor_value(await namespace.read(f"consumers/{CONSUMER}/cursor"))
+    if cursor > db.execute("SELECT seq FROM checkpoint").fetchone()[0]:
+        logger.error("ansi consumer is ahead of local state. Check the paired backups.")
+        raise ConnectionError("Missing local journal history")
+    return cursor
+
+
+async def acknowledge(namespace, cursor):
+    receipt = await namespace.call(f"consumers/{CONSUMER}/ctl", {"cursor": cursor})
+    if cursor_value(receipt) != cursor:
+        raise ConnectionError("Unexpected ansi consumer checkpoint")
+
+
 async def bridge(root, db, runtime, sock):
     # Recover an ambiguous publish before replaying its completion. Block the
     # stream during subsequent publishes until we know the durable event ID.
     lock = asyncio.Lock()
     tests = {}
+    cursor = await resume(db, runtime.namespace)
 
     async def drain():
         async with lock:
@@ -316,11 +345,13 @@ async def bridge(root, db, runtime, sock):
             await drain()
 
     async def tail():
-        cursor = db.execute("SELECT seq FROM checkpoint").fetchone()[0]
         async for event in runtime.namespace.records("journal/stream", after=cursor):
             async with lock:
                 if collect(db, event):
                     state.wake(root, "writer")
+            # A disconnect here replays from ansi. The local high-water mark
+            # and outbox were committed together, so replay only repeats ctl.
+            await acknowledge(runtime.namespace, event["cursor"])
             if event["type"] in (
                 "liaison.update",
                 "packing.proposal",
@@ -353,6 +384,7 @@ async def listen():
             except (
                 OSError,
                 ProtocolError,
+                RuntimeError,
                 sqlite3.Error,
                 ExceptionGroup,
                 asyncio.IncompleteReadError,
