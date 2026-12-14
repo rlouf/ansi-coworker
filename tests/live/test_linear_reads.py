@@ -135,7 +135,7 @@ class LinearReadTest(RuntimeExample):
             await self.ansi("plugins", "show", "liaison-listener", "--json")
         )
         self.assertEqual(listener["scope"], "global")
-        self.assertEqual(listener["listener"]["command"], ["ansi-linear", "listen"])
+        self.assertEqual(listener["listener"]["command"], ["ansi-coworker", "listen"])
         # A personal plugin may coexist in the same profile. Make it usable
         # against the fixture so a stray grant would appear in the model's tools.
         plugins = self.root / "home/.ansi/plugins"

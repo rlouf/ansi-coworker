@@ -9,11 +9,11 @@ esac
 shift
 unit=/opt/ansi-linear/current
 case "${1:-}" in
-    ansi-linear) shift; set -- "$unit/.venv/bin/ansi-linear" "$@" ;;
+    ansi-coworker|ansi-linear) shift; set -- "$unit/.venv/bin/ansi-coworker" "$@" ;;
     ansi) shift; set -- "$unit/bin/ansi" "$@" ;;
     receipts) shift; set -- "$unit/.venv/bin/python" -I "$unit/tests/live/receipts.py" "$@" ;;
     preflight|snapshot) script=$1; shift; set -- "$unit/.venv/bin/python" -I "$unit/deploy/$script.py" "$@" ;;
-    *) echo "expected ansi-linear, ansi, receipts, preflight or snapshot" >&2; exit 2 ;;
+    *) echo "expected ansi-coworker, ansi, receipts, preflight or snapshot" >&2; exit 2 ;;
 esac
 if [ "$role" != local ]; then
     set -- -p "EnvironmentFile=/etc/ansi-linear/$role.env" -- "$@"

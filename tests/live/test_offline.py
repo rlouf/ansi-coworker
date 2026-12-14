@@ -15,7 +15,7 @@ from test_clarification import BRIEF, DECISION, QUESTION
 from test_stop import change
 from test_work_log import AGREED, PLAN, LogBoard
 
-from ansi_linear.bridge import (
+from ansi_coworker.bridge import (
     github_policy,
     linear,
     linear_policy,
@@ -23,7 +23,7 @@ from ansi_linear.bridge import (
     server,
     state,
 )
-from ansi_linear.bridge.packing_list import worker as packing
+from ansi_coworker.bridge.packing_list import worker as packing
 
 
 class Conversations(LogBoard, Scripted):

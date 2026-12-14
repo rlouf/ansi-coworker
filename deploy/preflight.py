@@ -8,10 +8,10 @@ import sys
 import tomllib
 from pathlib import Path
 
-from ansi_linear import host
-from ansi_linear.bridge import state
-from ansi_linear.bridge.linear import Config
-from ansi_linear.host import command, require, storage
+from ansi_coworker import host
+from ansi_coworker.bridge import state
+from ansi_coworker.bridge.linear import Config
+from ansi_coworker.host import command, require, storage
 
 RELEASE = Path(__file__).resolve().parents[1]
 LISTENER = "liaison-listener"
@@ -77,7 +77,7 @@ def runtime(workspace, probe):
         "restore the reviewed Unix-only ansi.toml",
     )
     host.version(command)
-    for name in ("ansi", "ansi-runtime", "ansi-shell-guest", "ansi-linear"):
+    for name in ("ansi", "ansi-runtime", "ansi-shell-guest", "ansi-coworker"):
         exe = shutil.which(name)
         require(
             exe and Path(exe).resolve().is_relative_to(RELEASE),
@@ -100,7 +100,7 @@ def runtime(workspace, probe):
     require(
         plugin["scope"] == "global"
         and plugin["auth_ok"]
-        and plugin["listener"]["command"] == ["ansi-linear", "listen"]
+        and plugin["listener"]["command"] == ["ansi-coworker", "listen"]
         and plugin["listener"]["http"] is False,
         error,
     )
@@ -115,7 +115,10 @@ def runtime(workspace, probe):
 
 def running(workspace):
     report = command(
-        "ansi-linear", "health", allow_failure=True, error="cannot read receiver health"
+        "ansi-coworker",
+        "health",
+        allow_failure=True,
+        error="cannot read receiver health",
     )
     require("listener" in report, "receiver store missing or unavailable")
     require(report["receiver"] == "running", "receiver stopped")
@@ -135,7 +138,7 @@ def running(workspace):
         and socket.parent.stat().st_mode & 0o077 == 0,
         error,
     )
-    require(not report["alerts"], "inspect local ansi-linear health alerts")
+    require(not report["alerts"], "inspect local ansi-coworker health alerts")
 
 
 def main():

@@ -19,6 +19,6 @@ uv sync --locked --extra live --extra runtime --no-editable --no-managed-python 
     --python /usr/bin/python3 --link-mode copy
 make prepare-live
 mkdir live/plugins
-/usr/bin/python3 -I src/ansi_linear/bootstrap.py ansi bin
-/usr/bin/python3 -I src/ansi_linear/bootstrap.py boot boot
+/usr/bin/python3 -I src/ansi_coworker/bootstrap.py ansi bin
+/usr/bin/python3 -I src/ansi_coworker/bootstrap.py boot boot
 chmod -R u=rwX,go=rX .

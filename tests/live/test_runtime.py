@@ -21,7 +21,7 @@ from fixture import (
     reply,
 )
 
-from ansi_linear.bridge.listener import NEXT
+from ansi_coworker.bridge.listener import NEXT
 
 WORKSPACE = Path(__file__).resolve().parents[2] / "live"
 TURN = runpy.run_path(str(WORKSPACE / "skills/answer/bin/linear-turn"))

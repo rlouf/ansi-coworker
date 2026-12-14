@@ -91,7 +91,7 @@ class Guest(GuestTools, Clarifications):
         }
         for expected in (b"Host prepared", b"Nothing changed"):
             process = await asyncio.create_subprocess_exec(
-                "ansi-linear",
+                "ansi-coworker",
                 "setup",
                 "--config",
                 config,
@@ -108,7 +108,7 @@ class Guest(GuestTools, Clarifications):
                     self.fail("Installer disclosed a secret")
             self.assertEqual(process.returncode, 0, output)
             self.assertIn(expected, output)
-        data = home / ".local/share/ansi-linear"
+        data = home / ".local/share/ansi-coworker"
         self.env["ANSI_LINEAR_WORKSPACE"] = str(data / "work/live")
         self.env["ANSI_SHELL_WORKSPACE_ROOT"] = str(data / "work")
         boot = data / "boot-v0.10.0"

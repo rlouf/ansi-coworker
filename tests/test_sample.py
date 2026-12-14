@@ -7,9 +7,9 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from ansi_linear.__main__ import main, reset
-from ansi_linear.demo import FakeLinear, ScriptedWorker, demo
-from ansi_linear.sample import Settings, conversation
+from ansi_coworker.__main__ import main, reset
+from ansi_coworker.demo import FakeLinear, ScriptedWorker, demo
+from ansi_coworker.sample import Settings, conversation
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -97,7 +97,7 @@ class ConversationTest(unittest.TestCase):
 
     def test_event_preview_needs_no_socket_or_sdk(self):
         with (
-            patch("sys.argv", ["ansi-linear", "event", "delegate", "--run", "one"]),
+            patch("sys.argv", ["ansi-coworker", "event", "delegate", "--run", "one"]),
             redirect_stdout(StringIO()) as output,
         ):
             main()

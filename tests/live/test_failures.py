@@ -15,7 +15,7 @@ from fixture import Example, event
 from test_delivery import wait_row
 from test_runtime import WORKSPACE, RuntimeExample
 
-from ansi_linear.bridge import (
+from ansi_coworker.bridge import (
     health,
     listener,
     recovery,
@@ -46,7 +46,7 @@ class RuntimeFailures(RuntimeExample):
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
-            "ansi_linear",
+            "ansi_coworker",
             "health",
             *args,
             env=self.env,

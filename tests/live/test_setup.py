@@ -11,11 +11,11 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
-from ansi_linear import bootstrap, host, wizard
-from ansi_linear.__main__ import main
-from ansi_linear.bridge import state
-from ansi_linear.bridge.linear import Config
-from ansi_linear.install import Installation
+from ansi_coworker import bootstrap, host, wizard
+from ansi_coworker.__main__ import main
+from ansi_coworker.bridge import state
+from ansi_coworker.bridge.linear import Config
+from ansi_coworker.install import Installation
 
 ROOT = Path(__file__).resolve().parents[2]
 TEAM, OWNER, OTHER = (str(UUID(int=i)) for i in range(1, 4))
@@ -95,7 +95,7 @@ class Setup(unittest.TestCase):
             return value
 
         with (
-            patch.object(sys, "argv", ["ansi-linear", *args]),
+            patch.object(sys, "argv", ["ansi-coworker", *args]),
             patch.object(sys.stdin, "isatty", return_value=answers is not None),
             patch("builtins.input", side_effect=answer),
             patch("getpass.getpass", side_effect=answer) as hidden,
@@ -156,6 +156,38 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
         self.assertEqual(changed.read_text(), "customized")
         self.assertEqual(journal.read_bytes(), b"private journal")
+
+    def test_previous_installation_keeps_state_workspace_and_listener(self):
+        self.assertEqual(self.target.state.name, "ansi-coworker")
+        self.cli("setup", *self.args, "--apply")
+        state_dir = self.target.state.rename(self.home / ".local/state/ansi-linear")
+        data_dir = self.target.data.rename(self.home / ".local/share/ansi-linear")
+        manifest = self.target.plugin / "plugin.yaml"
+        previous = manifest.read_bytes().replace(b'"ansi-coworker"', b'"ansi-linear"')
+        manifest.write_bytes(previous)
+        store = state_dir / "bridge.sqlite"
+        with closing(state.connect(state_dir)) as db:
+            db.execute(
+                "INSERT INTO installation VALUES(1,'client','org',?,'app','access','refresh',0)",
+                (TEAM,),
+            )
+        inode = store.stat().st_ino
+        upgrade = Installation(ROOT)
+        self.assertEqual(upgrade.workspace, data_dir / "work/live")
+        self.assertEqual(upgrade.state, state_dir)
+        self.assertIn("ansi-linear", bootstrap.path("uv").parts)
+        self.assertIn("Nothing changed", self.cli("setup", *self.args, "--apply"))
+        self.assertEqual(store.stat().st_ino, inode)
+        self.assertEqual(manifest.read_bytes(), previous)
+        self.assertFalse(self.target.state.exists())
+        manifest.write_bytes(previous.replace(b'"listen"', b'"serve"'))
+        self.assertIn("manifest differs", self.cli("setup", "--check", status=1))
+
+    def test_mixed_installation_paths_never_start_a_second_store(self):
+        self.target.data.mkdir(parents=True)
+        (self.home / ".local/state/ansi-linear").mkdir(parents=True)
+        self.assertIn("Found both", self.cli("setup", *self.args, "--apply", status=2))
+        self.assertFalse(self.target.state.exists())
 
     def test_resume_between_each_host_step_and_after_activation(self):
         rename = Path.rename

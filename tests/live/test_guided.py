@@ -17,9 +17,9 @@ from aiohttp import ClientSession, UnixConnector, web
 from aiohttp.test_utils import TestServer
 from test_setup import ANSWERS, ORIGIN, ROOT, SECRET, SIGNING
 
-from ansi_linear import bootstrap, guided, managed, prerequisites, routing, wizard
-from ansi_linear.bridge import state
-from ansi_linear.install import Installation
+from ansi_coworker import bootstrap, guided, managed, prerequisites, routing, wizard
+from ansi_coworker.bridge import state
+from ansi_coworker.install import Installation
 
 QUICK = "https://new-example.trycloudflare.com/oauth/callback"
 

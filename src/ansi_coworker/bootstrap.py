@@ -88,8 +88,21 @@ def unpack(tool, destination):
     return destination
 
 
+def install_name():
+    """Keep the original workspace and its delivery store together on upgrade."""
+    roots = (Path.home() / ".local/state", Path.home() / ".local/share")
+    if any(os.path.lexists(root / "ansi-linear") for root in roots):
+        if any(os.path.lexists(root / "ansi-coworker") for root in roots):
+            raise ValueError(
+                "Found both ansi-linear and ansi-coworker data. "
+                "Check the installation paths in docs/setup.md before continuing."
+            )
+        return "ansi-linear"
+    return "ansi-coworker"
+
+
 def path(tool):
-    return Path.home() / ".local/opt/ansi-linear" / TOOLS[tool][1][:16] / tool
+    return Path.home() / ".local/opt" / install_name() / TOOLS[tool][1][:16] / tool
 
 
 def install(tool):
@@ -98,9 +111,7 @@ def install(tool):
     if not (sys.platform == "linux" and os.uname().machine == "x86_64" and os.getuid()):
         raise ValueError("Use a regular user on x86-64 Linux, or run make demo.")
     if root.resolve() != root or root.is_relative_to(Path.cwd().resolve()):
-        raise ValueError(
-            "Keep ~/.local/opt/ansi-linear outside the checkout and free of links."
-        )
+        raise ValueError(f"Keep {root} outside the checkout and free of links.")
     for folder in (Path.home(), root.parent.parent, root.parent):
         if folder.exists() and (
             folder.stat().st_uid != os.getuid() or folder.stat().st_mode & 0o022
@@ -112,7 +123,7 @@ def install(tool):
         or root.stat().st_mode & 0o022
         or binary.parent.is_symlink()
     ):
-        raise ValueError("Check ownership and permissions of ~/.local/opt/ansi-linear.")
+        raise ValueError(f"Check ownership and permissions of {root}.")
     if not binary.is_file() or binary.is_symlink():
         unpack(tool, binary.parent)
     return binary
@@ -130,7 +141,7 @@ if __name__ == "__main__":
             sys.stdin.isatty()
             and sys.argv[2:] == ["setup"]
             and input(
-                "Install uv 0.13.9 in ~/.local/opt/ansi-linear for this user? [y/N] "
+                f"Install uv 0.13.9 in ~/.local/opt/{install_name()} for this user? [y/N] "
             )
             .strip()
             .lower()
@@ -141,7 +152,7 @@ if __name__ == "__main__":
             )
         uv = install("uv")
         os.environ["PATH"] = str(uv.parent) + os.pathsep + os.environ["PATH"]
-        os.execv("./ansi-linear", ["./ansi-linear", *sys.argv[2:]])
+        os.execv("./ansi-coworker", ["./ansi-coworker", *sys.argv[2:]])
     except (OSError, ValueError) as error:
         sys.exit(str(error))
     except (KeyboardInterrupt, EOFError):

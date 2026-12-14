@@ -21,8 +21,8 @@ from test_runtime import RuntimeExample
 from test_work_log import PLAN, LogBoard
 from test_workflow import Board
 
-from ansi_linear.__main__ import main
-from ansi_linear.bridge import linear, listener, recovery, server, state, webhooks
+from ansi_coworker.__main__ import main
+from ansi_coworker.bridge import linear, listener, recovery, server, state, webhooks
 
 
 async def wait_row(db, query):
@@ -71,7 +71,7 @@ class Delivery(Example):
         output = io.StringIO()
         with (
             patch.dict(os.environ, ANSI_LINEAR_STATE_DIR=str(self.root)),
-            patch("sys.argv", ["ansi-linear", "deliveries", *args]),
+            patch("sys.argv", ["ansi-coworker", "deliveries", *args]),
             redirect_stdout(output),
         ):
             main()
@@ -498,8 +498,8 @@ class RuntimeDelivery(RuntimeExample):
         # saving the receipt. No context manager or cleanup handler can run.
         interrupt = """
 import os
-from ansi_linear.__main__ import main
-from ansi_linear.bridge import linear, state
+from ansi_coworker.__main__ import main
+from ansi_coworker.bridge import linear, state
 
 linear.API = os.environ["LOOPBACK_API"]
 finish = state.finish_write
@@ -562,7 +562,7 @@ main()
     async def test_idle_traffic_and_local_timer(self):
         with (
             observe(self) as mark,
-            self.assertLogs("ansi_linear.bridge", level="INFO") as logs,
+            self.assertLogs("ansi_coworker.bridge", level="INFO") as logs,
         ):
             async with self.runtime():
                 self.db.execute("UPDATE installation SET expires=0")

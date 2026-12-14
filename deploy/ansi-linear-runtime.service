@@ -1,5 +1,5 @@
 [Unit]
-Description=ansi Linear runtime
+Description=ansi-coworker runtime
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=!/var/lib/ansi-linear/state/RESTORE_PENDING

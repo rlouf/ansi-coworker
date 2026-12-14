@@ -5,7 +5,7 @@ import sqlite3
 import sys
 from contextlib import closing
 
-from ansi_linear.bridge import health, state
+from ansi_coworker.bridge import health, state
 
 ACTIVITIES = ("thought", "elicitation", "response", "error")
 

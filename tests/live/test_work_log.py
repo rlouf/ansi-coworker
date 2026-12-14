@@ -10,7 +10,7 @@ from test_runtime import TURN, RuntimeExample
 from test_stop import stop
 from test_workflow import Board
 
-from ansi_linear.bridge import checkpoints, state, workflow
+from ansi_coworker.bridge import checkpoints, state, workflow
 
 THREAD = "https://linear.app/example/issue/EX-1/packing#comment-thread"
 CHILD = "Cover JSON output independently"

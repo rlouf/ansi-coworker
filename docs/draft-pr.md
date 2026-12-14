@@ -23,7 +23,7 @@ The human controls merging and releases.
    and tests will be visible to repository readers and run on CI.
 3. Put the three files from [the original sample](../examples/packing-list)
    and the [example check](../config/packing-ci.yml) on its default branch.
-   From the ansi-linear checkout, point `sample` at a local clone of that
+   From the ansi-coworker checkout, point `sample` at a local clone of that
    empty repository. Use your own Git credentials for the initial commit.
 
 ```sh
@@ -96,7 +96,7 @@ on GitHub.com. For another CI provider, use the exact signed
 project=REPLACE_WITH_LINEAR_PROJECT_UUID
 base=$(git -C "$sample" rev-parse HEAD)
 configure_sample_draft() {
-  ansi-linear workflow "$1" --sample-project "$project" \
+  ansi-coworker workflow "$1" --sample-project "$project" \
     --sample-repo "$sample" --sample-base "$base" --work-log \
     --draft-pr --ci-check packing-list --ci-app-id 15368
 }
@@ -111,7 +111,7 @@ to leave descriptions unchanged. Applying replaces the complete mapping.
 
 ```sh
 configure_sample_draft --apply
-ansi-linear serve --port 8787
+ansi-coworker serve --port 8787
 ```
 
 Start the [runtime in its own terminal](linear.md#authorize-and-run).

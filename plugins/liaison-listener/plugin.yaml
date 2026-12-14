@@ -2,6 +2,6 @@ name: liaison-listener
 version: 1
 description: Route Linear requests and GitHub PR feedback to the liaison and collect replies.
 listener:
-  command: ["ansi-linear", "listen"]
+  command: ["ansi-coworker", "listen"]
   http: false
   env: ["ANSI_LINEAR_STATE_DIR", "ANSI_LINEAR_WORKSPACE", "ANSI_LINEAR_GITHUB_REPO"]

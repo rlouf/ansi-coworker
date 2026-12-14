@@ -14,7 +14,7 @@ from test_host import SNAPSHOT
 from test_runtime import TURN, WORKSPACE, RuntimeExample
 from test_workflow import Board
 
-from ansi_linear.bridge import state
+from ansi_coworker.bridge import state
 
 BRIEF = (
     "Prepare the implementation brief and clarify the open decision.\n"

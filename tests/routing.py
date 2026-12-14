@@ -51,7 +51,7 @@ class RuntimeRoutingTest(unittest.TestCase):
                     def publish(step, run="example"):
                         output = subprocess.check_output(
                             [
-                                "ansi-linear",
+                                "ansi-coworker",
                                 "event",
                                 step,
                                 "--run",

@@ -1,11 +1,15 @@
 <img src="assets/ansi.png" alt="ansi" width="72" align="right">
 
-# ansi-linear
+# ansi-coworker
+
+**An asynchronous AI coworker for Linear and GitHub, powered by [ansi](https://github.com/rlouf/ansi).**
 
 Mention **@ansi** on a Linear issue for an answer in the thread. To hand
 over a task, open **Assignee** and pick **ansi** as the delegate. You stay
 the assignee. If ansi asks a question, reply in that thread when you're
-ready, even after a restart. You decide when to close the issue.
+ready, even after a restart. With [GitHub connected](docs/linear.md#watch-a-pull-request),
+your comments and reviews on a linked pull request wake the same thread.
+You decide when to close the issue.
 
 ## Interactive setup
 
@@ -17,7 +21,7 @@ key and Linear workspace admin access ready.
 curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-linear/main/install.sh | sh
 ```
 
-The [installer](install.sh) clones the repository into `~/ansi-linear`
+The [installer](install.sh) clones the repository into `~/ansi-coworker`
 and starts the [wizard](docs/setup.md) in the same terminal. It stops
 if that directory already exists.
 
@@ -34,7 +38,8 @@ if that directory already exists.
    to ask **@ansi** in a test issue and a follow-up to post in the same
    thread. It checks that both replies reached Linear.
 
-To pause, press Ctrl-C. To resume, run `cd ~/ansi-linear && ./ansi-linear setup`.
+To pause, press Ctrl-C. To resume, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
+Already running ansi-linear? [Upgrade your existing installation](docs/setup.md#upgrade-from-ansi-linear).
 You can also [try the offline demo](#try-it-offline) without accounts or KVM.
 
 ## Example conversation
@@ -85,16 +90,16 @@ issues. Only the receiver writes to Linear.
 
 ## Manage the agent
 
-Run these commands from `~/ansi-linear` as the user who ran setup.
+Run these commands from `~/ansi-coworker` as the user who ran setup.
 
 | Command | What it does |
 | --- | --- |
-| `./ansi-linear status` | Check the receiver, listener and recent activity. |
-| `./ansi-linear configure` | Change a setting, such as who can ask ansi to work. |
-| `./ansi-linear stop` | Stop the agent and any temporary tunnel. |
-| `./ansi-linear start` | Restart the agent if its public URL is still valid. |
+| `./ansi-coworker status` | Check the receiver, listener and recent activity. |
+| `./ansi-coworker configure` | Change a setting, such as who can ask ansi to work. |
+| `./ansi-coworker stop` | Stop the agent and any temporary tunnel. |
+| `./ansi-coworker start` | Restart the agent if its public URL is still valid. |
 
-Stopping a temporary tunnel expires its URL. Run `./ansi-linear setup`
+Stopping a temporary tunnel expires its URL. Run `./ansi-coworker setup`
 to get a new one and update both URLs in Linear. See the
 [setup guide](docs/setup.md) for unattended configuration and the
 [systemd deployment](docs/deployment.md) for automatic startup after a reboot.
@@ -104,8 +109,8 @@ to get a new one and update both URLs in Linear. See the
 For the offline demo, skip the installer and use a local checkout.
 
 ```sh
-git clone https://github.com/rlouf/ansi-linear.git
-cd ansi-linear
+git clone https://github.com/rlouf/ansi-linear.git ansi-coworker
+cd ansi-coworker
 make demo
 make test
 ```

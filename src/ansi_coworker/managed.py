@@ -34,7 +34,7 @@ def local_env(target):
 
 def settings(target):
     private_file(target.receiver)
-    require(target.receiver.exists(), "Run ./ansi-linear setup first.")
+    require(target.receiver.exists(), "Run ./ansi-coworker setup first.")
     values = wizard.existing(target.receiver.read_text())
     config = Config.load(values)
     host.binding(target.state, config, values)
@@ -43,7 +43,9 @@ def settings(target):
 
 def database(target):
     path = target.state / "bridge.sqlite"
-    require(path.is_file() and not path.is_symlink(), "Run ./ansi-linear setup first.")
+    require(
+        path.is_file() and not path.is_symlink(), "Run ./ansi-coworker setup first."
+    )
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
     db.row_factory = sqlite3.Row
     return closing(db)
@@ -111,7 +113,7 @@ class Services:
                 poller.register(fd, select.POLLIN)
                 require(
                     poller.poll(30000),
-                    f"Timed out stopping {role}. Check ./ansi-linear status.",
+                    f"Timed out stopping {role}. Check ./ansi-coworker status.",
                 )
                 print(f"  Stopped {role}.")
         self.record(role).unlink(missing_ok=True)
@@ -156,7 +158,7 @@ class Services:
             require(
                 record["config"]
                 == hashlib.sha256(target.receiver.read_bytes()).hexdigest(),
-                "The running receiver has older settings. Run ./ansi-linear stop, then setup.",
+                "The running receiver has older settings. Run ./ansi-coworker stop, then setup.",
             )
         else:
             require(
@@ -177,7 +179,7 @@ class Services:
                 env["ANSI_LINEAR_TUNNEL_SOCKET"] = str(target.state / "public.sock")
             self.launch(
                 "receiver",
-                [sys.executable, "-I", "-m", "ansi_linear", "serve"],
+                [sys.executable, "-I", "-m", "ansi_coworker", "serve"],
                 env,
                 target.checkout,
             )
@@ -189,14 +191,14 @@ class Services:
             )
             return health.running(target.state, "writer")
 
-        until(ready, 20, "Receiver startup timed out. Check ./ansi-linear status.")
+        until(ready, 20, "Receiver startup timed out. Check ./ansi-coworker status.")
         print("  [ok] Receiver running.")
 
     def runtime(self):
         target = self.target
         with database(target) as db:
             require(
-                authorized(db), "Authorize this app with ./ansi-linear setup first."
+                authorized(db), "Authorize this app with ./ansi-coworker setup first."
             )
             if not self.running("runtime"):
                 require(
@@ -217,7 +219,7 @@ class Services:
             def ready():
                 require(
                     self.running("runtime"),
-                    "Runtime exited. Check the model and KVM with ./ansi-linear setup --check.",
+                    "Runtime exited. Check the model and KVM with ./ansi-coworker setup --check.",
                 )
                 if health.running(target.state, "listener"):
                     row = db.execute("SELECT phase FROM listener_state").fetchone()
@@ -227,7 +229,7 @@ class Services:
             until(
                 ready,
                 600,
-                "Listener did not connect. Check ./ansi-linear status and retry setup.",
+                "Listener did not connect. Check ./ansi-coworker status and retry setup.",
             )
         print("  [ok] Runtime and listener connected.")
 
@@ -263,7 +265,7 @@ def status(target):
     if info["alerts"]:
         print("  " + ", ".join(info["alerts"]))
     if expired or info["alerts"]:
-        print(routing.RENEW if expired else "  Run ./ansi-linear setup to reconnect.")
+        print(routing.RENEW if expired else "  Run ./ansi-coworker setup to reconnect.")
         raise SystemExit(1)
 
 

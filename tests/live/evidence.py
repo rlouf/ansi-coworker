@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from aiohttp import ClientSession
 
-from ansi_linear.bridge import linear
+from ansi_coworker.bridge import linear
 
 measurements = {}
 

@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from test_runtime import WORKSPACE
 
-from ansi_linear.bridge import state
+from ansi_coworker.bridge import state
 
 DEPLOY = WORKSPACE.parent / "deploy"
 CHECK = runpy.run_path(str(DEPLOY / "preflight.py"))

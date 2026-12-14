@@ -1,4 +1,4 @@
-# ansi-linear 0.1.0 release report
+# ansi-coworker 0.1.0 release report
 
 **Decision for 14 December 2026 — Hold publication.** The automated run
 uses real ansi and synthetic providers. Live Linear delivery, the picker
@@ -21,7 +21,7 @@ credentials. Publishing [draft PRs](draft-pr.md) is optional.
 
 | Component | Configuration exercised |
 | --- | --- |
-| Source | `ansi-linear` 0.1.0 from [project metadata](../pyproject.toml), proposed tag `v0.1.0` |
+| Source | `ansi-coworker` 0.1.0 from [project metadata](../pyproject.toml), proposed tag `v0.1.0` |
 | Runtime | [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0) with its matching runtime and shell guest. Python SDK pinned to `487cfbd4` in [uv.lock](../uv.lock). |
 | Clean clone | Debian 13 x86-64, Python 3.12.14, uv 0.13.9, Git 2.56.1, Bubblewrap 0.12.0. Local APIs, real listener, journal, Git and isolated tests. |
 | Hosted installation | Ubuntu 24.04 x86-64, systemd, Caddy 2.10.2 with local TLS, QEMU/KVM, [Linux guest boot fix](runtime.md#linux-guest-boot-on-ansi-v0100) and the Ubuntu Bubblewrap profile. |
@@ -82,8 +82,8 @@ Use a fresh clone at the revision under review. To reproduce the fixed
 service run, start with the following commit.
 
 ```sh
-git clone https://github.com/rlouf/ansi-linear.git
-cd ansi-linear
+git clone https://github.com/rlouf/ansi-linear.git ansi-coworker
+cd ansi-coworker
 git checkout --detach f49273a1c939adcebfb93e531e2b63801b759ffa
 ```
 
@@ -142,7 +142,7 @@ retries. There is no background issue scan. An external write already
 sent when someone presses Stop can still take effect. Check the target
 before releasing a held operation.
 
-For a foreground run, stop both processes and run `ansi-linear uninstall`
+For a foreground run, stop both processes and run `ansi-coworker uninstall`
 with the original receiver environment. For services, follow
 [disconnect and retirement](deployment.md#disconnect-and-retire-the-test-host).
 Verify revocation in Linear, remove the public route and test credentials,

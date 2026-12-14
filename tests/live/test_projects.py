@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fixture import OVERVIEW, PROJECT, Example, event, reply
 
-from ansi_linear.bridge import linear, listener, projects, state, webhooks
+from ansi_coworker.bridge import linear, listener, projects, state, webhooks
 
 
 class ProjectTest(Example):

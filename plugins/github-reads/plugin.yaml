@@ -6,8 +6,8 @@ mcp:
   cwd: plugin
   env: [GITHUB_PERSONAL_ACCESS_TOKEN]
 hooks:
-  before-call: ansi-linear-github-policy
-  after-call: ansi-linear-github-policy
+  before-call: ansi-coworker-github-policy
+  after-call: ansi-coworker-github-policy
   env: [ANSI_LINEAR_GITHUB_REPO, ANSI_LINEAR_STATE_DIR, ANSI_LINEAR_WORKSPACE, GITHUB_PERSONAL_ACCESS_TOKEN]
 tools:
   get_file_contents: read

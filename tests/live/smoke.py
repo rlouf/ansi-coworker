@@ -9,7 +9,7 @@ from contextlib import closing
 
 from aiohttp import ClientSession, ClientTimeout
 
-from ansi_linear.bridge import linear, state
+from ansi_coworker.bridge import linear, state
 
 
 async def verify(root, first, followup):

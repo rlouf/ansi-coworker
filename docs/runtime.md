@@ -16,7 +16,7 @@ These commands put both `ansi` and `ansi-runtime` on your current shell's
 `PATH` and leave any system installation intact.
 
 ```sh
-ansi_src="$HOME/.local/src/ansi-linear-host"
+ansi_src="$HOME/.local/src/ansi-coworker-host"
 git clone https://github.com/rlouf/ansi.git "$ansi_src"
 git -C "$ansi_src" checkout --detach 487cfbd4ca74082a6027f1b5146d9a99099ce718
 (cd "$ansi_src" && cargo build --locked --release --bins)
@@ -67,13 +67,13 @@ writing once, then duplicates that descriptor for standard output.
 
 To use the same workaround on a dedicated Linux host, run the following
 once from a reviewed checkout. Use a fresh directory outside the workspace.
-The [helper](../src/ansi_linear/bootstrap.py) uses the Python standard library.
+The [helper](../src/ansi_coworker/bootstrap.py) uses the Python standard library.
 It checks the release archive's SHA-256 for x86-64 or arm64 and requires
 one exact match for the affected line before writing the two files.
 
 ```sh
-mkdir -p "$HOME/.local/share/ansi-linear"
-python3 -I src/ansi_linear/bootstrap.py boot "$HOME/.local/share/ansi-linear/boot-v0.10.0"
+mkdir -p "$HOME/.local/share/ansi-coworker"
+python3 -I src/ansi_coworker/bootstrap.py boot "$HOME/.local/share/ansi-coworker/boot-v0.10.0"
 ```
 
 Set these variables in the runtime environment before starting ansi,
@@ -81,8 +81,8 @@ including on restarts. The helper leaves installed executables and
 cached boot assets untouched.
 
 ```sh
-export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-linear/boot-v0.10.0/vmlinuz"
-export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-linear/boot-v0.10.0/initramfs.cpio.gz"
+export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-coworker/boot-v0.10.0/vmlinuz"
+export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-coworker/boot-v0.10.0/initramfs.cpio.gz"
 ```
 
 Remove both overrides when upgrading to a release with a corrected boot
@@ -118,7 +118,7 @@ sample_ansi() {
 socket=$(sample_ansi runtime status --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["socket"])')
 run=first
 sample_event() {
-    .venv/bin/ansi-linear event "$1" --run "$run" --socket "$socket"
+    .venv/bin/ansi-coworker event "$1" --run "$run" --socket "$socket"
 }
 sample_updates() {
     sample_ansi events tail --type liaison.update --json
@@ -145,7 +145,7 @@ and journal. No poller or scheduled Linear requests are involved.
 
 ## Inspect or repeat
 
-- Preview the input without sending it using `.venv/bin/ansi-linear event delegate`.
+- Preview the input without sending it using `.venv/bin/ansi-coworker event delegate`.
 - Watch updates as they commit with `sample_ansi events tail --type liaison.update --json -f`.
   Inspect failures with `sample_ansi runtime queue` and the event ID with
   `sample_ansi events trace EVENT_ID`.

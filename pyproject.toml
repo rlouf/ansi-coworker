@@ -3,9 +3,9 @@ requires = ["uv_build>=0.9,<0.14"]
 build-backend = "uv_build"
 
 [project]
-name = "ansi-linear"
+name = "ansi-coworker"
 version = "0.1.0"
-description = "A sample ansi workspace for asynchronous work in Linear"
+description = "An asynchronous AI coworker for Linear and GitHub, powered by ansi"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -21,6 +21,10 @@ live = [
 ]
 
 [project.scripts]
-ansi-linear = "ansi_linear.__main__:main"
-ansi-linear-read-policy = "ansi_linear.bridge.linear_policy:main"
-ansi-linear-github-policy = "ansi_linear.bridge.github_policy:main"
+ansi-coworker = "ansi_coworker.__main__:main"
+ansi-coworker-read-policy = "ansi_coworker.bridge.linear_policy:main"
+ansi-coworker-github-policy = "ansi_coworker.bridge.github_policy:main"
+# Installed plugin manifests refer to these commands until they are refreshed.
+ansi-linear = "ansi_coworker.__main__:main"
+ansi-linear-read-policy = "ansi_coworker.bridge.linear_policy:main"
+ansi-linear-github-policy = "ansi_coworker.bridge.github_policy:main"

@@ -84,7 +84,7 @@ def report(db, row, reason):
             "changes before repeating a request."
         )
     state.enqueue(db, key, "error", message)
-    LOG.error("Turn ended without a reply (%s). Check ansi-linear health.", reason)
+    LOG.error("Turn ended without a reply (%s). Check ansi-coworker health.", reason)
 
 
 def observe(db, row, event):

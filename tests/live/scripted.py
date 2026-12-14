@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, closing, suppress
 from fixture import Example
 from test_runtime import TURN
 
-from ansi_linear.bridge import listener, state
+from ansi_coworker.bridge import listener, state
 
 
 class Scripted(Example):

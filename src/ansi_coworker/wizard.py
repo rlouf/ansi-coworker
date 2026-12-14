@@ -385,7 +385,7 @@ def review(installation, current, changes):
         if name in changes:
             action = "Change" if current.get(name) else "Set"
             print(f"  {action}  {title} ({describe(field, changes[name])})")
-    print("  Private settings in ~/.local/state/ansi-linear/receiver.env")
+    print(f"  Private settings in {installation.receiver}")
     print("  Keep the model profile, journal, existing grants and board settings.")
 
 
@@ -399,7 +399,7 @@ def configure(installation, args, config, select_endpoint=None):
     current = existing(original)
     print("\n2  Linear settings")
     if args.command == "configure":
-        require(original, "Run ansi-linear setup first.")
+        require(original, "Run ansi-coworker setup first.")
     if config is not None:
         print("  Reading the unattended configuration.")
         require(
@@ -419,7 +419,7 @@ def configure(installation, args, config, select_endpoint=None):
                 for name in changes
                 if not (select_endpoint and name == key("endpoint"))
             ),
-            "Settings already exist. Use ansi-linear configure to change them.",
+            "Settings already exist. Use ansi-coworker configure to change them.",
         )
     values = current | changes
     try:
@@ -497,7 +497,7 @@ def run(args, checkout):
             installation.draft.unlink(missing_ok=True)
         print("Discarded unfinished answers. Active settings are unchanged.")
         return
-    print("ansi-linear   /   " + args.command)
+    print("ansi-coworker   /   " + args.command)
     print("\n1  Check this host")
     guided = (
         args.command == "setup"

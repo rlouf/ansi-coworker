@@ -60,8 +60,8 @@ same state directory paired with the same ansi journal across restarts.
 
 ```sh
 export PATH="$PWD/.venv/bin:$PATH"
-export ANSI_LINEAR_STATE_DIR="$HOME/.local/state/ansi-linear"
-export ANSI_LINEAR_WORKSPACE="$HOME/.local/share/ansi-linear/work/live"
+export ANSI_LINEAR_STATE_DIR="$HOME/.local/state/ansi-coworker"
+export ANSI_LINEAR_WORKSPACE="$HOME/.local/share/ansi-coworker/work/live"
 ```
 
 Prepare the workspace once, before starting either process. For an existing
@@ -143,7 +143,7 @@ that account even when the plugin has a different name. Restrict the
 reader to data everyone in the pilot may see. Skip this connection if
 you cannot scope that account safely.
 
-After setting up the host, review the [policy](../src/ansi_linear/bridge/linear_policy.py)
+After setting up the host, review the [policy](../src/ansi_coworker/bridge/linear_policy.py)
 and install from the repository root. Inspect accounts before connecting.
 
 ```sh
@@ -168,7 +168,7 @@ The liaison has no grant for the bundled `linear` plugin. When upgrading,
 sync the runtime and live extras again, install `linear-reads` as shown
 above and restart the runtime. An existing `linear` install can stay in place.
 
-The [shared host checks](../src/ansi_linear/bridge/read_policy.py) require
+The [shared host checks](../src/ansi_coworker/bridge/read_policy.py) require
 an active root liaison session before dispatch and the same request when
 the result returns. Stop, revocation and superseded turns withhold late
 results. The host checks issue and team IDs against the installation and
@@ -229,7 +229,7 @@ to the server and the trusted host policy. **After token rotation, restart
 the runtime and, if PR wakeups are enabled, the receiver with the new
 environment.** The server can stay connected across calls.
 
-The [host policy](../src/ansi_linear/bridge/github_policy.py) uses
+The [host policy](../src/ansi_coworker/bridge/github_policy.py) uses
 [ansi's call hooks](https://github.com/rlouf/ansi/blob/487cfbd4ca74082a6027f1b5146d9a99099ce718/docs/plugins.md#mcp-call-hooks).
 It requires the configured token, the exact repository and an active root
 liaison session. It passes the request ID privately between checks.
@@ -274,7 +274,7 @@ GITHUB_PERSONAL_ACCESS_TOKEN=$(cat "$ANSI_LINEAR_STATE_DIR/github.token")
 2. Add `/webhooks/github` to the [HTTPS proxy](#register-the-app) path
    list. Forward the original request body and the `X-Hub-Signature-256`,
    `X-GitHub-Event` and `X-GitHub-Delivery` headers. Reload the receiver's
-   environment and restart `ansi-linear serve`. When upgrading, also
+   environment and restart `ansi-coworker serve`. When upgrading, also
    restart the runtime with the new event schema, agent and listener.
 3. In the repository's **Settings → Webhooks → Add webhook**, use
    `https://ansi.example.org/webhooks/github` with your own host, choose
@@ -364,7 +364,7 @@ while ansi is stopped.
 set -a
 . "$ANSI_LINEAR_STATE_DIR/receiver.env"
 set +a
-ansi-linear serve --port 8787
+ansi-coworker serve --port 8787
 ```
 
 In another terminal with the common variables set, generate the install link
@@ -372,7 +372,7 @@ in a subshell. Open it privately as a workspace admin and select only the
 test team. There is no public install endpoint.
 
 ```sh
-(set -a && . "$ANSI_LINEAR_STATE_DIR/receiver.env" && ansi-linear authorize)
+(set -a && . "$ANSI_LINEAR_STATE_DIR/receiver.env" && ansi-coworker authorize)
 ```
 
 The [authorization code flow](https://linear.app/developers/oauth-2-0-authentication)
@@ -450,9 +450,9 @@ loaded. The preview reads the configured team's states. It saves no mapping
 and sends no issue mutation. Use the same options for the preview and apply.
 
 ```sh
-ansi-linear workflow --dry-run
-ansi-linear workflow --apply
-ansi-linear serve --port 8787
+ansi-coworker workflow --dry-run
+ansi-coworker workflow --apply
+ansi-coworker serve --port 8787
 ```
 
 By default the two names are **In Progress** and **In Review**. Each must
@@ -462,13 +462,13 @@ The optional **Needs input** label must already exist. For example, preview
 this mapping before repeating the command with `--apply`.
 
 ```sh
-ansi-linear workflow --dry-run --in-progress "Building" \
+ansi-coworker workflow --dry-run --in-progress "Building" \
   --in-review "Ready to check" --needs-input "Blocked"
 ```
 
 The receiver stores resolved IDs in its private database. A missing,
 ambiguous or closed choice leaves the old mapping intact. To turn board
-updates off, stop the receiver, run `ansi-linear workflow --disable` and
+updates off, stop the receiver, run `ansi-coworker workflow --disable` and
 restart it. Recheck the mapping after changing the team's workflow.
 Upgrade the receiver, listener, agent and event schemas together.
 
@@ -484,7 +484,7 @@ Upgrade the receiver, listener, agent and event schemas together.
 
 ### How the receiver checks delegation
 
-The [host check](../src/ansi_linear/bridge/workflow.py) runs on a queued
+The [host check](../src/ansi_coworker/bridge/workflow.py) runs on a queued
 turn and again before each delegated board update, activity or project
 creation. It reads the session,
 current delegate and recent issue history using the installed app. A human
@@ -524,9 +524,9 @@ Repeat your team's state and label overrides on every invocation. Applying
 a mapping replaces the previous settings.
 
 ```sh
-ansi-linear workflow --dry-run --work-log --needs-input "Needs input"
-ansi-linear workflow --apply --work-log --needs-input "Needs input"
-ansi-linear serve --port 8787
+ansi-coworker workflow --dry-run --work-log --needs-input "Needs input"
+ansi-coworker workflow --apply --work-log --needs-input "Needs input"
+ansi-coworker serve --port 8787
 ```
 
 Omit `--needs-input` if you do not use that label. Run the
@@ -652,12 +652,12 @@ PR and wait for CI, use the [GitHub publishing guide](draft-pr.md).
 
 Use Linux with unprivileged user namespaces, Bubblewrap supporting
 `--disable-userns`, util-linux `prlimit` and system Python 3 at
-`/usr/bin/python3`. The [worker](../src/ansi_linear/bridge/packing_list/worker.py)
+`/usr/bin/python3`. The [worker](../src/ansi_coworker/bridge/packing_list/worker.py)
 expects the Debian multiarch library layout. Setup runs a sandbox probe.
 If the probe fails, leave the feature off. There is no host execution fallback.
 
 Stop the receiver. In its terminal, with the receiver environment loaded,
-run the following from the root of a trusted local ansi-linear checkout.
+run the following from the root of a trusted local ansi-coworker checkout.
 Replace the project UUID with the ID of your test project. Keep the same
 state and label overrides as in your [workflow](#enable-delegated-board-updates).
 Omit `--work-log` on both commands to keep issue descriptions unchanged.
@@ -665,7 +665,7 @@ Omit `--work-log` on both commands to keep issue descriptions unchanged.
 ```sh
 project='REPLACE_WITH_LINEAR_PROJECT_UUID'
 base=$(git rev-parse HEAD)
-ansi-linear workflow --dry-run --work-log --sample-project "$project" \
+ansi-coworker workflow --dry-run --work-log --sample-project "$project" \
   --sample-repo "$PWD" --sample-base "$base"
 ```
 
@@ -674,9 +674,9 @@ Applying this mapping **authorizes private Linear file uploads** for the
 sample and replaces the previous workflow settings.
 
 ```sh
-ansi-linear workflow --apply --work-log --sample-project "$project" \
+ansi-coworker workflow --apply --work-log --sample-project "$project" \
   --sample-repo "$PWD" --sample-base "$base"
-ansi-linear serve --port 8787
+ansi-coworker serve --port 8787
 ```
 
 Start the [runtime](#authorize-and-run) in its own terminal. Setup pins
@@ -723,10 +723,10 @@ git apply --check packing-list.patch
 
 ### What the host checks
 
-The [listener](../src/ansi_linear/bridge/listener.py) routes
+The [listener](../src/ansi_coworker/bridge/listener.py) routes
 `packing.request` to a separate [specialist](../live/agents/packer.md)
 session for each job. Its only output is a proposal for `packlist.py`
-and `test_json.py`. The [host](../src/ansi_linear/bridge/packing_list/patches.py)
+and `test_json.py`. The [host](../src/ansi_coworker/bridge/packing_list/patches.py)
 correlates the session, triggering event and completed attempt. It
 chooses the paths, commands, destination and board changes. The worker
 cannot choose a repository, run a host shell or use either MCP.
@@ -744,7 +744,7 @@ code and the added tests before accepting it.
 The receiver rechecks the handoff and project before starting work,
 testing and uploading. It prepares a private `fileUpload`, sends the patch
 bytes to the signed destination and retains the Linear asset URL. The
-[upload code](../src/ansi_linear/bridge/packing_list/artifacts.py) allows HTTPS PUTs to
+[upload code](../src/ansi_coworker/bridge/packing_list/artifacts.py) allows HTTPS PUTs to
 `storage.googleapis.com` or `uploads.linear.app` and review links to
 `uploads.linear.app`. A correlated `work.finished` event wakes the liaison
 for the handoff. No polling is involved.
@@ -760,7 +760,7 @@ and journal as private data containing issue text, source, tests and patches.
 Set `LINEAR_PROJECT_CREATOR_IDS` in the receiver's private environment
 file to a comma-separated subset of `LINEAR_ACTOR_IDS`. Use human user
 UUIDs. Leave it empty to keep the installation in question-only mode.
-Reload the file and restart `ansi-linear serve` after changing access.
+Reload the file and restart `ansi-coworker serve` after changing access.
 
 1. In a test issue, ask **@ansi Create a Linear project to add JSON export
    to the packing list. Keep the existing text format and test Unicode.**
@@ -825,9 +825,9 @@ and optionally trace a webhook. Use the exact `Linear-Delivery` header
 or prefix an `X-GitHub-Delivery` value with `github:`.
 
 ```sh
-ansi-linear health
-ansi-linear health --delivery "$linear_delivery_id"
-ansi-linear health --delivery "github:$github_delivery_id"
+ansi-coworker health
+ansi-coworker health --delivery "$linear_delivery_id"
+ansi-coworker health --delivery "github:$github_delivery_id"
 ```
 
 The command reads SQLite and queries the local ansi socket once per
@@ -842,7 +842,7 @@ deduplication keys without their request mappings.
 | `listener` and `receiver` | Check the plugin installation, the dedicated runtime profile and the two processes. `last_event` can stay unchanged on a healthy idle host. A stale socket file alone never counts as a live listener. |
 | `journal` | Compare the local SQLite cursor, saved ansi consumer and head. Lag is the distance from the saved consumer to the head. A null value means the live cursor could not be read. Persistent growing lag warrants inspecting the listener. |
 | `work` and `incomplete` | Inspect unpublished inbox entries, running turns, local retry deadlines, parked waits, CI and pending silence checks. Wait for a scheduled retry. Answer a question in its original thread. |
-| `deliveries` and `unresolved_writes` | Check the oldest pending operation and its age in seconds. Use `ansi-linear deliveries` for the whole queue and [recheck a held operation](#recheck-one-operation) only after inspecting its destination. |
+| `deliveries` and `unresolved_writes` | Check the oldest pending operation and its age in seconds. Use `ansi-coworker deliveries` for the whole queue and [recheck a held operation](#recheck-one-operation) only after inspecting its destination. |
 | `terminal_failures` and `trace` | Follow the original input, matched reply, queue ID, attempts, terminal event and outbound effects. The trace includes linked worker and result turns. `sent` on an error records delivery of the failure message. |
 
 Summary lists show up to 25 entries. Use the exact delivery ID for a
@@ -853,7 +853,7 @@ new model turn.
 
 ### Alert the operator
 
-Run `ansi-linear health` from the host’s service monitor after startup
+Run `ansi-coworker health` from the host’s service monitor after startup
 and on its regular checks. Route exit code **1** and the `alerts` list
 to the operator independently of Linear. Exit code **0** means the
 check found no active alerts. Already reported failures remain available
@@ -881,8 +881,8 @@ Use the host account with `ANSI_LINEAR_STATE_DIR` set. These commands
 work offline without loading the app credentials.
 
 ```sh
-ansi-linear deliveries
-ansi-linear deliveries "$operation_id"
+ansi-coworker deliveries
+ansi-coworker deliveries "$operation_id"
 ```
 
 Copy the exact `id` from the first command into `operation_id`. The output
@@ -903,7 +903,7 @@ private asset links stay out of the report.
 After restoring visibility or resolving the discrepancy in Linear, run
 
 ```sh
-ansi-linear deliveries "$operation_id" --retry
+ansi-coworker deliveries "$operation_id" --retry
 ```
 
 This wakes the writer for a held operation. It preserves any evidence of
@@ -919,7 +919,7 @@ or lost access. If absence is certain, allow another send with the
 original UUID.
 
 ```sh
-ansi-linear deliveries "$operation_id" --confirm-absent
+ansi-coworker deliveries "$operation_id" --confirm-absent
 ```
 
 Leave it held if unsure. Repeating an accepted write can create a
@@ -928,7 +928,7 @@ Use Linear’s Stop control to withdraw work that should no longer run.
 
 ### Trace delivery
 
-Use `ansi-linear serve --verbose` to distinguish a local retry deadline,
+Use `ansi-coworker serve --verbose` to distinguish a local retry deadline,
 an activity lookup and an on-demand OAuth refresh. A rate limit delays
 the affected thread. The receiver respects Linear’s retry and reset
 hints, including GraphQL errors on HTTP 200, and adds randomized backoff
@@ -950,7 +950,7 @@ Avoid sharing raw journal entries.
   stay stopped. Use a fresh state directory and dedicated runtime for a
   different installation.
 - To disconnect, stop both processes. With the receiver variables loaded,
-  run `ansi-linear uninstall` to revoke the current refresh token and
+  run `ansi-coworker uninstall` to revoke the current refresh token and
   disable local delivery. Remove the app in Linear's integrations settings
   and run `(cd live && ansi plugins remove liaison-listener)` in the dedicated profile.
   For Linear reads, run `(cd live && ansi plugins remove linear-reads)`.

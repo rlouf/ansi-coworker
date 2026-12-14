@@ -29,7 +29,7 @@ def prepare_tools(installation):
             require(
                 subprocess.run(["sudo", "apt-get", *action], check=False).returncode
                 == 0,
-                "Check apt and sudo permissions, then rerun ./ansi-linear setup.",
+                "Check apt and sudo permissions, then rerun ./ansi-coworker setup.",
             )
     if not os.access(device, os.R_OK | os.W_OK):
         import grp
@@ -52,13 +52,13 @@ def prepare_tools(installation):
                 )
             if group.gr_gid not in os.getgroups() and os.getgid() != group.gr_gid:
                 print("  Continuing in the kvm group for this session.", flush=True)
-                os.execlp("sg", "sg", "kvm", "-c", "exec ./ansi-linear setup")
+                os.execlp("sg", "sg", "kvm", "-c", "exec ./ansi-coworker setup")
         return
     try:
         installation.binaries()
     except ValueError:
         if wizard.confirm(
-            f"Install ansi {bootstrap.ANSI_VERSION}, runtime and guest privately in ~/.local/opt/ansi-linear?"
+            f"Install ansi {bootstrap.ANSI_VERSION}, runtime and guest privately in ~/.local/opt/{bootstrap.install_name()}?"
         ):
             tool = bootstrap.install("ansi")
             os.environ["PATH"] = str(tool.parent) + os.pathsep + os.environ["PATH"]

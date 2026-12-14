@@ -63,7 +63,9 @@ def hold(db, row, reason):
         (reason, row["id"]),
     )
     logger.error(
-        "Held delivery %s (%s). Inspect with ansi-linear deliveries.", row["id"], reason
+        "Held delivery %s (%s). Inspect with ansi-coworker deliveries.",
+        row["id"],
+        reason,
     )
 
 
@@ -254,7 +256,7 @@ def run(args):
         else:
             if args.verbose:
                 logging.basicConfig(level=logging.WARNING)
-                logging.getLogger("ansi_linear.bridge").setLevel(logging.INFO)
+                logging.getLogger("ansi_coworker.bridge").setLevel(logging.INFO)
             # A temporary tunnel has a dedicated socket in private state.
             # A dead receiver must never expose another process on port 8787.
             socket = os.environ.get("ANSI_LINEAR_TUNNEL_SOCKET")

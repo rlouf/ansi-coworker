@@ -40,8 +40,9 @@ class Installation:
     def __init__(self, checkout):
         self.checkout = checkout.resolve()
         self.home = Path.home()
-        self.state = self.home / ".local/state/ansi-linear"
-        self.data = self.home / ".local/share/ansi-linear"
+        name = bootstrap.install_name()
+        self.state = self.home / ".local/state" / name
+        self.data = self.home / ".local/share" / name
         self.workspace = self.data / "work/live"
         self.boot = self.data / f"boot-v{bootstrap.ANSI_VERSION}"
         self.plugin = self.home / ".ansi/plugins" / LISTENER
@@ -103,7 +104,7 @@ class Installation:
         require(
             (self.source / "plugin.yaml").is_file()
             and (self.checkout / "live/ansi.toml").is_file(),
-            "Run setup from the root of a reviewed ansi-linear checkout.",
+            "Run setup from the root of a reviewed ansi-coworker checkout.",
         )
         work = self.workspace.parent
         require(
@@ -149,10 +150,13 @@ class Installation:
         )
         if self.plugin.exists():
             manifest = self.plugin / "plugin.yaml"
+            expected = (self.source / "plugin.yaml").read_bytes()
+            # The previous release used the same listener with a different executable.
+            previous = expected.replace(b'"ansi-coworker"', b'"ansi-linear"')
             require(
                 manifest.is_file()
                 and not manifest.is_symlink()
-                and manifest.read_bytes() == (self.source / "plugin.yaml").read_bytes(),
+                and manifest.read_bytes() in (expected, previous),
                 "Review the existing liaison-listener. Its manifest differs from this checkout.",
             )
 

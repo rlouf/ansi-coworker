@@ -18,7 +18,7 @@ from uuid import uuid4
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from ansi_linear.bridge import linear, server, state
+from ansi_coworker.bridge import linear, server, state
 
 QUESTION = "What does packlist print with no arguments?"
 FOLLOWUP = "Does that include a newline?"

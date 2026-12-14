@@ -36,7 +36,7 @@ jobs:
         if: matrix.profile == 'release'
       - name: Install the pinned ansi CLI, runtime and guest
         run: |
-          python3 -I src/ansi_linear/bootstrap.py ansi "$RUNNER_TEMP/ansi-bin"
+          python3 -I src/ansi_coworker/bootstrap.py ansi "$RUNNER_TEMP/ansi-bin"
           echo "$RUNNER_TEMP/ansi-bin" >> "$GITHUB_PATH"
       - name: Prepare the sandbox for the walkthrough and installed receiver
         run: |
@@ -58,7 +58,7 @@ jobs:
           # Never expose stdout or stderr from a proposed change.
           .venv/bin/python -I - <<'PY'
           import subprocess, tempfile
-          from ansi_linear.bridge.packing_list.worker import sandbox
+          from ansi_coworker.bridge.packing_list.worker import sandbox
           with tempfile.TemporaryDirectory() as work:
               subprocess.run([*sandbox(work), 'python3', '-c', 'import json, unittest'],
                              cwd='/', env={}, check=True)
@@ -122,7 +122,7 @@ jobs:
             -p NoNewPrivileges=yes -p 'ReadWritePaths=/var/lib/ansi-linear/state /proc/sys/user' \
             "$release/.venv/bin/python" -I - <<'PY'
           import os, subprocess, tempfile
-          from ansi_linear.bridge.packing_list.worker import sandbox
+          from ansi_coworker.bridge.packing_list.worker import sandbox
           assert not os.access('/proc/sys/user/max_user_namespaces', os.W_OK)
           with tempfile.TemporaryDirectory(dir='/var/lib/ansi-linear/state') as work:
               subprocess.run([*sandbox(work), 'python3', '-c', 'import json, unittest'],

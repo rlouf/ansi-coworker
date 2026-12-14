@@ -12,7 +12,7 @@ from test_patch import BRIEF, PatchFixture
 from test_runtime import TURN, RuntimeExample
 from test_work_log import BRIEF_EDIT
 
-from ansi_linear.bridge import state
+from ansi_coworker.bridge import state
 
 ANSWER = "Nothing. The loop in packlist.py prints one line per item."
 

@@ -7,13 +7,13 @@ to a disposable Linear team. Neither path publishes to GitHub.
 
 ## Install the local tools
 
-Start at the root of a fresh [ansi-linear checkout](../README.md#try-it-offline).
+Start at the root of a fresh [ansi-coworker checkout](../README.md#try-it-offline).
 Use a regular user on x86-64 Linux, Python 3.11+, Git, Make,
 [uv](https://docs.astral.sh/uv/getting-started/installation/) and the
 [ansi v0.10.0 release](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
 The patch checks need Debian-style libraries, `/usr/bin/python3`,
 util-linux and Bubblewrap with `--disable-userns` and working unprivileged
-user namespaces. The [sandbox](../src/ansi_linear/bridge/packing_list/worker.py) refuses
+user namespaces. The [sandbox](../src/ansi_coworker/bridge/packing_list/worker.py) refuses
 to run proposed code directly on the host.
 
 On Ubuntu 24.04, AppArmor can prevent Bubblewrap from setting up its
@@ -28,12 +28,12 @@ Stop if the SHA-256 check fails.
 ```sh
 bin="$HOME/.local/opt/ansi-0.10.0/bin"
 mkdir -p "$(dirname "$bin")"
-python3 -I src/ansi_linear/bootstrap.py ansi "$bin"
+python3 -I src/ansi_coworker/bootstrap.py ansi "$bin"
 export PATH="$bin:$PATH"
 ansi --version
 ```
 
-The [installer](../src/ansi_linear/bootstrap.py) checks SHA-256 before extraction. Expect `ansi 0.10.0`. Fetch the locked dependencies,
+The [installer](../src/ansi_coworker/bootstrap.py) checks SHA-256 before extraction. Expect `ansi 0.10.0`. Fetch the locked dependencies,
 including the [pinned Python SDK](../pyproject.toml), then run the test.
 
 ```sh
@@ -54,7 +54,7 @@ afterward. For a live model without Linear, [run the VM exercise](runtime.md#run
 
 ## Connect a test team
 
-For [guided setup](setup.md), run `./ansi-linear setup` from the checkout.
+For [guided setup](setup.md), run `./ansi-coworker setup` from the checkout.
 It can keep the receiver and runtime running in the background. Skip the
 manual instructions below if you used the wizard.
 
@@ -76,12 +76,12 @@ Only paths are shared between the shells.
 ```sh
 umask 077
 export PATH="$PWD/.venv/bin:$HOME/.local/opt/ansi-0.10.0/bin:$PATH"
-export ANSI_LINEAR_STATE_DIR="$HOME/.local/state/ansi-linear"
-export ANSI_LINEAR_WORKSPACE="$HOME/.local/share/ansi-linear/work/live"
+export ANSI_LINEAR_STATE_DIR="$HOME/.local/state/ansi-coworker"
+export ANSI_LINEAR_WORKSPACE="$HOME/.local/share/ansi-coworker/work/live"
 ```
 
 **A · One-time setup.** Review [the manifest](../plugins/liaison-listener/plugin.yaml)
-and [its host command](../src/ansi_linear/bridge/listener.py) before
+and [its host command](../src/ansi_coworker/bridge/listener.py) before
 installing. The trusted listener can read the shared SQLite store,
 including rotating tokens. Keep the receiver's environment, repository
 and databases outside the VM mount. Its `work/` parent should contain
@@ -147,8 +147,8 @@ admin. Grant access only to the test team.
 set -a
 . "$ANSI_LINEAR_STATE_DIR/receiver.env"
 set +a
-ansi-linear authorize
-ansi-linear serve --port 8787
+ansi-coworker authorize
+ansi-coworker serve --port 8787
 ```
 
 The [OAuth flow](https://linear.app/developers/oauth-2-0-authentication)
@@ -165,7 +165,7 @@ once. Adapt the model ID to one available to your account.
 ```sh
 mkdir -p "$HOME/.ansi"
 test -e "$HOME/.ansi/models.toml" || install -m 600 config/models.toml.example "$HOME/.ansi/models.toml"
-python3 -I src/ansi_linear/bootstrap.py boot "$HOME/.local/share/ansi-linear/boot-v0.10.0"
+python3 -I src/ansi_coworker/bootstrap.py boot "$HOME/.local/share/ansi-coworker/boot-v0.10.0"
 ```
 
 Have your secret manager supply `ANTHROPIC_API_KEY` **only to B** for
@@ -174,8 +174,8 @@ The probe makes a small billable request. Run the following in B.
 Check for a ready model and the installed listener before proceeding.
 
 ```sh
-export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-linear/boot-v0.10.0/vmlinuz"
-export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-linear/boot-v0.10.0/initramfs.cpio.gz"
+export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-coworker/boot-v0.10.0/vmlinuz"
+export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-coworker/boot-v0.10.0/initramfs.cpio.gz"
 cd "$ANSI_LINEAR_WORKSPACE"
 export ANSI_SHELL_WORKSPACE_ROOT="$(dirname "$PWD")"
 ansi doctor &&
@@ -183,7 +183,7 @@ ansi models doctor liaison &&
 ansi runtime serve
 ```
 
-Expect `Runtime is running.` In **C**, run `ansi-linear health`.
+Expect `Runtime is running.` In **C**, run `ansi-coworker health`.
 Look for `access` set to `enabled`, a `connected` listener and no alerts.
 The report reads only local state and the runtime socket.
 
@@ -211,7 +211,7 @@ Replace the placeholder with the project's **Copy ID** value.
 project=REPLACE_WITH_PROJECT_UUID
 base=$(git rev-parse HEAD)
 configure_packing_list() {
-  ansi-linear workflow "$1" --in-progress "In Progress" --in-review "In Review" \
+  ansi-coworker workflow "$1" --in-progress "In Progress" --in-review "In Review" \
     --needs-input "Needs input" --work-log --sample-project "$project" \
     --sample-repo "$PWD" --sample-base "$base"
 }
@@ -237,7 +237,7 @@ creation, GitHub pushes or automatic completion.
 
 ```sh
 configure_packing_list --apply
-ansi-linear serve --port 8787
+ansi-coworker serve --port 8787
 ```
 
 1. Create a Todo issue in that project. Use **Add JSON export to the
@@ -250,7 +250,7 @@ ansi-linear serve --port 8787
    > Send a tested patch here for review.
 
 2. Look for **In Progress**, the **Needs input** label, a Work log and a
-   question about `[]` versus empty output. In C, check `ansi-linear health`
+   question about `[]` versus empty output. In C, check `ansi-coworker health`
    for a parked wait. In B, stop with Ctrl-C and run `ansi runtime serve`
    again in the same directory. Keep the same home and state.
 3. Reply **Use `[]` and cover Unicode, including café and 帽子** as the
@@ -282,10 +282,10 @@ For a missing or failed answer, run these in **C**. Replace the placeholder
 with the exact `Linear-Delivery` from the webhook record.
 
 ```sh
-ansi-linear health
+ansi-coworker health
 linear_delivery_id=REPLACE_WITH_DELIVERY_ID
-ansi-linear health --delivery "$linear_delivery_id"
-ansi-linear deliveries
+ansi-coworker health --delivery "$linear_delivery_id"
+ansi-coworker deliveries
 ```
 
 Inspect `terminal_failures`, `incomplete` and `unresolved_writes`.
@@ -294,7 +294,7 @@ needs [reconciliation](linear.md#recheck-one-operation) before any retry.
 If the receiver was unreachable, [check the provider's delivery history](deployment.md#recover-one-missed-delivery).
 Do not replay old signed bodies or run an issue scanner.
 
-To finish, stop both foreground processes. Run `ansi-linear uninstall`
+To finish, stop both foreground processes. Run `ansi-coworker uninstall`
 in A with its original environment to revoke the app. Confirm removal in
 Linear before retiring the private profile. For ongoing use, [adapt the
 workflow](adapt.md), [plan backups](deployment.md#back-up-and-inspect-an-offline-restore)

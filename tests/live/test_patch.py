@@ -18,10 +18,10 @@ from test_runtime import TURN, WORKSPACE, RuntimeExample
 from test_stop import stop
 from test_work_log import AGREED, PLAN, LogBoard
 
-from ansi_linear.bridge import packing_list, state, workflow
-from ansi_linear.bridge.linear import Failure
-from ansi_linear.bridge.packing_list import artifacts
-from ansi_linear.bridge.packing_list import worker as packing
+from ansi_coworker.bridge import packing_list, state, workflow
+from ansi_coworker.bridge.linear import Failure
+from ansi_coworker.bridge.packing_list import artifacts
+from ansi_coworker.bridge.packing_list import worker as packing
 
 SAMPLE = WORKSPACE.parent / packing.DIRECTORY
 ORIGINAL = (SAMPLE / "packlist.py").read_text()

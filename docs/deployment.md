@@ -1,4 +1,4 @@
-# Run ansi-linear on one Linux host
+# Run ansi-coworker on one Linux host
 
 Use this setup for one Linear app, one team and one ansi journal. A signed
 request reaches the receiver through Caddy. The receiver commits it to SQLite
@@ -7,6 +7,10 @@ new work. When the runtime starts, the listener drains the queue and resumes
 parked questions. A receiver outage has a [different recovery path](#recover-one-missed-delivery).
 
 ## Choose the host
+
+The CLI is `ansi-coworker`. The systemd units, service account, journal
+namespace and deployment directories keep the `ansi-linear` name so an
+upgrade continues to use the same credentials, workspace and pending work.
 
 Use a dedicated **Ubuntu 24.04 x86-64** machine with systemd, working KVM,
 outbound HTTPS, synchronized time, persistent encrypted local disk and a
@@ -136,7 +140,7 @@ generate its authorization link.
 
 ```sh
 sudo systemctl enable --now ansi-linear-receiver
-sudo "$admin" receiver ansi-linear authorize
+sudo "$admin" receiver ansi-coworker authorize
 ```
 
 Open the single-use link privately within ten minutes as a Linear admin.
@@ -157,8 +161,8 @@ only after confirming the preview. Each apply replaces the last mapping.
 
 ```sh
 sudo systemctl stop ansi-linear-receiver
-sudo "$admin" receiver ansi-linear workflow --dry-run --needs-input "Needs input"
-sudo "$admin" receiver ansi-linear workflow --apply --needs-input "Needs input"
+sudo "$admin" receiver ansi-coworker workflow --dry-run --needs-input "Needs input"
+sudo "$admin" receiver ansi-coworker workflow --apply --needs-input "Needs input"
 sudo systemctl start ansi-linear-receiver
 ```
 
@@ -203,7 +207,7 @@ deploy/stage-sample
 project=REPLACE_WITH_PROJECT_UUID
 commit=$(git rev-parse --verify HEAD)
 map_sample() {
-  sudo "$admin" receiver ansi-linear workflow "$1" \
+  sudo "$admin" receiver ansi-coworker workflow "$1" \
     --in-progress "In Progress" --in-review "In Review" \
     --needs-input "Needs input" --work-log --sample-project "$project" \
     --sample-repo /var/lib/ansi-linear/sample.git --sample-base "$commit"
@@ -228,13 +232,13 @@ Check readiness after the listener connects.
 ```sh
 sudo systemctl enable --now ansi-linear-runtime
 sudo "$admin" receiver preflight running
-sudo "$admin" local ansi-linear health
+sudo "$admin" local ansi-coworker health
 sudo "$admin" local ansi runtime status --json
 ```
 
 Expect `running checks passed`, `access: enabled`, `listener.status: connected`,
 no alerts, and a socket under `/run/ansi-linear/`. The units start
-`ansi-linear serve --port 8787` and `ansi runtime serve` separately.
+`ansi-coworker serve --port 8787` and `ansi runtime serve` separately.
 There is no public readiness, administration or 9P route.
 
 
@@ -274,7 +278,7 @@ external reachability and real provider checks in the operator acceptance test.
 
 ## Monitor without polling Linear
 
-Run `sudo "$admin" local ansi-linear health` in your host monitor and on
+Run `sudo "$admin" local ansi-coworker health` in your host monitor and on
 startup. Page outside Linear on exit 1, an inactive service, a failing TLS
 check, low disk or failed provider deliveries. Track receipt to HTTP 200
 (under five seconds) and time to the first acknowledgement (under ten
@@ -312,7 +316,7 @@ range. Record the delivery ID, session and action for each affected issue.
 Use the exact `Linear-Delivery` value in the following command.
 
 ```sh
-sudo "$admin" local ansi-linear health --delivery "$linear_delivery_id"
+sudo "$admin" local ansi-coworker health --delivery "$linear_delivery_id"
 ```
 
 - **Found** — Follow the recorded turn and operation IDs. A queued write
@@ -321,9 +325,9 @@ sudo "$admin" local ansi-linear health --delivery "$linear_delivery_id"
   This preserves the existing write evidence and starts no new model turn.
 
   ```sh
-  sudo "$admin" local ansi-linear deliveries
-  sudo "$admin" local ansi-linear deliveries "$operation_id"
-  sudo "$admin" local ansi-linear deliveries "$operation_id" --retry
+  sudo "$admin" local ansi-coworker deliveries
+  sudo "$admin" local ansi-coworker deliveries "$operation_id"
+  sudo "$admin" local ansi-coworker deliveries "$operation_id" --retry
   ```
 
   Use `--confirm-absent` only for a held `activity not found` after checking
@@ -452,7 +456,7 @@ then revoke the grant while the original credentials are still present.
 
 ```sh
 sudo systemctl disable --now ansi-linear-runtime ansi-linear-receiver
-sudo "$admin" receiver ansi-linear uninstall
+sudo "$admin" receiver ansi-coworker uninstall
 ```
 
 Confirm removal in Linear's integrations settings. If local revocation

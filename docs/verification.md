@@ -68,7 +68,7 @@ each prompt and installation step, compare interactive and unattended
 results and check private file modes, redaction and recovery. The
 [guest test](../tests/live/vm.py) runs the unattended installer twice
 and uses its workspace, listener and boot files for a real VM restart.
-The [terminal test](../tests/live/first_run.py) runs `./ansi-linear setup`
+The [terminal test](../tests/live/first_run.py) runs `./ansi-coworker setup`
 in a fresh copy under a pseudo-terminal on that KVM runner. It uses
 Caddy with a disposable CA and redirects only the test copy's provider
 URLs to loopback. It exercises OAuth, replays both signed deliveries,
@@ -333,7 +333,7 @@ active produced one `ansi.job.cancelled`, one `runtime.attempt.cancelled`
 and one `runtime.wait.cancelled`. Neither conversation sent a reply.
 A new mention on the same issue received an answer.
 
-The [listener’s cancellation adapter](../src/ansi_linear/bridge/cancellation.py)
+The [listener’s cancellation adapter](../src/ansi_coworker/bridge/cancellation.py)
 uses the trusted runtime socket. The pinned SDK splits a session ID such as
 `agent/liaison/linear-org-issue` at each slash. The adapter sends the ID as
 one 9P walk component to `sessions/<id>/ctl`. It uses a private SDK connection
@@ -404,7 +404,7 @@ No publishing credentials are needed to repeat these tests.
   An unexpected human push blocks publication. A mention, undelegation
   and Stop prevent subsequent writes. Stopped jobs ignore later CI events.
 
-The four GraphQL operations in [the host adapter](../src/ansi_linear/bridge/packing_list/drafts.py)
+The four GraphQL operations in [the host adapter](../src/ansi_coworker/bridge/packing_list/drafts.py)
 validate against [GitHub's schema](https://github.com/octokit/graphql-schema/blob/main/schema.graphql).
 The [sample workflow](../config/packing-ci.yml) passed actionlint 1.7.12.
 The installed listener and Linux sandbox ran locally. No GitHub Actions
@@ -495,7 +495,7 @@ the returned URL, team and lead. Test Cancel before approving a draft.
 Use the app identity and a disposable test issue. Keep the token and
 activity content private. These checks can produce visible activities.
 
-1. Use the [receiver's `ACTIVITY` mutation](../src/ansi_linear/bridge/linear.py)
+1. Use the [receiver's `ACTIVITY` mutation](../src/ansi_coworker/bridge/linear.py)
    to send one test `thought` with a fresh UUID v4 and the test
    `agentSessionId`. Record whether Linear returns the supplied UUID.
 2. Read that UUID with `LOOKUP`. Check the session, app author, archive

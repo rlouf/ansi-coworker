@@ -46,7 +46,7 @@ class Services(GuestTools, PatchFixture, RuntimeExample):
         await self.client.close()
         # Redirect only this throwaway Python installation. Production has no API override.
         (module,) = CURRENT.glob(
-            ".venv/lib/python*/site-packages/ansi_linear/bridge/linear.py"
+            ".venv/lib/python*/site-packages/ansi_coworker/bridge/linear.py"
         )
         url = str(self.api.make_url("")).rstrip("/")
         self.assertIn('API = "https://api.linear.app"', module.read_text())
@@ -110,7 +110,7 @@ LINEAR_ACTOR_IDS=human
         async with asyncio.timeout(60):
             while True:
                 report = json.loads(
-                    await self.admin("local", "ansi-linear", "health", check=False)
+                    await self.admin("local", "ansi-coworker", "health", check=False)
                 )
                 if not wait or not (
                     report["alerts"] or report["deliveries"]["pending"]
@@ -140,7 +140,7 @@ LINEAR_ACTOR_IDS=human
         async with asyncio.timeout(20):
             while (await self.client.get("/oauth/callback")).status != 400:
                 await asyncio.sleep(0.1)
-        link = await self.admin("receiver", "ansi-linear", "authorize")
+        link = await self.admin("receiver", "ansi-coworker", "authorize")
         params = parse_qs(urlsplit(link.decode().strip()).query)
         self.challenge = params["code_challenge"][0]
         async with self.client.get(
@@ -167,7 +167,7 @@ LINEAR_ACTOR_IDS=human
         )
         for action in ("--dry-run", "--apply"):
             preview = await self.admin(
-                "receiver", "ansi-linear", "workflow", action, *mapping
+                "receiver", "ansi-coworker", "workflow", action, *mapping
             )
             self.assertIn(self.base.encode(), preview)
         sudo("systemctl", "start", RECEIVER)
@@ -245,7 +245,7 @@ LINEAR_ACTOR_IDS=human
             [a["kind"] for a in decision["activities"]], ["thought", "response"]
         )
         sudo("systemctl", "disable", "--now", RUNTIME, RECEIVER)
-        await self.admin("receiver", "ansi-linear", "uninstall")
+        await self.admin("receiver", "ansi-coworker", "uninstall")
         self.assertEqual((await self.status())["access"], "revoked")
 
 

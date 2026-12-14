@@ -15,7 +15,7 @@ from aiohttp.test_utils import TestServer
 from fixture import Example, event, reply
 from test_runtime import RuntimeExample
 
-from ansi_linear.bridge import github, health, linear_policy, read_policy
+from ansi_coworker.bridge import github, health, linear_policy, read_policy
 
 COMMENT = "issue_comment"
 INLINE = "pull_request_review_comment"

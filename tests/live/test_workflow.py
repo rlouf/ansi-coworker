@@ -9,7 +9,7 @@ from aiohttp import web
 from fixture import Example, event, reply
 from test_runtime import TURN, RuntimeExample
 
-from ansi_linear.bridge import server, workflow
+from ansi_coworker.bridge import server, workflow
 
 CREATED = "2026-03-01T10:00:00.000Z"
 CHANGE = {

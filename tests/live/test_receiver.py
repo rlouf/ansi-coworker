@@ -9,7 +9,7 @@ from aiohttp import ClientSession
 from evidence import measurements, milliseconds
 from fixture import Example, event
 
-from ansi_linear.bridge import linear, listener, questions, server, state, webhooks
+from ansi_coworker.bridge import linear, listener, questions, server, state, webhooks
 
 
 class ReceiverTest(Example):

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Read the whole function before doing anything when this file is piped to sh.
-install_ansi_linear() {
+install_ansi_coworker() {
     set -eu
     umask 077
     if [ ! -t 1 ]; then
@@ -20,17 +20,21 @@ install_ansi_linear() {
         }
     done
 
-    dir=${HOME:?Set HOME to your home directory}/ansi-linear
+    dir=${HOME:?Set HOME to your home directory}/ansi-coworker
+    if [ -f "$HOME/ansi-linear/ansi-linear" ] || [ -f "$HOME/ansi-linear/ansi-coworker" ]; then
+        echo "Found an existing checkout in ~/ansi-linear. See the upgrade instructions in docs/setup.md." >&2
+        exit 1
+    fi
     if ! mkdir "$dir"; then
-        echo "A fresh directory is required. To resume your own checkout, run cd ~/ansi-linear && ./ansi-linear setup" >&2
+        echo "A fresh directory is required. To resume your own checkout, run cd ~/ansi-coworker && ./ansi-coworker setup" >&2
         exit 1
     fi
     if ! git clone --branch main https://github.com/rlouf/ansi-linear.git "$dir"; then
         rmdir "$dir" 2>/dev/null || true
         exit 1
     fi
-    echo "Cloned into $dir. To resume, run cd ~/ansi-linear && ./ansi-linear setup"
-    exec "$dir/ansi-linear" setup
+    echo "Cloned into $dir. To resume, run cd ~/ansi-coworker && ./ansi-coworker setup"
+    exec "$dir/ansi-coworker" setup
 }
 
-install_ansi_linear
+install_ansi_coworker

@@ -21,7 +21,7 @@ from fixture import event
 from host_proxy import proxy
 from test_runtime import WORKSPACE, RuntimeExample
 
-from ansi_linear import guided
+from ansi_coworker import guided
 
 
 class FirstRun(unittest.IsolatedAsyncioTestCase):
@@ -70,7 +70,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
 
     async def command(self, name):
         proc = await asyncio.create_subprocess_exec(
-            "./ansi-linear",
+            "./ansi-coworker",
             name,
             cwd=self.checkout,
             env=self.env,
@@ -94,7 +94,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         )
         home = root / "home"
         home.mkdir(mode=0o700)
-        self.checkout = home / "ansi-linear"
+        self.checkout = home / "ansi-coworker"
         self.team, self.actor = str(uuid4()), str(uuid4())
         self.secret, self.signing, self.model = (secrets.token_hex() for _ in range(3))
         self.answers = []
@@ -135,7 +135,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             file.write_text(content.replace(old, new))
 
         local = str(api.make_url("/")).rstrip("/")
-        source = upstream / "src/ansi_linear"
+        source = upstream / "src/ansi_coworker"
         substitute(source / "bridge/linear.py", "https://api.linear.app", local)
         substitute(
             source / "routing.py",
@@ -181,7 +181,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             if process.returncode is None:
                 process.stdin.close()
                 await asyncio.wait_for(process.wait(), 30)
-            if (home / ".local/state/ansi-linear").exists():
+            if (home / ".local/state/ansi-coworker").exists():
                 await self.command("stop")
 
         self.addAsyncCleanup(cleanup)

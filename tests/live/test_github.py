@@ -6,7 +6,7 @@ import json
 import mcp_fixture
 from test_runtime import RuntimeExample
 
-from ansi_linear.bridge import read_policy
+from ansi_coworker.bridge import read_policy
 
 SESSION = "agent/liaison/linear-org-issue"
 CALLER = {"agent": "liaison", "session_id": SESSION, "root_session_id": SESSION}

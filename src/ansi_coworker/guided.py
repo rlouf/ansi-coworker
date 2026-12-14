@@ -56,7 +56,7 @@ def connect(services, config):
                 services.receiver(tunnel=quick)
             elif choice:
                 raise ValueError(
-                    "Authorization paused. Use ./ansi-linear configure for edits, then repeat setup."
+                    "Authorization paused. Use ./ansi-coworker configure for edits, then repeat setup."
                 )
         identity = db.execute("SELECT org,app,team FROM installation").fetchone()
         print(
@@ -131,7 +131,7 @@ def conversation(target, timeout=120):
                     break
                 if time.monotonic() >= deadline:
                     print(
-                        "  Live check pending. Use ./ansi-linear status and repeat setup to retry."
+                        "  Live check pending. Use ./ansi-coworker status and repeat setup to retry."
                     )
                     return
                 time.sleep(0.5)
@@ -155,13 +155,13 @@ def setup(target, args):
             )
             require(
                 wizard.confirm("Start and connect the agent now?"),
-                "Files prepared. Repeat ./ansi-linear setup to connect.",
+                "Files prepared. Repeat ./ansi-coworker setup to connect.",
             )
         connect(services, config)
     except BaseException:
         services.rollback()
         raise
-    print("\n  Agent running. Use ./ansi-linear status or ./ansi-linear stop.")
+    print("\n  Agent running. Use ./ansi-coworker status or ./ansi-coworker stop.")
     if routing.temporary(config.redirect):
         print(
             "  Stopping the tunnel expires both public URLs. Rerun setup to renew them."

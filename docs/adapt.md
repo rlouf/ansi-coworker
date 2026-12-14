@@ -1,4 +1,4 @@
-# Adapt ansi-linear to your team
+# Adapt ansi-coworker to your team
 
 Start with the [local walkthrough](quickstart.md#install-the-local-tools).
 Change one setting at a time in a disposable team. Verify that a mention
@@ -36,7 +36,7 @@ receiver before changing its mapping. Suppose your two started states are
 The following preview reads their IDs without changing an issue.
 
 ```sh
-ansi-linear workflow --dry-run --in-progress "Building" \
+ansi-coworker workflow --dry-run --in-progress "Building" \
   --in-review "Ready to check" --needs-input "Blocked"
 ```
 
@@ -95,16 +95,16 @@ Pick the smallest permission set that covers the job.
 | Deliver a packing-list patch from a different checkout | Set `--sample-repo` to a trusted local Git checkout and `--sample-base` to a reviewed commit. Preserve the three [original files](../examples/packing-list) and layout. The worker reads committed bytes and returns a private patch. |
 | Publish to GitHub | Follow the [draft PR setup](draft-pr.md) for a disposable repository, a separate publishing credential and signed check events. New drafts are watched automatically when owner feedback is enabled. |
 
-The [packing-list example](../src/ansi_linear/bridge/packing_list) owns
+The [packing-list example](../src/ansi_coworker/bridge/packing_list) owns
 the worker, private patch uploads and optional draft publishing. The
-[GitHub feedback handler](../src/ansi_linear/bridge/github.py) works
+[GitHub feedback handler](../src/ansi_coworker/bridge/github.py) works
 independently for comments and reviews on linked PRs.
 
-For a new kind of change, define allowed paths and inputs in [the host profile](../src/ansi_linear/bridge/packing_list/worker.py),
+For a new kind of change, define allowed paths and inputs in [the host profile](../src/ansi_coworker/bridge/packing_list/worker.py),
 change the [specialist](../live/agents/packer.md) and its
 [event schemas](../live/events), and update the
-[proposal checks](../src/ansi_linear/bridge/packing_list/patches.py) and
-[publication limits](../src/ansi_linear/bridge/packing_list/drafts.py). Keep file
+[proposal checks](../src/ansi_coworker/bridge/packing_list/patches.py) and
+[publication limits](../src/ansi_coworker/bridge/packing_list/drafts.py). Keep file
 selection, sandbox commands, destinations and approval on the host.
 
 ## Change an agent safely
@@ -114,8 +114,8 @@ exercise. The [live agent](../live/agents/liaison.md) receives normalized
 events and returns structured updates. For a first customization, change
 the live instructions to cite a file and state one next step. Keep the
 `liaison` and `packer` identifiers, subscriptions, output schemas and
-session keys stable. The [listener](../src/ansi_linear/bridge/listener.py)
-and [read policy](../src/ansi_linear/bridge/read_policy.py) verify them.
+session keys stable. The [listener](../src/ansi_coworker/bridge/listener.py)
+and [read policy](../src/ansi_coworker/bridge/read_policy.py) verify them.
 Changing a name in Linear requires no edits to those identifiers.
 
 After edits, refresh the dedicated workspace while the runtime is stopped.
@@ -131,6 +131,6 @@ Keep live delivery IDs and the journal together. For a service installation
 follow [backup and restore](deployment.md#back-up-and-inspect-an-offline-restore),
 [upgrades and rollback](deployment.md#upgrade-rotate-or-roll-back) and
 [uninstall](deployment.md#disconnect-and-retire-the-test-host).
-For a foreground test, stop both processes and run `ansi-linear uninstall`
+For a foreground test, stop both processes and run `ansi-coworker uninstall`
 in the receiver shell. Confirm revocation before purging the paired stores,
 app secrets and any optional tokens.

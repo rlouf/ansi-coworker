@@ -1,4 +1,4 @@
-"""Run from the root of the ansi-linear checkout."""
+"""Run from the root of the ansi-coworker checkout."""
 
 import argparse
 import asyncio
@@ -18,7 +18,7 @@ def reset(root: Path) -> None:
     source = root / "examples/packing-list"
     target = root / "workspace/packing-list"
     if not source.is_dir() or not target.parent.is_dir():
-        raise ValueError("run reset from the ansi-linear checkout")
+        raise ValueError("run reset from the ansi-coworker checkout")
     if (
         target.parent.is_symlink()
         or target.is_symlink()
@@ -49,7 +49,7 @@ async def emit(socket: Path, event: Event) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="ansi-linear", description=__doc__)
+    parser = argparse.ArgumentParser(prog="ansi-coworker", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     wizard.arguments(commands)
     for name, description in (
@@ -132,7 +132,7 @@ def main() -> None:
     )
     board.add_argument(
         "--sample-repo",
-        help="local ansi-linear Git checkout (default: current directory)",
+        help="local ansi-coworker Git checkout (default: current directory)",
     )
     board.add_argument(
         "--sample-base", help="Git revision to pin at setup (default: HEAD)"
@@ -214,7 +214,7 @@ def main() -> None:
         parser.error("install the pinned SDK with uv sync --locked --extra runtime")
     except sqlite3.Error:
         parser.error(
-            "Cannot read the receiver store. Check ./ansi-linear status and the private state directory."
+            "Cannot read the receiver store. Check ./ansi-coworker status and the private state directory."
         )
     except (ValueError, OSError) as error:
         parser.error(str(error))

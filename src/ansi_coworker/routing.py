@@ -17,8 +17,8 @@ from . import bootstrap, wizard
 from .host import require, until
 
 RENEW = (
-    "The temporary tunnel has expired. Run ./ansi-linear stop, then "
-    "./ansi-linear setup and update both URLs in Linear."
+    "The temporary tunnel has expired. Run ./ansi-coworker stop, then "
+    "./ansi-coworker setup and update both URLs in Linear."
 )
 WEBHOOK = "/webhooks/linear"
 CALLBACK = wizard.CALLBACK
@@ -209,7 +209,7 @@ async def probe(target, redirect, active):
 def verify(target, redirect, *, active=False):
     require(
         wizard.validate("endpoint", redirect.removesuffix(CALLBACK)) == redirect,
-        "Check the HTTPS hostname in ./ansi-linear configure.",
+        "Check the HTTPS hostname in ./ansi-coworker configure.",
     )
     print(
         "  Checking public HTTPS, callback, signed body and private routes…", flush=True

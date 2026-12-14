@@ -11,9 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
-from ansi_linear.bridge.linear import Config
-from ansi_linear.prerequisites import new_profile
-from ansi_linear.sample import Settings
+from ansi_coworker.bridge.linear import Config
+from ansi_coworker.prerequisites import new_profile
+from ansi_coworker.sample import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config"
@@ -53,14 +53,23 @@ class PublicExamples(unittest.TestCase):
                 timeout=10,
             )
 
-        checkout = home / "ansi-linear"
+        checkout = home / "ansi-coworker"
         result = run("sh", "install.sh")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"terminal", result.stdout)
         self.assertFalse(checkout.exists())
 
+        previous = home / "ansi-linear"
+        previous.mkdir()
+        (previous / "ansi-linear").touch()
+        result = run("script", "-qefc", "cat install.sh | sh", "/dev/null")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"upgrade", result.stdout)
+        self.assertFalse(checkout.exists())
+        previous.rename(home / "previous")
+
         checkout.mkdir()
-        launcher = checkout / "ansi-linear"
+        launcher = checkout / "ansi-coworker"
         launcher.write_text('#!/bin/sh\ntouch "$HOME/ran"\n')
         launcher.chmod(0o700)
         result = run("script", "-qefc", "cat install.sh | sh", "/dev/null")

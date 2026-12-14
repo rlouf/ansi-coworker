@@ -15,6 +15,7 @@ from . import cancellation, checkpoints, projects, questions, state, turns
 from .packing_list import patches
 
 logger = logging.getLogger(__name__)
+# This is a persistent journal cursor. Renaming it would replay events on upgrade.
 CONSUMER = "ansi-linear"
 RUNTIME_EVENTS = turns.LIFECYCLE | {
     "runtime.wait.created",

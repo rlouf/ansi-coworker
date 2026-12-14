@@ -1,4 +1,4 @@
-# Set up ansi-linear
+# Set up ansi-coworker
 
 Start with a dedicated, non-root account on x86-64 Ubuntu 24.04 with
 working KVM, Git, Python 3 and outbound internet access. Check that the
@@ -16,30 +16,57 @@ terminal. For a remote command, allocate a terminal with `ssh -t`.
 curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-linear/main/install.sh | sh
 ```
 
-This runs the current installer from `main`. It creates `~/ansi-linear`,
-clones the repository there and starts `./ansi-linear setup` with input
+This runs the current installer from `main`. It creates `~/ansi-coworker`,
+clones the repository there and starts `./ansi-coworker setup` with input
 from your terminal. It stops if the path already exists. To resume your
-installation, run `cd ~/ansi-linear && ./ansi-linear setup`.
+installation, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
 
 To review a checkout before running setup or choose a different parent
 directory, use Git directly.
 
 ```sh
-git clone https://github.com/rlouf/ansi-linear.git
-cd ansi-linear
-./ansi-linear setup
+git clone https://github.com/rlouf/ansi-linear.git ansi-coworker
+cd ansi-coworker
+./ansi-coworker setup
 ```
 
-Press Ctrl-C to pause and repeat `./ansi-linear setup` from the checkout
+Press Ctrl-C to pause and repeat `./ansi-coworker setup` from the checkout
 to resume. Keep the checkout in place while the services
 are running. Use one receiver and one journal per installation. If you
 already use the [systemd deployment](deployment.md), manage it through that guide.
 
+## Upgrade from ansi-linear
+
+Keep the existing checkout and the same user account. Stop the previous
+version before updating so it can finish shutting down with its own tools.
+From the original checkout, run
+
+```sh
+./ansi-linear stop
+git pull --ff-only
+./ansi-coworker setup
+```
+
+If you already pulled the update, use `./ansi-coworker stop` instead.
+Stopping a temporary tunnel expires its URL. Update both URLs in Linear
+when the wizard gives you a new hostname.
+
+The wizard reuses the original `ansi-linear` directories under `~/.local/state`,
+`~/.local/share` and `~/.local/opt`. Keep those paths together with the
+same ansi journal. If both directory names exist under state or share,
+setup stops. Check which installation owns your active database and
+workspace before proceeding. Your Linear identity stays **@ansi**.
+Previously installed plugins can still call their original commands.
+
+For manual deployments, keep your existing `ANSI_LINEAR_*` environment
+variables and absolute paths. For systemd, follow the
+[service upgrade procedure](deployment.md#upgrade-rotate-or-roll-back).
+
 ## Check the host
 
-1. **Tools.** With your approval, the [launcher](../ansi-linear) can install
+1. **Tools.** With your approval, the [launcher](../ansi-coworker) can install
    uv 0.13.9 and ansi 0.10.0, including the runtime and shell guest, under
-   `~/.local/opt/ansi-linear`. It checks [pinned SHA-256 digests](../src/ansi_linear/bootstrap.py).
+   `~/.local/opt/ansi-coworker`. It checks [pinned SHA-256 digests](../src/ansi_coworker/bootstrap.py).
    uv installs the locked Python dependencies in `.venv`. The wizard
    offers to install QEMU if missing on apt-based systems
    and grant the current user KVM access. Only the system changes need sudo.
@@ -54,7 +81,7 @@ already use the [systemd deployment](deployment.md), manage it through that guid
    `0700`, private files with mode `0600` and no symlinks. Keep only the
    installed `live/` project under the guest mount `work/`.
 
-`./ansi-linear setup --check` inspects prerequisites without installing
+`./ansi-coworker setup --check` inspects prerequisites without installing
 host tools, asking for app secrets or making model requests. Run it with
 uv available. If the machine cannot run a guest, try `make demo`. The
 offline example uses Make and Python 3.11+.
@@ -64,7 +91,7 @@ offline example uses Make and Python 3.11+.
 | Choice | How it works |
 | --- | --- |
 | Temporary Cloudflare Quick Tunnel | For test data. After explicit consent the wizard installs the pinned cloudflared client and opens a public `trycloudflare.com` URL. Cloudflare terminates TLS and can see the authorization callback and webhook contents. No domain is needed. The URL lasts only as long as that tunnel. [Cloudflare terms](https://www.cloudflare.com/website-terms/) apply. |
-| Permanent HTTPS hostname | Enter an existing origin such as `https://ansi.example.org`. Use the default HTTPS port without a path. Point your reverse proxy at `127.0.0.1:8787` using the generated `~/.local/state/ansi-linear/Caddyfile` as a template. The wizard leaves your DNS, certificates and running proxy under your control. See [HTTPS deployment](deployment.md#configure-https-and-authorize). |
+| Permanent HTTPS hostname | Enter an existing origin such as `https://ansi.example.org`. Use the default HTTPS port without a path. Point your reverse proxy at `127.0.0.1:8787` using the generated `~/.local/state/ansi-coworker/Caddyfile` as a template. The wizard leaves your DNS, certificates and running proxy under your control. See [HTTPS deployment](deployment.md#configure-https-and-authorize). |
 
 Publish only GET `/oauth/callback` and POST `/webhooks/linear`. Keep the
 port and runtime private. For a tunnel, the target is a private Unix
@@ -86,7 +113,7 @@ temporary URL, check outbound Cloudflare access or switch to your own host.
    secret with echo disabled.
 3. Review the proposed changes. Applying prepares the [verified boot files](runtime.md#linux-guest-boot-on-ansi-v0100),
    a private copy of the live sample and the trusted [listener](../plugins/liaison-listener/plugin.yaml).
-   Review [its host command](../src/ansi_linear/bridge/listener.py) first.
+   Review [its host command](../src/ansi_coworker/bridge/listener.py) first.
    It shares the receiver's SQLite store, including tokens. Setup runs
    `ansi doctor` before activating the receiver settings.
 4. Approve background startup. Open the private one-use browser link
@@ -110,16 +137,16 @@ optional. See [adapt the agent](adapt.md).
 ## Manage the installation
 
 Run commands from the same checkout as the same user. After a curl
-install, run `cd ~/ansi-linear` first.
+install, run `cd ~/ansi-coworker` first.
 
 | Command | Effect |
 | --- | --- |
-| `./ansi-linear status` | Inspect local processes, access, listener health and recent activity. A missing or mismatched temporary tunnel returns a failing exit code. |
-| `./ansi-linear doctor` | Probe the model, public routes and local health. The model check can incur a charge. |
-| `./ansi-linear stop` | Stop only the tunnel, receiver and runtime launched by this installation. Keep credentials, authorization, workspace and journal. |
-| `./ansi-linear start` | Start an authorized installation with a valid endpoint. Repeated starts reuse the processes. |
-| `./ansi-linear setup` | Resume setup. If the tunnel expires with services still running, run `./ansi-linear stop` first. Update **both** URLs in Linear when the hostname changes. |
-| `./ansi-linear configure` | Edit one setting. For example, use `./ansi-linear configure --only actor_ids` to replace the entire list of permitted people. Enter keeps the old value. Stop and restart to apply changes. |
+| `./ansi-coworker status` | Inspect local processes, access, listener health and recent activity. A missing or mismatched temporary tunnel returns a failing exit code. |
+| `./ansi-coworker doctor` | Probe the model, public routes and local health. The model check can incur a charge. |
+| `./ansi-coworker stop` | Stop only the tunnel, receiver and runtime launched by this installation. Keep credentials, authorization, workspace and journal. |
+| `./ansi-coworker start` | Start an authorized installation with a valid endpoint. Repeated starts reuse the processes. |
+| `./ansi-coworker setup` | Resume setup. If the tunnel expires with services still running, run `./ansi-coworker stop` first. Update **both** URLs in Linear when the hostname changes. |
+| `./ansi-coworker configure` | Edit one setting. For example, use `./ansi-coworker configure --only actor_ids` to replace the entire list of permitted people. Enter keeps the old value. Stop and restart to apply changes. |
 
 The background processes are independent of the terminal. Reboot or
 a host policy that kills user processes at logout can stop them.
@@ -129,8 +156,8 @@ For automatic restart and supervised operation choose the
 ### Files and recovery
 
 The wizard keeps unfinished answers, including any secrets entered so
-far, in `~/.local/state/ansi-linear/setup.pending`. Declining at review or
-running `./ansi-linear setup --discard-draft` removes the draft. Setup
+far, in `~/.local/state/ansi-coworker/setup.pending`. Declining at review or
+running `./ansi-coworker setup --discard-draft` removes the draft. Setup
 reuses completed directories and preserves existing workspace edits.
 Cancelling before startup completes stops processes created by that run.
 A temporary URL can change when you resume.
@@ -144,7 +171,7 @@ and preserves comments. Keep custom shell expressions in a
 [manual installation](quickstart.md#connect-a-test-team).
 
 For a wrong client or secret, stop the managed processes, correct the
-setting with `./ansi-linear configure` and rerun setup. Keep the same
+setting with `./ansi-coworker configure` and rerun setup. Keep the same
 team and client after authorization. Stopping services leaves the grant
 active. See [diagnostics and revocation](quickstart.md#stop-or-investigate)
 before retiring a host.
@@ -157,18 +184,18 @@ secret manager supply `LINEAR_CLIENT_SECRET` and `LINEAR_WEBHOOK_SECRET`.
 Never put secrets in TOML or command arguments.
 
 ```sh
-test -e "$HOME/ansi-linear.toml" || install -m 0600 config/setup.toml.example "$HOME/ansi-linear.toml"
+test -e "$HOME/ansi-coworker.toml" || install -m 0600 config/setup.toml.example "$HOME/ansi-coworker.toml"
 ```
 
 Install the [pinned tools](quickstart.md#install-the-local-tools) and
 configure your model first. Preview or apply without prompting.
 
 ```sh
-./ansi-linear setup --config "$HOME/ansi-linear.toml"
-./ansi-linear setup --config "$HOME/ansi-linear.toml" --apply
+./ansi-coworker setup --config "$HOME/ansi-coworker.toml"
+./ansi-coworker setup --config "$HOME/ansi-coworker.toml" --apply
 ```
 
-Repeat apply to resume. Use `./ansi-linear configure --config FILE --apply`
+Repeat apply to resume. Use `./ansi-coworker configure --config FILE --apply`
 for edits. Include only settings to change. To rotate both secrets, set
 `rotate_secrets = true` and supply both new secrets. Remove the flag
 after rotation. Unattended apply prepares files and leaves network
@@ -177,7 +204,7 @@ has the same stopping point.
 
 ## Connect the prepared host
 
-Run `./ansi-linear setup` to finish authorization and startup interactively.
+Run `./ansi-coworker setup` to finish authorization and startup interactively.
 For separate foreground processes, follow the [manual quickstart](quickstart.md#prepare-the-host).
 Use the shared path exports and skip the file and plugin installation
 steps. Use [Authorize and start](quickstart.md#authorize-and-start) with

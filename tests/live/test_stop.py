@@ -10,7 +10,7 @@ from fixture import Example, event, reply
 from test_runtime import TURN, RuntimeExample
 from test_workflow import CHANGE, CREATED, Board
 
-from ansi_linear.bridge import listener, read_policy, state, webhooks
+from ansi_coworker.bridge import listener, read_policy, state, webhooks
 
 
 def stop(thread="thread", actor="human", activity="halt"):
