@@ -50,7 +50,8 @@ def connect(state, instance):
 
 def supervise(control, args):
     # Block until the service exits, a stop arrives or the launcher rolls back.
-    with socket.socketpair() as (events, wake):
+    events, wake = socket.socketpair()
+    with events, wake:
         wake.setblocking(False)
         for sig in (signal.SIGCHLD, signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: None)
