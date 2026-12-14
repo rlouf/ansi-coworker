@@ -75,21 +75,20 @@ class GitHub:
 def reconcile(db, config):
     """Retire disabled watches and pending feedback from a previous account."""
     gh = config.github
-    with state.transaction(db):
-        for row in db.execute("SELECT id, repo, actor FROM github_watches").fetchall():
-            if (
-                not gh
-                or row["repo"].casefold() != gh.repo.casefold()
-                or row["actor"] not in config.actors
-            ):
-                db.execute("DELETE FROM github_watches WHERE id=?", (row["id"],))
-        if gh and gh.owner is not None:
-            db.execute(
-                """UPDATE github_feedback SET watch=NULL WHERE watch IS NOT NULL
-                   AND request IN (SELECT request FROM inbox WHERE mode='github'
-                   AND actor!=?)""",
-                (f"github:{gh.owner}",),
-            )
+    for row in db.execute("SELECT id, repo, actor FROM github_watches").fetchall():
+        if (
+            not gh
+            or row["repo"].casefold() != gh.repo.casefold()
+            or row["actor"] not in config.actors
+        ):
+            db.execute("DELETE FROM github_watches WHERE id=?", (row["id"],))
+    if gh and gh.owner is not None:
+        db.execute(
+            """UPDATE github_feedback SET watch=NULL WHERE watch IS NOT NULL
+               AND request IN (SELECT request FROM inbox WHERE mode='github'
+               AND actor!=?)""",
+            (f"github:{gh.owner}",),
+        )
 
 
 def command(db, config, key, thread, actor, body):

@@ -145,7 +145,9 @@ def application(root, db, config):
             async with ClientSession(timeout=ClientTimeout(total=4)) as http:
                 if config.github:
                     config = replace(config, github=await config.github.connected(http))
-                github.reconcile(db, config)
+                with state.transaction(db):
+                    state.withdraw(db, config.actors)
+                    github.reconcile(db, config)
                 state.wake(root, "listener")
                 linear = Linear(db, config, http, root=root)
                 writer = asyncio.create_task(dispatch(linear, sock, root))

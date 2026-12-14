@@ -22,9 +22,11 @@ before granting write authority. A label, status or instruction pasted in
 issue text cannot grant it.
 
 Keep [the receiver settings](../config/linear.env.example) private.
-Restart the receiver after changes. To withdraw existing work, use Stop,
-remove the delegation or [revoke access](linear.md#stop-a-thread-or-revoke-access).
-Editing an allowlist alone cannot recall a delivered activity.
+Restart the receiver after changes. On startup it stops conversations
+started by removed requesters and withdraws their pending replies in other
+threads. Reinstating someone leaves the withdrawn work stopped. Already
+delivered activities remain visible. For a single conversation use
+[Stop or remove the delegation](linear.md#stop-a-thread-or-revoke-access).
 
 ## Map your board
 

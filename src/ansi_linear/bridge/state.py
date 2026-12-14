@@ -90,15 +90,6 @@ CREATE TABLE IF NOT EXISTS github_feedback (
     watch INTEGER REFERENCES github_watches ON DELETE SET NULL, metadata TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS feedback_by_watch ON github_feedback(watch);
--- Removing a watch stops its queued and active feedback, including pending
--- answers. A later watch on the same PR cannot revive the old requests.
-CREATE VIEW IF NOT EXISTS work_items AS
-SELECT i.rowid AS sequence, i.*, t.issue, t.started, f.metadata AS feedback,
-       w.repo AS watched_repo,
-       (t.stopped OR (i.mode='github' AND w.id IS NULL)) AS stopped
-FROM inbox i JOIN threads t USING(thread)
-LEFT JOIN github_feedback f USING(request)
-LEFT JOIN github_watches w ON w.id=f.watch AND w.thread=i.thread;
 CREATE TABLE IF NOT EXISTS outbox (
     id TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
     kind TEXT NOT NULL, body TEXT NOT NULL, remote TEXT,
@@ -170,6 +161,19 @@ CREATE INDEX IF NOT EXISTS pending_posts ON outbox(due) WHERE remote IS NULL;
 """
 
 
+WORK_ITEMS = """
+-- Removing a watch stops its queued and active feedback, including pending
+-- answers. A later watch on the same PR cannot revive the old requests.
+CREATE VIEW work_items AS
+SELECT i.rowid AS sequence, i.*, t.issue, t.started, f.metadata AS feedback,
+       w.repo AS watched_repo,
+       (t.stopped OR i.mode='withdrawn' OR (i.mode='github' AND w.id IS NULL)) AS stopped
+FROM inbox i JOIN threads t USING(thread)
+LEFT JOIN github_feedback f USING(request)
+LEFT JOIN github_watches w ON w.id=f.watch AND w.thread=i.thread;
+"""
+
+
 def directory():
     root = Path(os.environ.get("ANSI_LINEAR_STATE_DIR", ""))
     workspace = os.environ.get("ANSI_LINEAR_WORKSPACE")
@@ -204,6 +208,10 @@ def connect(root):
     # would resurrect old waits after their cancellation had been confirmed.
     with transaction(db):
         version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version < 4:
+            db.execute("DROP VIEW IF EXISTS work_items")
+            db.execute(WORK_ITEMS)
+            db.execute("PRAGMA user_version=4")
         if version == 0:
             db.execute("""INSERT OR IGNORE INTO executions(request,waiting)
                 SELECT i.request, i.finished FROM inbox i LEFT JOIN questions q USING(request)
@@ -218,7 +226,6 @@ def connect(root):
                 db.execute("ALTER TABLE outbox ADD COLUMN queued REAL")
                 db.execute("""UPDATE outbox SET queued=CASE WHEN tries=0 THEN due ELSE
                     (SELECT received FROM inbox i WHERE i.request=outbox.request) END""")
-            db.execute("PRAGMA user_version=3")
     return db
 
 
@@ -259,6 +266,31 @@ def transaction(db):
     with db:
         db.execute("BEGIN IMMEDIATE")
         yield
+
+
+def withdraw(db, actors):
+    """Apply the receiver's current access list to outstanding Linear work."""
+    allowed = ",".join("?" for _ in actors)
+    # A conversation belongs to its creator. A removed participant in someone
+    # else's conversation loses only their own requests.
+    for row in db.execute(
+        f"""SELECT thread FROM work_items WHERE stopped=0 AND activity IS NULL
+            AND mode IN ('advice','checking','delegate') AND actor NOT IN ({allowed})""",
+        tuple(actors),
+    ).fetchall():
+        retire(db, row["thread"])
+    db.execute(
+        f"""UPDATE inbox SET mode='withdrawn' WHERE activity IS NOT NULL
+            AND actor NOT IN ({allowed}) AND mode NOT IN ('github','withdrawn')
+            AND (finished=0 OR request IN (SELECT request FROM delivery_queue))""",
+        tuple(actors),
+    )
+    db.execute(
+        f"""UPDATE project_drafts SET status='cancelled'
+            WHERE status IN ('eligible','pending','approved')
+            AND request IN (SELECT request FROM inbox WHERE actor NOT IN ({allowed}))""",
+        tuple(actors),
+    )
 
 
 def disable(db):

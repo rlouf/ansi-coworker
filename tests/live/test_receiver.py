@@ -1,6 +1,7 @@
 import asyncio
 import os
 import time
+from dataclasses import replace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -31,6 +32,36 @@ class ReceiverTest(Example):
             self.db.execute("SELECT body FROM inbox WHERE event='input'").fetchone()[0],
             original,
         )
+
+    async def test_restart_withdraws_only_the_removed_actors_work(self):
+        await self.enable_projects()
+        await self.deliver(event())
+        await self.activity("thought")
+        other = event("allowed")
+        other["agentSession"]["creatorId"] = "other"
+        await self.deliver(other)
+        await self.activity("thought", "allowed")
+        await self.deliver(event("allowed", prompt="removed"))
+        await self.client.close()
+        state.enqueue(self.db, "prompt:removed", "response", "do not send")
+        original = self.config
+        self.config = replace(original, actors={"other"}, project_creators={"other"})
+        await self.start_receiver()
+        self.assertEqual(self.db.execute(listener.NEXT).fetchone()["thread"], "allowed")
+        self.assertIsNone(self.db.execute("SELECT 1 FROM delivery_queue").fetchone())
+        await self.client.close()
+        self.config = original
+        await self.start_receiver()
+        rows = self.db.execute("SELECT request,stopped FROM work_items")
+        self.assertEqual(
+            dict(rows),
+            {
+                "session:thread": 1,
+                "session:allowed": 0,
+                "prompt:removed": 1,
+            },
+        )
+        self.assertIsNone(self.db.execute("SELECT 1 FROM delivery_queue").fetchone())
 
     async def test_uninstall_and_private_state(self):
         await self.client.close()
