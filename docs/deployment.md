@@ -170,6 +170,13 @@ new service-owned bare repository outside the VM. It keeps no remote.
 Use a checkout containing only public material. The receiver snapshots
 the three sample files at configuration time.
 
+Staging also installs a [runtime unit override](../deploy/packing.conf)
+for the listener. Bubblewrap must lower the namespace limit **inside its
+own user namespace** to prevent the proposed code from creating more.
+The override leaves `/proc/sys/user` mounted read-write under
+`ProtectKernelTunables`. The unprivileged account still cannot write the
+host limit. Keep `--disable-userns` and the rest of the service protections.
+
 ```sh
 sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
 deploy/stage-sample
@@ -435,6 +442,7 @@ sudo "$admin" receiver ansi-linear uninstall
 Confirm removal in Linear's integrations settings. If local revocation
 fails, revoke in Linear directly. Remove app team access, optional GitHub
 webhooks and tokens, and dedicated model credentials. Remove the units,
+the optional `ansi-linear-runtime.service.d/packing.conf` override,
 journal namespace configuration and dedicated proxy configuration, reload
 systemd and retire DNS. Retain any required audit record securely.
 

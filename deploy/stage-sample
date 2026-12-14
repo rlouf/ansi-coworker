@@ -9,6 +9,8 @@ rev=$(git rev-parse --verify HEAD)
     exit 1
 }
 sample=/var/lib/ansi-linear/sample.git
+dropin=/etc/systemd/system/ansi-linear-runtime.service.d/packing.conf
+sudo test ! -e "$dropin"
 # Never reuse an existing repository, copy a worktree or retain a remote.
 sudo mkdir -m 0700 "$sample"
 sudo chown "$(id -un)" "$sample"
@@ -16,3 +18,5 @@ git init --bare --quiet --initial-branch=sample "$sample"
 git -C "$sample" fetch --no-tags --no-write-fetch-head --depth=1 "$PWD" "$rev:refs/heads/sample"
 test "$(git -C "$sample" rev-parse HEAD)" = "$rev"
 sudo chown -R ansi-linear:ansi-linear "$sample"
+sudo install -D -m 0644 /opt/ansi-linear/current/deploy/packing.conf "$dropin"
+sudo systemctl daemon-reload

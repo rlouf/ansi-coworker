@@ -122,10 +122,11 @@ jobs:
           # Only the probe can send sandbox output to the Actions log.
           sudo systemd-run --quiet --wait --collect --pipe -p User=ansi-linear \
             -p ProtectSystem=strict -p ProtectKernelTunables=yes -p PrivateTmp=yes \
-            -p NoNewPrivileges=yes -p ReadWritePaths=/var/lib/ansi-linear/state \
+            -p NoNewPrivileges=yes -p 'ReadWritePaths=/var/lib/ansi-linear/state /proc/sys/user' \
             "$release/.venv/bin/python" -I - <<'PY'
-          import subprocess, tempfile
+          import os, subprocess, tempfile
           from ansi_linear.bridge.packing import sandbox
+          assert not os.access('/proc/sys/user/max_user_namespaces', os.W_OK)
           with tempfile.TemporaryDirectory(dir='/var/lib/ansi-linear/state') as work:
               subprocess.run([*sandbox(work), 'python3', '-c', 'import json, unittest'],
                              cwd='/', env={}, check=True)
