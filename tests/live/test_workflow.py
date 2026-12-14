@@ -213,7 +213,7 @@ class WorkflowTests(Board, RuntimeExample):
                 self.writes, [{"stateId": "active"}, {"stateId": "verify"}]
             )
             await self.ask("mention", sourceCommentId="comment")
-            self.assertEqual(self.reads, ["thread", "thread"])
+            self.assertEqual(self.reads, ["thread"] * 3)
             await self.deliver(event())
         async with self.runtime():
             await self.deliver(reply("Please check Unicode as well."))

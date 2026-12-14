@@ -2,16 +2,16 @@
 
 ## Recorded local run
 
-`make test-live` ran on Linux with Python 3.12 and the
-[pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks). All 67
-tests passed. The HTTP endpoints for Linear and the model ran on loopback.
+All 82 tests in `make test-live` passed in three groups on Linux with
+Python 3.12 and the [pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
+The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
 shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
 to HTTP 200 was **19 ms**. The first `thought` reached the stand-in for
-Linear in **27 ms** from the same start, rounded to milliseconds. The
+Linear in **25 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
@@ -132,6 +132,37 @@ the original brief, question and reply. A later follow-up arrived once as
 another sender, another thread, a second decision and a missing or
 misdirected wait.
 
+## Stopping work
+
+The [Stop tests](../tests/live/test_stop.py) send signed controls while a
+request is queued, a worker is running, a question is waiting or the writer
+is checking the delegate. They inspect the ansi journal and `ansi ls --json`
+after a restart. The saved wait disappears, the subtree cancellation is
+recorded once and no model turn handles Stop. Two tests share an issue
+between a parked question and an active mention and stop each in turn.
+
+In a separate local check, closing an issue twice with both conversations
+active produced one `ansi.job.cancelled`, one `runtime.attempt.cancelled`
+and one `runtime.wait.cancelled`. Neither conversation sent a reply.
+A new mention on the same issue received an answer.
+
+The [listener’s cancellation adapter](../src/ansi_linear/bridge/cancellation.py)
+uses the trusted runtime socket. The pinned SDK splits a session ID such as
+`agent/liaison/linear-org-issue` at each slash. The adapter sends the ID as
+one 9P walk component to `sessions/<id>/ctl`. It uses a private SDK connection
+method, so run these tests when upgrading ansi. A run-specific cancellation
+preserves a different thread’s wait. A subtree cancellation covers the
+session and its children when no other conversation is active.
+
+Another test holds a worker result across undelegation and a new handoff.
+Only the new handoff can publish. Removing team access blocks a read and
+a queued response. Revocation during OAuth prevents an old callback from
+reinstalling the app. A [project test](../tests/live/test_projects.py)
+loses the reply to a project creation already accepted when Stop arrives.
+The confirmation flags the uncertain outcome and restart sends no retry.
+GitHub access in this example is read-only. There is no PR creation job
+or external worker to cancel yet.
+
 ## Live verification still needed
 
 Run the [test-team walkthrough](linear.md#ask-and-follow-up) with an
@@ -203,9 +234,14 @@ the returned URL, team and lead. Test Cancel before approving a draft.
    Record whether a source comment, human author or source metadata
    distinguished the mention. Keep only relative times, field presence
    and pseudonymous IDs. Never publish raw payloads or credentials.
-5. Remove the delegate during a pending turn. Verify a late answer cannot
-   move the issue. Repeat with a closed issue. Restore the test settings
-   after the walkthrough.
+5. [Stop a thread](linear.md#stop-a-thread-or-revoke-access) while a
+   question is waiting. Check for one confirmation, no further replies
+   and no board change. Verify another mention still answers. Repeat
+   during a turn, this time removing the delegate, then closing the
+   issue. Neither action should generate a confirmation or a late answer.
+6. On the disposable installation, remove team access while ansi waits.
+   Verify the wait clears and later prompts are rejected. Reauthorize,
+   start a fresh mention and restore the test settings.
 
 The receiver never initiates delegation. Run the mutation above only
 from the human's test client. Then run the [restart walkthrough](linear.md#answer-a-question-after-a-restart)

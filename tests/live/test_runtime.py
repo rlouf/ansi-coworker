@@ -349,9 +349,11 @@ class RuntimeTest(RuntimeExample):
                         await asyncio.sleep(0.05)
             finally:
                 self.release.set()
+            body, _, _ = await self.activity("response", "paused")
+            self.assertIn("stopped", body)
             await self.activity("response", "other")
             self.assertEqual(self.turns, ["session:paused", "session:other"])
-            self.assertEqual(len(self.calls), 3)
+            self.assertEqual(len(self.calls), 4)
 
     async def test_same_issue_in_another_organization_is_isolated(self):
         from ansi import Runtime

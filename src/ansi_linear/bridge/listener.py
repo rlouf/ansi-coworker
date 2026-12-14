@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ansi import ProtocolError, Runtime
 
-from . import projects, questions, state
+from . import cancellation, projects, questions, state
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,18 @@ ORDER BY i.sequence LIMIT 1
 
 
 async def publish(db, runtime, row):
+    # Reserve the cancellation target before crossing the socket. A stop
+    # can race the publish or arrive after a lost receipt and process crash.
+    with state.transaction(db):
+        if not db.execute(
+            """SELECT 1 FROM work_items JOIN installation
+            WHERE request=? AND stopped=0 AND access IS NOT NULL""",
+            (row["request"],),
+        ).fetchone():
+            return
+        db.execute(
+            "INSERT OR IGNORE INTO executions(request) VALUES(?)", (row["request"],)
+        )
     payload = {
         "organization_id": row["org"],
         "team_id": row["team"],
@@ -96,6 +108,7 @@ def collect(db, event):
             or kind
             not in (
                 "runtime.wait.matched",
+                "runtime.attempt.started",
                 "runtime.attempt.cancelled",
                 "runtime.attempt.completed",
                 "runtime.queue_item.dead_lettered",
@@ -115,9 +128,25 @@ def collect(db, event):
         if not row:
             return False
         request = row["request"]
+        if kind == "runtime.attempt.started":
+            db.execute(
+                "UPDATE executions SET run=? WHERE request=?",
+                (event.get("run_id"), request),
+            )
+            return False
+        if row["stopped"]:
+            # Only cancellation.drain retires stopped executions and wakes
+            # their receipts, even if a late result wins the race to this lock.
+            return False
         if kind == "runtime.wait.matched":
+            db.execute(
+                """DELETE FROM executions WHERE waiting=1 AND request IN
+                (SELECT request FROM questions WHERE handle=?)""",
+                (event.get("payload", {}).get("handle"),),
+            )
             if not questions.match_reply(db, row, event):
                 db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
+                db.execute("DELETE FROM executions WHERE request=?", (request,))
                 return False
             db.execute(
                 "UPDATE inbox SET matched=? WHERE request=?", (event["id"], request)
@@ -125,9 +154,20 @@ def collect(db, event):
             return False
         if kind == "runtime.attempt.completed":
             questions.record_turn(db, row, event)
+            if event.get("payload", {}).get("result", {}).get("wait_requests"):
+                db.execute(
+                    "UPDATE executions SET waiting=1 WHERE request=?", (request,)
+                )
+            else:
+                db.execute(
+                    """DELETE FROM executions WHERE request=? AND request IN
+                    (SELECT request FROM inbox WHERE finished=1)""",
+                    (request,),
+                )
             return False
+        db.execute("DELETE FROM executions WHERE request=? AND waiting=0", (request,))
         db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
-        if kind == "runtime.attempt.cancelled" or row["stopped"] or not row["enabled"]:
+        if kind == "runtime.attempt.cancelled" or not row["enabled"]:
             return False
         if update:
             data = event["payload"]
@@ -176,21 +216,6 @@ def collect(db, event):
         return True
 
 
-async def cancel_stopped(db, runtime):
-    # v0.10.0 cancels a whole routed session. NEXT therefore keeps subsequent
-    # work for this issue in SQLite until the previous turn has terminated.
-    stopped = db.execute("""
-        SELECT request, 'agent/liaison/linear-' || org || '-' || issue AS session
-        FROM work_items JOIN installation
-        WHERE stopped=1 AND event IS NOT NULL AND finished=0
-    """).fetchall()
-    for row in stopped:
-        await runtime.publish(
-            "linear.stop", {}, session_id=row["session"], delivery="cancel"
-        )
-        db.execute("UPDATE inbox SET finished=1 WHERE request=?", (row["request"],))
-
-
 async def bridge(root, db, runtime, sock):
     # Recover an ambiguous publish before replaying its completion. Block the
     # stream during subsequent publishes until we know the durable event ID.
@@ -198,7 +223,7 @@ async def bridge(root, db, runtime, sock):
 
     async def drain():
         async with lock:
-            await cancel_stopped(db, runtime)
+            await cancellation.drain(db, runtime, root)
             while row := db.execute(NEXT).fetchone():
                 # Only request a transition when this turn is runnable. The
                 # receiver verifies delegation and holds the app credentials.

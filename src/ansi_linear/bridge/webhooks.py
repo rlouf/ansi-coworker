@@ -5,11 +5,12 @@ import hmac
 import json
 import re
 import time
+from datetime import datetime
 
 from aiohttp import web
 
 from . import github, projects, workflow
-from .state import disable, enqueue, transaction
+from .state import disable, enqueue, retire, transaction
 
 
 def signed_json(raw, signature, secret, prefix=""):
@@ -45,50 +46,99 @@ def obj(value):
     return value
 
 
+def timestamp(value):
+    if not value:
+        return None
+    try:
+        date = datetime.fromisoformat(value)
+        if date.tzinfo:
+            return date.timestamp()
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise web.HTTPBadRequest()
+
+
+def new_control(db, event):
+    # Linear can retry with a new delivery header and webhook timestamp.
+    # Keep a fingerprint of the signed control, never a copy of the issue.
+    body = dict(event)
+    if body.get("createdAt") or obj(body.get("data") or {}).get("updatedAt"):
+        body.pop("webhookTimestamp", None)
+        body.pop("webhookId", None)
+    key = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    return db.execute(
+        "INSERT OR IGNORE INTO deliveries VALUES(?)", ("control:" + key,)
+    ).rowcount
+
+
+def issue_control(db, app, event):
+    action = event.get("action")
+    issue = obj(event.get("data"))
+    old = obj(event.get("updatedFrom") or {})
+    moved = issue.get("teamId") != app["team"]
+    if moved and old.get("teamId") != app["team"]:
+        return
+    closed = (
+        moved
+        or action == "remove"
+        or issue.get("trashed")
+        or issue.get("completedAt")
+        or issue.get("canceledAt")
+        or issue.get("archivedAt")
+        or obj(issue.get("state") or {}).get("type")
+        in ("completed", "canceled", "duplicate")
+    )
+    removed = (
+        action == "update"
+        and old.get("delegateId") == app["app"]
+        and issue.get("delegateId") != app["app"]
+    )
+    if not (closed or removed) or not new_control(db, event):
+        return
+    cutoff = timestamp(issue.get("updatedAt") or event.get("createdAt"))
+    # A delayed control for an old handoff must not stop a newer session.
+    rows = db.execute(
+        """SELECT t.thread,d.actor,d.generation FROM threads t
+        LEFT JOIN thread_origins o USING(thread) LEFT JOIN delegations d USING(thread)
+        WHERE t.issue=? AND (? IS NULL OR o.created IS NULL OR o.created<=?)""",
+        (identifier(issue.get("id")), cutoff, cutoff),
+    ).fetchall()
+    for row in rows:
+        if closed or row["generation"]:
+            retire(db, row["thread"])
+        elif row["actor"]:
+            # A pending lookup can no longer bind the stale delegation.
+            db.execute("DELETE FROM delegations WHERE thread=?", (row["thread"],))
+
+
 def accept(db, config, delivery, event):
     with transaction(db):
-        app = db.execute(
-            "SELECT * FROM installation WHERE access IS NOT NULL"
-        ).fetchone()
+        app = db.execute("SELECT * FROM installation").fetchone()
         if not app or event.get("organizationId") != app["org"]:
             raise web.HTTPForbidden()
         kind, action = event.get("type"), event.get("action")
+        if not app["access"] and kind not in ("OAuthApp", "PermissionChange"):
+            raise web.HTTPForbidden()
         if kind == "Issue":
-            issue = obj(event.get("data"))
-            if issue.get("teamId") == app["team"] and (
-                action == "remove"
-                or issue.get("completedAt")
-                or issue.get("canceledAt")
-                or issue.get("archivedAt")
-                or obj(issue.get("state") or {}).get("type")
-                in ("completed", "canceled", "duplicate")
-            ):
-                db.execute(
-                    "UPDATE threads SET stopped=1 WHERE issue=?",
-                    (identifier(issue.get("id")),),
-                )
-            elif (
-                issue.get("teamId") == app["team"]
-                and action == "update"
-                and obj(event.get("updatedFrom") or {}).get("delegateId") == app["app"]
-                and "delegateId" in issue
-                and issue["delegateId"] != app["app"]
-            ):
-                workflow.revoke(db, identifier(issue.get("id")))
+            issue_control(db, app, event)
             return
         if kind not in ("OAuthApp", "PermissionChange", "AgentSessionEvent"):
             return
         if event.get("oauthClientId") != app["client"]:
             raise web.HTTPForbidden()
         if kind == "OAuthApp":
-            if action == "revoked":
+            if action == "revoked" and new_control(db, event):
                 disable(db)
             return
         if event.get("appUserId") != app["app"]:
             raise web.HTTPForbidden()
         if kind == "PermissionChange":
             removed = event.get("removedTeamIds")
-            if isinstance(removed, list) and app["team"] in removed:
+            if (
+                isinstance(removed, list)
+                and app["team"] in removed
+                and new_control(db, event)
+            ):
                 disable(db)
             return
         if action not in ("created", "prompted"):
@@ -124,15 +174,15 @@ def record(db, config, app, event):
         stop = False
     else:
         prompt = obj(event.get("agentActivity"))
-        content = obj(prompt.get("content"))
-        if content.get("type") != "prompt":
-            return
         if prompt.get("agentSessionId") != thread:
             raise web.HTTPForbidden()
+        stop = prompt.get("signal") == "stop"
+        content = obj(prompt.get("content") or {})
+        if content.get("type") != "prompt" and not (stop and not content):
+            return
         actor = prompt.get("userId")
         activity = identifier(prompt.get("id"))
         body = content.get("body") or prompt.get("body")
-        stop = prompt.get("signal") == "stop"
     if actor == app["app"]:
         return
     if not isinstance(actor, str) or actor not in config.actors:
@@ -146,7 +196,7 @@ def record(db, config, app, event):
     if row["stopped"]:
         return
     if stop:
-        db.execute("UPDATE threads SET stopped=1 WHERE thread=?", (thread,))
+        retire(db, thread, actor=actor, activity=activity)
         return
     if not isinstance(body, str) or not body.strip():
         raise web.HTTPBadRequest()
@@ -167,6 +217,8 @@ def record(db, config, app, event):
         return
     projects.receive(db, config, key, thread, actor, body, created)
     if created:
+        if (when := timestamp(session.get("createdAt"))) is not None:
+            db.execute("INSERT INTO thread_origins VALUES(?,?)", (thread, when))
         workflow.candidate(db, event, thread, actor, app["app"])
         db.execute("UPDATE threads SET started=1 WHERE thread=?", (thread,))
         enqueue(db, key, "thought", "I’ll review the request and reply here.")

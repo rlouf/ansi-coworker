@@ -119,22 +119,6 @@ def candidate(db, event, thread, actor, app):
     )
 
 
-def revoke(db, issue):
-    """Stop confirmed work and withdraw pending checks in the webhook transaction."""
-    db.execute(
-        """UPDATE threads SET stopped=1 WHERE issue=? AND thread IN
-        (SELECT thread FROM delegations WHERE generation IS NOT NULL)""",
-        (issue,),
-    )
-    # A lookup already in flight may still return the old delegate. Leave
-    # unconfirmed sessions available for advice but unable to bind that grant.
-    db.execute(
-        """DELETE FROM delegations WHERE generation IS NULL AND thread IN
-        (SELECT thread FROM threads WHERE issue=?)""",
-        (issue,),
-    )
-
-
 def generation(session, row):
     """Require one recent handoff by this human to this app, then pin its ID."""
     if (
@@ -159,6 +143,7 @@ def generation(session, row):
         or issue["completedAt"]
         or issue["canceledAt"]
         or issue["trashed"]
+        or issue["state"]["type"] in ("canceled", "completed", "duplicate")
     ):
         return None
     changes = [
@@ -182,6 +167,42 @@ def generation(session, row):
     if not 0 <= age(latest) <= 5 or any(age(change) <= 5 for change in changes[1:]):
         return None
     return latest["id"]
+
+
+async def permits_delivery(linear, job):
+    """Revalidate a bound handoff even if this result has no board transition."""
+    db = linear.db
+    row = db.execute(
+        """SELECT i.thread, i.issue, d.actor, d.generation, team, app
+        FROM work_items i JOIN delegations d USING(thread) JOIN installation
+        WHERE i.request=? AND i.stopped=0 AND d.generation IS NOT NULL""",
+        (job["request"],),
+    ).fetchone()
+    if not row:
+        # Mentions and host-authored Stop receipts have no delegation.
+        # All deliveries check local permissions again at the actual write.
+        return True
+    if row["actor"] in linear.config.actors and row["team"] == linear.config.team:
+        token = await linear.access()
+        if not db.execute(
+            "SELECT 1 FROM work_items WHERE request=? AND stopped=0", (job["request"],)
+        ).fetchone():
+            return False
+        try:
+            data = await linear.graphql(token, CURRENT, thread=row["thread"])
+            if generation(data["agentSession"], row) == row["generation"]:
+                return True
+        except Failure as err:
+            if err.status == 401:
+                db.execute("UPDATE installation SET expires=0 WHERE access=?", (token,))
+            if err.status not in (403, 404):
+                raise
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            LOG.warning("Unexpected Linear delegation data. Withholding delivery.")
+            raise Failure() from None
+    with state.transaction(db):
+        state.retire(db, row["thread"])
+    return False
 
 
 def changes(board, issue, action):
@@ -237,14 +258,15 @@ async def execute(linear, job):
     if not row:
         return False
     token = await linear.access()
+    if not active(linear, key):
+        return False
     result = await linear.graphql(token, CURRENT, thread=row["thread"])
     session = result["agentSession"]
     grant = generation(session, row)
     if row["generation"] and grant != row["generation"]:
         # A previous handoff cannot speak on behalf of its replacement.
-        linear.db.execute(
-            "UPDATE threads SET stopped=1 WHERE thread=?", (row["thread"],)
-        )
+        with state.transaction(linear.db):
+            state.retire(linear.db, row["thread"])
         return False
     if not grant:
         return False
@@ -262,6 +284,7 @@ async def execute(linear, job):
         if not bound.rowcount:
             return False
     if patch:
+        state.begin_write(linear.db, job, "board update")
         result = await linear.graphql(token, UPDATE, id=row["issue"], input=patch)
         update = result.get("issueUpdate") or {}
         if (
@@ -269,6 +292,7 @@ async def execute(linear, job):
             or (update.get("issue") or {}).get("id") != row["issue"]
         ):
             raise Failure()
+    state.finish_write(linear.db, job)
     if "addedLabelIds" in patch or (
         action in ("board.ready", "board.resumed") and row["owned_label"]
     ):

@@ -44,6 +44,13 @@ CREATE TABLE IF NOT EXISTS questions (
     request TEXT PRIMARY KEY REFERENCES inbox, handle TEXT NOT NULL UNIQUE,
     reply TEXT UNIQUE REFERENCES inbox
 );
+-- A turn can still own a native wait after its model attempt has finished.
+CREATE TABLE IF NOT EXISTS executions (
+    request TEXT PRIMARY KEY REFERENCES inbox, run TEXT, waiting INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS thread_origins (
+    thread TEXT PRIMARY KEY REFERENCES threads, created REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS github_watches (
     id INTEGER PRIMARY KEY, repo TEXT NOT NULL COLLATE NOCASE, number INTEGER NOT NULL,
     thread TEXT NOT NULL REFERENCES threads, actor TEXT NOT NULL, since INTEGER NOT NULL,
@@ -68,6 +75,18 @@ CREATE TABLE IF NOT EXISTS outbox (
     kind TEXT NOT NULL, body TEXT NOT NULL, remote TEXT,
     tries INTEGER DEFAULT 0, due REAL NOT NULL, sent REAL,
     UNIQUE(request, kind)
+);
+CREATE TABLE IF NOT EXISTS pending_writes (
+    id TEXT PRIMARY KEY REFERENCES outbox, effect TEXT NOT NULL, started REAL NOT NULL
+);
+-- The only permitted post to a stopped thread is its one host-authored
+-- receipt. Wait for the listener to finish the cancellation first.
+CREATE VIEW IF NOT EXISTS deliverable AS
+SELECT i.* FROM work_items i WHERE i.stopped=0 OR (
+    i.mode='stop' AND NOT EXISTS (
+        SELECT 1 FROM executions e JOIN inbox b USING(request)
+        WHERE b.thread=i.thread
+    )
 );
 CREATE TABLE IF NOT EXISTS project_drafts (
     request TEXT PRIMARY KEY REFERENCES inbox,
@@ -108,6 +127,15 @@ def connect(root):
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
     db.executescript(SCHEMA)
+    # Adopt active turns and parked waits once. Repeating this on startup
+    # would resurrect old waits after their cancellation had been confirmed.
+    with transaction(db):
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            db.execute("""INSERT OR IGNORE INTO executions(request,waiting)
+                SELECT i.request, i.finished FROM inbox i LEFT JOIN questions q USING(request)
+                WHERE i.event IS NOT NULL AND (i.finished=0 OR
+                    (q.handle IS NOT NULL AND q.reply IS NULL))""")
+            db.execute("PRAGMA user_version=1")
     return db
 
 
@@ -121,8 +149,63 @@ def transaction(db):
 def disable(db):
     db.execute("DELETE FROM workflow")
     db.execute("UPDATE installation SET access=NULL, refresh=NULL, expires=NULL")
-    db.execute("UPDATE threads SET stopped=1")
+    for row in db.execute(
+        """SELECT thread FROM threads WHERE stopped=0
+        UNION SELECT thread FROM inbox WHERE mode='stop'"""
+    ).fetchall():
+        retire(db, row["thread"])
     db.execute("DELETE FROM authorization")
+
+
+def retire(db, thread, *, actor=None, activity=None):
+    """Revoke this thread permanently, in the same transaction as the control."""
+    if actor is None:
+        # A later closure, removal or revocation also withdraws an unsent receipt.
+        db.execute(
+            "UPDATE inbox SET mode='withdrawn' WHERE thread=? AND mode='stop'",
+            (thread,),
+        )
+    if not db.execute(
+        "UPDATE threads SET stopped=1 WHERE thread=? AND stopped=0", (thread,)
+    ).rowcount:
+        return
+    db.execute("DELETE FROM github_watches WHERE thread=?", (thread,))
+    db.execute(
+        """UPDATE project_drafts SET status='cancelled'
+        WHERE status IN ('eligible','pending','approved')
+        AND request IN (SELECT request FROM inbox WHERE thread=?)""",
+        (thread,),
+    )
+    if actor is None:
+        return
+    request = "stop:" + thread
+    db.execute(
+        """INSERT INTO inbox(request,thread,actor,mode,body,activity,received,finished)
+        VALUES(?,?,?,'stop','',?,?,1)""",
+        (request, thread, actor, activity, time.time()),
+    )
+    body = (
+        "I’ve stopped work in this thread. Pending replies and changes were canceled."
+    )
+    for (effect,) in db.execute(
+        """SELECT DISTINCT effect FROM pending_writes JOIN outbox USING(id)
+        JOIN inbox USING(request) WHERE thread=?""",
+        (thread,),
+    ):
+        body += f" A {effect} request was already sent and may have taken effect. Check Linear for its outcome."
+    enqueue(db, request, "response", body)
+
+
+def begin_write(db, job, effect):
+    """Keep evidence across timeouts and crashes until the remote outcome is known."""
+    db.execute(
+        "INSERT OR IGNORE INTO pending_writes VALUES(?,?,?)",
+        (job["id"], effect, time.time()),
+    )
+
+
+def finish_write(db, job):
+    db.execute("DELETE FROM pending_writes WHERE id=?", (job["id"],))
 
 
 def enqueue(db, request, kind, body):

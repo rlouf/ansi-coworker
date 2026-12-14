@@ -392,10 +392,35 @@ ansi runtime serve
    By default, both threads receive advice only. After enabling the workflow
    below, only the verified delegation can change the board. The live agent
    can answer a delegated question but cannot implement code changes yet.
-4. Stop a running session and check that another thread still answers.
-   Stop suppresses queued posts and further prompts in the stopped thread.
-   Start a fresh mention to resume. A request already in flight to Linear
-   cannot be recalled.
+4. Choose **Stop** in one running session. Check that you receive one
+   confirmation and that the other thread still answers.
+
+## Stop a thread or revoke access
+
+Use the **Stop** button in the Linear agent session. Typing “stop” in a
+comment sends ordinary text. The receiver checks the signed
+[Stop signal](https://linear.app/developers/agent-signals) and sender
+before interpreting any text or project approval. No model turn is needed.
+
+| What you do | What stops |
+| --- | --- |
+| Choose **Stop** | That conversation, including its unanswered question, queued changes, pending project approval and linked PR watches. Start a fresh mention for a new question. |
+| Remove ansi as delegate | Work tied to the verified handoff. Independent mentions can continue. Delegate again to start fresh work. |
+| Complete, cancel, archive or remove the issue, or move it out of the team | Every affected conversation on that issue. Other issues continue. |
+| Remove the app’s team access or revoke the app | All work for this installation, including reads and unsent confirmations. Restore access, authorize the app again and reapply any workflow mapping you want to use. Old threads stay stopped. |
+
+The receiver immediately blocks further reads and queued writes for the
+affected work. Stop itself leaves the board as you set it. Once the listener
+has canceled the work, the receiver sends one confirmation if it still has
+access. It flags any request already sent to Linear whose outcome is
+uncertain. Check the issue or project list before retrying. Removing access
+or closing an issue is silent.
+
+With the runtime offline, cancellation of a running turn or saved wait
+finishes when you restart it with the same state directory. If a separate
+conversation on the same issue is running, ansi lets that turn finish
+before clearing the stopped thread’s wait. Later replies to the stopped
+thread cannot resume it.
 
 ## Enable delegated board updates
 
@@ -440,7 +465,8 @@ Upgrade the receiver, listener, agent and event schemas together.
 ### How the receiver checks delegation
 
 The [host check](../src/ansi_linear/bridge/workflow.py) runs on a queued
-turn and again before a result changes the board. It reads the session,
+turn and again before each delegated board update, activity or project
+creation. It reads the session,
 current delegate and recent issue history using the installed app. A human
 comment, source comment, external source metadata or prior mention context
 keeps the session in advice mode. The creator must be a human in

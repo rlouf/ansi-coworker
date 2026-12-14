@@ -137,6 +137,8 @@ def finish(db, row, url=None):
             "I couldn’t verify project creation. Check Linear before trying again.",
         )
     with state.transaction(db):
+        if url:
+            state.finish_write(db, row)
         db.execute(
             "UPDATE project_drafts SET status=?,url=? WHERE decision=?",
             ("created" if url else "failed", url, row["request"]),
@@ -183,6 +185,7 @@ async def execute(linear, row):
         linear.db.execute(
             "UPDATE project_drafts SET status='creating' WHERE id=?", (draft["id"],)
         )
+        state.begin_write(linear.db, row, "project creation")
         data = await linear.graphql(
             token,
             CREATE,

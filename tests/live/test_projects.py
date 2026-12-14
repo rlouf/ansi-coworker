@@ -133,6 +133,7 @@ class ProjectTest(Example):
         stop["agentActivity"]["signal"] = "stop"
         webhooks.accept(self.db, self.config, "halt", stop)
         await self.start_receiver()
+        self.assertIn("stopped", (await self.activity("response"))[0])
         await self.deliver(event("next"))
         await self.activity("thought", "next")
         self.assertFalse(self.project_inputs)
@@ -141,6 +142,30 @@ class ProjectTest(Example):
                 "SELECT remote FROM outbox WHERE kind='project.create'"
             ).fetchone()[0]
         )
+
+    async def test_stop_reports_an_inflight_creation_and_prevents_retries(self):
+        create, _ = await self.draft()
+
+        async def halt():
+            data = reply("", "stop-during-create")
+            data["agentActivity"]["signal"] = "stop"
+            await self.deliver(data)
+
+        self.on_create = halt
+        self.lose_create_response = True
+        await self.deliver(reply(create))
+        body, _, _ = await self.activity("response")
+        self.assertIn("stopped", body)
+        self.assertIn("project creation request was already sent", body)
+        self.assertIn("may have taken effect", body)
+        await self.client.close()
+        self.db.execute("UPDATE outbox SET due=0")
+        await self.start_receiver()
+        await self.deliver(event("other"))
+        await self.activity("thought", "other")
+        self.assertFalse(self.lookups)
+        self.assertEqual(len(self.project_inputs), 1)
+        self.assertEqual(len(self.projects), 1)
 
     async def test_creator_access_rechecked_before_writing(self):
         create, _ = await self.draft()

@@ -185,7 +185,13 @@ class ReceiverTest(Example):
         await self.deliver(data)
         await self.deliver(event(prompt="late"))
         self.assertFalse(self.db.execute(listener.NEXT).fetchone())
-        self.assertEqual(self.db.execute("SELECT count(*) FROM inbox").fetchone()[0], 1)
+        self.assertIn("stopped", (await self.activity("response"))[0])
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM inbox WHERE mode!='stop'").fetchone()[
+                0
+            ],
+            1,
+        )
         await self.deliver(event("second"))
         await self.activity("thought", "second")
         await self.deliver(

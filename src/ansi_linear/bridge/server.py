@@ -18,11 +18,11 @@ logger = logging.getLogger(__name__)
 # A failing receipt must not block other sessions. Keep answers behind their
 # thread's receipt even when the answer finishes before the HTTP request.
 PENDING = """
-SELECT o.*, i.thread FROM outbox o JOIN work_items i USING(request) JOIN installation
-WHERE o.remote IS NULL AND i.stopped=0 AND access IS NOT NULL
+SELECT o.*, i.thread, i.mode FROM outbox o JOIN deliverable i USING(request) JOIN installation
+WHERE o.remote IS NULL AND access IS NOT NULL
 AND (o.kind='thought' OR NOT EXISTS (
-    SELECT 1 FROM outbox prev JOIN work_items p USING(request)
-    WHERE p.thread=i.thread AND p.stopped=0 AND prev.remote IS NULL
+    SELECT 1 FROM outbox prev JOIN deliverable p USING(request)
+    WHERE p.thread=i.thread AND prev.remote IS NULL
     AND (prev.kind='thought' OR prev.rowid<o.rowid)))
 ORDER BY o.due>?, o.kind!='thought', o.due, o.rowid LIMIT 1
 """
@@ -42,6 +42,9 @@ async def dispatch(linear, sock, root):
                     await workflow.dispatch(linear, row)
                     state.wake(root, "listener")
                     continue
+                if not await workflow.permits_delivery(linear, row):
+                    state.wake(root, "listener")
+                    continue
                 if project:
                     await projects.execute(linear, row)
                     continue
@@ -52,6 +55,16 @@ async def dispatch(linear, sock, root):
                 )
                 remote = await linear.send(row, **signal)
             except Failure as err:
+                if not db.execute(
+                    "SELECT 1 FROM deliverable WHERE request=?", (row["request"],)
+                ).fetchone():
+                    continue
+                if row["mode"] == "stop" and err.status in (400, 403, 404):
+                    db.execute(
+                        "UPDATE inbox SET mode='withdrawn' WHERE request=?",
+                        (row["request"],),
+                    )
+                    continue
                 if project:
                     if err.status in (400, 403, 404) or row["tries"] >= 3:
                         projects.finish(db, row)
@@ -99,7 +112,7 @@ def application(root, db, config):
                     config = replace(config, github=await config.github.connected(http))
                 github.reconcile(db, config)
                 state.wake(root, "listener")
-                linear = Linear(db, config, http)
+                linear = Linear(db, config, http, root=root)
                 writer = asyncio.create_task(dispatch(linear, sock, root))
                 try:
                     yield
@@ -189,6 +202,7 @@ def run(args):
             with state.channel(root, "writer"):
                 try:
                     asyncio.run(uninstall(db, config))
+                    state.wake(root, "listener")
                 except Failure:
                     raise ValueError(
                         "revocation failed. Check the installation in Linear."

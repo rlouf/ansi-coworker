@@ -12,7 +12,7 @@ from urllib.parse import urlencode, urlsplit
 from aiohttp import ClientError
 
 from .github import GitHub
-from .state import disable, transaction
+from .state import begin_write, disable, finish_write, transaction, wake
 
 API = "https://api.linear.app"
 SCOPES = "read,write,app:assignable,app:mentionable"
@@ -118,10 +118,11 @@ class Failure(Exception):
 
 
 class Linear:
-    def __init__(self, db, config, http):
+    def __init__(self, db, config, http, root=None):
         self.db = db
         self.config = config
         self.http = http
+        self.root = root
         self.lock = asyncio.Lock()
 
     async def post(self, path, **options):
@@ -195,7 +196,8 @@ class Linear:
         async with self.lock:
             with transaction(self.db):
                 row = self.db.execute(
-                    "DELETE FROM authorization WHERE state=? AND expires>? RETURNING verifier",
+                    """UPDATE authorization SET expires=0
+                    WHERE state=? AND expires>? RETURNING verifier""",
                     (state, time.time()),
                 ).fetchone()
             if not row or not code:
@@ -206,6 +208,12 @@ class Linear:
                 redirect_uri=self.config.redirect,
                 code_verifier=row[0],
             )
+            # A revocation or a newer authorization can invalidate the callback
+            # during either network round trip. The consumed nonce is single use.
+            if not self.db.execute(
+                "SELECT 1 FROM authorization WHERE state=?", (state,)
+            ).fetchone():
+                raise Failure()
             result = await self.graphql(tokens[0], IDENTITY, team=self.config.team)
             viewer = result.get("viewer") or {}
             org = (viewer.get("organization") or {}).get("id")
@@ -214,6 +222,10 @@ class Linear:
             if not org or not app or team != self.config.team:
                 raise Failure()
             with transaction(self.db):
+                if not self.db.execute(
+                    "DELETE FROM authorization WHERE state=?", (state,)
+                ).rowcount:
+                    raise Failure()
                 previous = self.db.execute(
                     "SELECT org,app FROM installation"
                 ).fetchone()
@@ -242,6 +254,8 @@ class Linear:
                 if err.status in (400, 401):
                     with transaction(self.db):
                         disable(self.db)
+                    if self.root is not None:
+                        wake(self.root, "listener")
                 raise
             # A revocation webhook can arrive while awaiting the token endpoint.
             updated = self.db.execute(
@@ -255,10 +269,17 @@ class Linear:
 
     async def send(self, row, **signal):
         access = await self.access()
-        if not self.db.execute(
-            "SELECT 1 FROM work_items WHERE request=? AND stopped=0", (row["request"],)
-        ).fetchone():
+        target = self.db.execute(
+            """SELECT i.actor,i.mode FROM deliverable i JOIN installation
+            WHERE i.request=? AND i.thread=? AND access=?""",
+            (row["request"], row["thread"], access),
+        ).fetchone()
+        if not target:
             raise Failure()
+        if target["mode"] == "stop" and target["actor"] not in self.config.actors:
+            raise Failure(403)
+        if target["mode"] != "stop":
+            begin_write(self.db, row, "Linear activity")
         try:
             data = await self.graphql(
                 access,
@@ -286,6 +307,7 @@ class Linear:
         activity = result["agentActivity"].get("id")
         if not isinstance(activity, str) or not activity:
             raise Failure()
+        finish_write(self.db, row)
         return activity
 
     async def uninstall(self):

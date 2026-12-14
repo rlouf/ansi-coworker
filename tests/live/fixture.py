@@ -90,6 +90,7 @@ class Example(unittest.IsolatedAsyncioTestCase):
         self.projects = {}
         self.lookups = []
         self.lose_create_response = False
+        self.on_create = None
         self.deny_create = False
         self.team = "team"
         self.org = "org"
@@ -171,6 +172,8 @@ class Example(unittest.IsolatedAsyncioTestCase):
                 "url": "https://linear.app/example/project/exports-abcdef123456",
             }
             self.projects[values["id"]] = project
+            if self.on_create:
+                await self.on_create()
             if self.lose_create_response:
                 raise web.HTTPServiceUnavailable()
             return web.json_response(
