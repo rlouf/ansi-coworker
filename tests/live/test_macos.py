@@ -125,7 +125,7 @@ finally:
         ):
             owner = managed.Services(self.target)
             owner.launch("tunnel", [sys.executable, "-c", "pass"], {}, self.home)
-            self.assertEqual(owner.children["tunnel"].wait(timeout=5), 0)
+            self.assertEqual(owner.children["tunnel"].process.wait(timeout=5), 0)
             self.assertFalse(owner.running("tunnel"))
             owner.rollback()
             self.assertFalse(list(self.target.state.glob(".ctl-*")))
