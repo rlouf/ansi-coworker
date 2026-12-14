@@ -557,7 +557,7 @@ def run(args, checkout):
     if guided:
         from .prerequisites import prepare_tools
 
-        installation.paths()
+        installation.paths(confirm_profile=confirm)
         prepare_tools(installation)
     if not installation.check(model=not guided):
         ui.note("See docs/setup.md for fixes. Run make demo for the offline example.")

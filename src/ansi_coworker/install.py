@@ -16,16 +16,53 @@ LISTENER = "liaison-listener"
 SAMPLE = ("TASK.md", "packlist.py", "test_packlist.py")
 
 
-def private_file(path):
-    if path.exists() or path.is_symlink():
+def private_file(path, *, confirm_permissions=None):
+    try:
         info = path.lstat()
+    except FileNotFoundError:
+        return
+    require(
+        not stat.S_ISLNK(info.st_mode),
+        f"{path} is a symbolic link. Use a private regular file with mode 0600.",
+    )
+    require(stat.S_ISREG(info.st_mode), f"{path} must be a regular file.")
+    require(
+        info.st_uid == os.getuid(),
+        f"{path} belongs to another user. Use a file owned by your account.",
+    )
+    require(
+        info.st_nlink == 1,
+        f"{path} has multiple hard links. Use a separate private file.",
+    )
+    mode = stat.S_IMODE(info.st_mode)
+    if mode == 0o600:
+        return
+    message = f"{path} has mode {mode:04o}."
+    if confirm_permissions is None or mode & 0o600 != 0o600:
+        raise ValueError(f"{message} Use 0600 (owner read/write only).")
+
+    # Pin the original file while the user decides. Never chmod a replacement
+    # or a file that acquired another link during the prompt.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
         require(
-            stat.S_ISREG(info.st_mode)
-            and info.st_uid == os.getuid()
-            and info.st_nlink == 1
-            and stat.S_IMODE(info.st_mode) == 0o600,
-            f"Use a regular file owned by you with mode 0600 and no links for {path.name}.",
+            confirm_permissions(
+                f"{message} Restrict it to 0600 (owner read/write only)?"
+            ),
+            "Permissions unchanged. Check ~/.ansi/models.toml and repeat setup.",
         )
+        current = os.fstat(fd)
+        require(
+            os.path.samestat(info, current)
+            and os.path.samestat(current, path.lstat())
+            and current.st_uid == os.getuid()
+            and current.st_nlink == 1
+            and current.st_ctime_ns == info.st_ctime_ns,
+            "The model profile changed. Check ~/.ansi/models.toml and repeat setup.",
+        )
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
 
 
 def child_env():
@@ -92,7 +129,7 @@ class Installation:
         else:
             self.journal = self.journal_dir / "ansi.sqlite"
 
-    def paths(self, *, stopping=False):
+    def paths(self, *, stopping=False, confirm_profile=None):
         require(os.getuid() != 0, "Run setup as a dedicated non-root user.")
         for key, path in (
             ("ANSI_LINEAR_STATE_DIR", self.state),
@@ -129,7 +166,7 @@ class Installation:
                 host.storage(directory)
             else:
                 host.space(next(p for p in directory.parents if p.exists()))
-        for path in (self.receiver, self.draft, self.profile, self.runtime):
+        for path in (self.receiver, self.draft, self.runtime):
             private_file(path)
         require(
             not (self.state / "RESTORE_PENDING").exists(),
@@ -143,6 +180,7 @@ class Installation:
             not (self.state / "bridge.sqlite").is_symlink(),
             "Use the original receiver database.",
         )
+        private_file(self.profile, confirm_permissions=confirm_profile)
 
     def inspect(self):
         require(

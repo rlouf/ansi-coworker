@@ -15,7 +15,7 @@ from ansi_coworker import bootstrap, host, managed, wizard
 from ansi_coworker.__main__ import main
 from ansi_coworker.bridge import state
 from ansi_coworker.bridge.linear import Config, Failure, Linear
-from ansi_coworker.install import Installation
+from ansi_coworker.install import Installation, private_file
 
 ROOT = Path(__file__).resolve().parents[2]
 TEAM, OWNER, OTHER = (str(UUID(int=i)) for i in range(1, 4))
@@ -459,6 +459,70 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.hidden, 0)
         self.assertFalse(self.target.state.exists())
         self.assertIn("make demo", self.cli("setup", *self.args, status=1))
+
+    def test_only_guided_setup_can_tighten_model_permissions_with_consent(self):
+        profile = self.target.profile
+        profile.parent.mkdir(mode=0o700)
+        profile.write_text(f"# {SECRET}\n[[models]]\nname='existing'\n")
+        profile.chmod(0o644)
+        before = profile.read_bytes(), profile.stat().st_ino
+        for options in (("--check",), self.args, (*self.args, "--apply")):
+            output = self.cli("setup", *options, status=1)
+            self.assertIn("models.toml has mode 0644", output)
+            self.assertIn("0600", output)
+        self.assertIn(
+            "Permissions unchanged", self.cli("setup", answers=[""], status=2)
+        )
+        self.assertEqual(profile.stat().st_mode & 0o777, 0o644)
+        with (
+            patch("ansi_coworker.prerequisites.prepare_tools"),
+            patch("ansi_coworker.guided.setup") as setup,
+        ):
+            self.cli("setup", answers=["y"])
+            setup.assert_called_once()
+            self.cli("setup", answers=[])
+        self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(before, (profile.read_bytes(), profile.stat().st_ino))
+
+    def test_model_permissions_never_follow_links_or_change_foreign_files(self):
+        profile = self.target.profile
+        profile.parent.mkdir(mode=0o700)
+        self.file.chmod(0o644)
+        profile.symlink_to(self.file)
+        self.assertIn("symbolic link", self.cli("setup", answers=[], status=2))
+        profile.unlink()
+        profile.hardlink_to(self.file)
+        self.assertIn("hard links", self.cli("setup", answers=[], status=2))
+        profile.unlink()
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o644)
+        profile.write_text(SECRET)
+        profile.chmod(0o644)
+        with (
+            patch("os.getuid", return_value=os.getuid() + 1),
+            self.assertRaisesRegex(ValueError, "another user"),
+        ):
+            private_file(
+                profile, confirm_permissions=lambda _: self.fail("unexpected prompt")
+            )
+        self.assertEqual(profile.stat().st_mode & 0o777, 0o644)
+
+    def test_model_replaced_during_prompt_is_left_alone(self):
+        profile = self.target.profile
+        profile.parent.mkdir(mode=0o700)
+        profile.write_text(SECRET)
+        profile.chmod(0o644)
+        self.file.chmod(0o644)
+        original = self.home / "original"
+
+        def replace(_):
+            profile.rename(original)
+            profile.symlink_to(self.file)
+            return True
+
+        with self.assertRaisesRegex(ValueError, "profile changed"):
+            self.target.paths(confirm_profile=replace)
+        for path in (original, self.file):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o644)
 
     def test_private_paths_and_conflicting_listeners(self):
         directory = self.target.state
