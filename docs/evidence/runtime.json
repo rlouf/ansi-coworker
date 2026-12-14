@@ -1,8 +1,8 @@
 {
   "profile": "runtime",
-  "started_utc": "2026-12-14T11:49:31.763+00:00",
-  "tests": 44,
-  "elapsed_ms": 92422.36,
+  "started_utc": "2026-12-14T13:21:14.707+00:00",
+  "tests": 45,
+  "elapsed_ms": 103476.22,
   "restart_journal": [
     "linear.request",
     "runtime.attempt.completed",
@@ -19,8 +19,61 @@
     "runtime.attempt.completed",
     "liaison.update"
   ],
+  "stopped_wait": {
+    "pending": 0,
+    "unresolved": 0,
+    "requests": [
+      {
+        "thread": 1,
+        "deliveries": 1,
+        "resumed": false,
+        "activities": [
+          {
+            "kind": "thought",
+            "ms": 9
+          },
+          {
+            "kind": "elicitation",
+            "ms": 503
+          }
+        ]
+      },
+      {
+        "thread": 1,
+        "deliveries": 1,
+        "resumed": false,
+        "activities": [
+          {
+            "kind": "response",
+            "ms": 471
+          }
+        ]
+      }
+    ]
+  },
+  "model_outage": {
+    "pending": 0,
+    "unresolved": 0,
+    "requests": [
+      {
+        "thread": 1,
+        "deliveries": 3,
+        "resumed": false,
+        "activities": [
+          {
+            "kind": "thought",
+            "ms": 9
+          },
+          {
+            "kind": "error",
+            "ms": 28196
+          }
+        ]
+      }
+    ]
+  },
   "receiver_http": {
-    "start_utc": "2026-12-14T11:50:59.815+00:00",
+    "start_utc": "2026-12-14T13:22:52.923+00:00",
     "clock": "monotonic",
     "events": [
       {
@@ -28,35 +81,35 @@
         "event": "idle"
       },
       {
-        "at_ms": 1194.66,
+        "at_ms": 1214.03,
         "event": "webhook"
       },
       {
-        "at_ms": 1202.51,
+        "at_ms": 1220.77,
         "event": "refresh",
         "status": 200
       },
       {
-        "at_ms": 1210.13,
+        "at_ms": 1230.15,
         "event": "send",
         "status": 429
       },
       {
-        "at_ms": 1878.24,
+        "at_ms": 2180.22,
         "event": "send",
         "status": 200
       },
       {
-        "at_ms": 1887.83,
+        "at_ms": 2192.4,
         "event": "send",
         "status": 200
       },
       {
-        "at_ms": 1892.43,
+        "at_ms": 2198.58,
         "event": "idle"
       },
       {
-        "at_ms": 3035.34,
+        "at_ms": 3334.7,
         "event": "end"
       }
     ]

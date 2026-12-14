@@ -47,9 +47,10 @@ make test-setup
 make walkthrough
 ```
 
-**What you can verify locally** — The first answer leaves the board and
-Git tree untouched. The listener saves a question to the journal. Both
-processes restart before the answer arrives. You should see two files in
+**What you can verify locally** — The mention and follow-up leave the
+board and Git tree untouched. The listener saves a question to the journal.
+Both processes restart after a human edits the brief. The same decision
+arrives three times and the worker runs once. You should see two files in
 the [patch summary](../README.md#verify-a-change-locally) and `git apply --check passed`.
 Git, the signed HTTP receiver, listener, journal, isolated tests, download
 and digest check are real. The model, Linear, OAuth and file service run as
@@ -64,8 +65,9 @@ working KVM, an approved model and a stable public HTTPS hostname.
 You need a Linear workspace admin, a test team and one disposable project.
 Start from the same checkout and tool installation as above. These are
 foreground instructions. For automatic startup after logout or reboot,
-use the [systemd installation](deployment.md) instead of running a
-second copy against the same databases.
+use the [systemd installation](deployment.md) with its
+[private patch configuration](deployment.md#choose-the-workflow).
+Run only one copy against the same databases.
 
 ### Prepare the host
 
@@ -241,7 +243,8 @@ ansi-linear serve --port 8787
 ```
 
 1. Create a Todo issue in that project. Use **Add JSON export to the
-   packing list** and the brief below. Open **Assignee** and select
+   packing list** and the brief below. Assign it to yourself.
+   Open **Assignee** and select
    **ansi** as the delegate. Verify that the human stays assigned.
 
    > Add a leading `--json` flag to packlist.py. Preserve text output,

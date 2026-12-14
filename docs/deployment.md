@@ -177,8 +177,28 @@ The override leaves `/proc/sys/user` mounted read-write under
 `ProtectKernelTunables`. The unprivileged account still cannot write the
 host limit. Keep `--disable-userns` and the rest of the service protections.
 
+Install the prerequisites and check Ubuntu's namespace setting.
+
 ```sh
 sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
+sysctl -n kernel.apparmor_restrict_unprivileged_userns
+```
+
+If it prints `1`, review the [Bubblewrap profile](quickstart.md#install-the-local-tools)
+with the host administrator. On a fresh Ubuntu 24.04 host without a profile
+for `bwrap`, install the distribution's profile and load it for this boot.
+Keep the system restrictions in place.
+
+```sh
+profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+sudo install -m 0644 "$profile" /etc/apparmor.d/bwrap-userns-restrict
+sudo apparmor_parser --add /etc/apparmor.d/bwrap-userns-restrict
+```
+
+Use the test project's **Copy ID** value for `project`. Adapt the state
+and label names to your team before previewing.
+
+```sh
 deploy/stage-sample
 project=REPLACE_WITH_PROJECT_UUID
 commit=$(git rev-parse --verify HEAD)
@@ -192,13 +212,9 @@ sudo systemctl stop ansi-linear-receiver
 map_sample --dry-run
 ```
 
-If Ubuntu restricts user namespaces, review the [Bubblewrap profile](quickstart.md#install-the-local-tools)
-with the host administrator. The hosted runner loads the distribution's
-profile for one boot. Ensure the reviewed configuration persists after a
-reboot. Keep the system restrictions in place. If the probe fails, restart
-the receiver on its previous mapping while investigating.
-
-Confirm the team, project and full commit, then apply the same options.
+If the probe fails, restart the receiver on its previous mapping while
+investigating. Confirm the team, project and full commit, then apply the
+same options.
 
 ```sh
 map_sample --apply
@@ -444,7 +460,8 @@ fails, revoke in Linear directly. Remove app team access, optional GitHub
 webhooks and tokens, and dedicated model credentials. Remove the units,
 the optional `ansi-linear-runtime.service.d/packing.conf` override,
 journal namespace configuration and dedicated proxy configuration, reload
-systemd and retire DNS. Retain any required audit record securely.
+systemd and retire DNS. If the Bubblewrap profile was added solely for
+this host, retire it with the host. Retain required audit records securely.
 
 For a **disposable installation only**, verify the hostname, mount points,
 revocation and inactive units before deleting anything. Remove the paired

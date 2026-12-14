@@ -1,0 +1,68 @@
+{
+  "profile": "walkthrough",
+  "started_utc": "2026-12-14T13:20:42.750+00:00",
+  "tests": 1,
+  "elapsed_ms": 4000.33,
+  "receipts": {
+    "pending": 0,
+    "unresolved": 0,
+    "requests": [
+      {
+        "thread": 1,
+        "deliveries": 1,
+        "resumed": false,
+        "activities": [
+          {
+            "kind": "thought",
+            "ms": 16
+          },
+          {
+            "kind": "response",
+            "ms": 481
+          }
+        ]
+      },
+      {
+        "thread": 1,
+        "deliveries": 1,
+        "resumed": false,
+        "activities": [
+          {
+            "kind": "response",
+            "ms": 83
+          }
+        ]
+      },
+      {
+        "thread": 2,
+        "deliveries": 1,
+        "resumed": false,
+        "activities": [
+          {
+            "kind": "thought",
+            "ms": 15
+          },
+          {
+            "kind": "elicitation",
+            "ms": 188
+          }
+        ]
+      },
+      {
+        "thread": 2,
+        "deliveries": 2,
+        "resumed": true,
+        "activities": [
+          {
+            "kind": "thought",
+            "ms": 449
+          },
+          {
+            "kind": "response",
+            "ms": 1620
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,5 +1,8 @@
 # Verifying a reply
 
+The [release report](release.md) ties the recorded checks to their
+tested revisions and lists the remaining live checks.
+
 ## Run the regression suite
 
 Start from a Linux checkout with Git, Make, Python 3.11+ and
@@ -80,12 +83,12 @@ token refresh, a rate-limited thought, the same thought retried and one
 answer. The [draft report](evidence/drafts.json) records sandbox profile
 timing. These profiles overlap, so their counts should be read separately.
 
-In a clean checkout with only loopback networking after setup, 87 offline
-tests passed. As a negative control in a disposable copy, changing the
+The [clean checkout](release.md#observed-results) passed 92 offline tests
+and 45 runtime tests. As an earlier negative control in a disposable copy, changing the
 inbox insert in `webhooks.record` from `INSERT OR IGNORE` to `INSERT` made
 the suite fail. The [reordered prompt test](../tests/live/test_offline.py)
 received HTTP 503 on the second delivery of the same logical prompt.
-The published runtime passed 44 tests and the draft profile passed 11.
+The earlier optional draft profile passed 11 tests.
 The local host lacked KVM. On a GitHub-hosted Linux runner, the
 [guest check](evidence/vm.json) launched the mounted skill on both sides
 of the restart. The guest staged the native wait and read the matching
@@ -393,6 +396,29 @@ validate against [GitHub's schema](https://github.com/octokit/graphql-schema/blo
 The [sample workflow](../config/packing-ci.yml) passed actionlint 1.7.12.
 The installed listener and Linux sandbox ran locally. No GitHub Actions
 runner or provider webhook was involved.
+
+## Collect delivery receipts
+
+On a dedicated test installation, run `make receipts` in the reviewed
+checkout as the foreground operator with `ANSI_LINEAR_STATE_DIR` set.
+For systemd use `sudo "$admin" local receipts`. Run it before teardown.
+The [reader](../tests/live/receipts.py) takes one read-only SQLite snapshot.
+It sends no requests, changes no delivery state and prints no provider IDs
+or bodies. See a [sample report](evidence/walkthrough.json).
+
+Each entry represents one recorded Linear request in acceptance order.
+Thread numbers start at one in each report. `deliveries` counts distinct
+delivery IDs mapped to the request. Replays with the same ID do not
+increment it. `resumed` means the listener matched a native wait.
+The activities include receipts from the linked worker and final handoff.
+Times are milliseconds from local acceptance to recording each receipt.
+Queue and unresolved counts cover the whole installation and can overlap.
+
+An empty activities list can mean work is still in flight. Compare the
+snapshot with provider delivery history, visible replies and issue history.
+Only those observations can establish missing webhooks or extra visible
+writes. Inspect held effects with [the recovery guide](linear.md#recheck-one-operation).
+Keep raw diagnostics private.
 
 ## Live verification still needed
 

@@ -1,10 +1,10 @@
 {
   "profile": "offline",
-  "started_utc": "2026-12-14T11:49:18.798+00:00",
-  "tests": 87,
-  "elapsed_ms": 11837.99,
+  "started_utc": "2026-12-14T13:20:54.850+00:00",
+  "tests": 92,
+  "elapsed_ms": 19163.82,
   "receiver_http": {
-    "start_utc": "2026-12-14T11:49:25.556+00:00",
+    "start_utc": "2026-12-14T13:21:05.039+00:00",
     "clock": "simulated",
     "events": [
       {
@@ -46,7 +46,7 @@
     ]
   },
   "runtime_stopped_ms": {
-    "webhook_ack": 4.5,
-    "first_thought": 5.38
+    "webhook_ack": 8.01,
+    "first_thought": 8.45
   }
 }

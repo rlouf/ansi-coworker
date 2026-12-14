@@ -85,7 +85,8 @@ make walkthrough
 
 The [walkthrough](tests/live/walkthrough.py) verifies the answer leaves
 the board and repository alone. It restarts both processes while the
-delegation is waiting, resumes the same thread, runs the proposed tests
+delegation is waiting, preserves a human edit and replays the decision
+twice. It resumes the same thread once, runs the proposed tests
 in a sandbox and checks the downloaded patch in a disposable Git checkout.
 The final lines include
 
@@ -109,5 +110,6 @@ patch uploads require explicit setup.
 - [Inspect a failed turn](docs/linear.md#check-a-quiet-thread), [recover a reply](docs/linear.md#find-a-blocked-reply) or [stop work](docs/linear.md#stop-a-thread-or-revoke-access).
 - [Enable optional reads](docs/linear.md#choose-data-sources), [follow reviews on a linked PR](docs/linear.md#watch-a-pull-request) or [approve a new project](docs/linear.md#create-a-linear-project).
 - [Run the regression suite and see what still needs a live check](docs/verification.md).
+- [Read the release report, compatibility table and known limitations](docs/release.md).
 
 Licensed under [Apache 2.0](LICENSE).
