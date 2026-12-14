@@ -1,0 +1,12 @@
+name: github-work
+version: 1
+description: Clone from a GitHub App installation and publish a requested draft through github-work.
+mcp:
+  command: [ansi-coworker-git]
+  cwd: plugin
+  env: [ANSI_LINEAR_STATE_DIR, ANSI_LINEAR_WORKSPACE, ANSI_LINEAR_GITHUB_REPO, GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY_PATH, ANSI_GITHUB_FEEDBACK_USER]
+tools:
+  repositories: read
+  clone: read
+  upload: write
+  publish: write

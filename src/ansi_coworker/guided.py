@@ -225,7 +225,7 @@ def setup(target, args):
     if not target.github.exists() and not config.github:
         ui.section("Optional   GitHub")
         ui.note(
-            "Read one repository and optionally follow your PR comments and reviews."
+            "Connect a GitHub App to work across repositories, or enable read-only access."
         )
         if wizard.confirm("Connect GitHub now?"):
             github_setup.setup(target)

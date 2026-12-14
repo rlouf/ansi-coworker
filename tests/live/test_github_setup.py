@@ -97,7 +97,20 @@ class GitHubSetup(unittest.TestCase):
             patch("ansi_coworker.host.command", return_value={"ok": True}),
             patch(
                 "builtins.input",
-                side_effect=[REPO, "y", "y", "1", "", "y", "n", "y", "2", "y"],
+                side_effect=[
+                    "2",
+                    REPO,
+                    "y",
+                    "y",
+                    "1",
+                    "2",
+                    "",
+                    "y",
+                    "n",
+                    "y",
+                    "2",
+                    "y",
+                ],
             ),
             patch.object(wizard, "hidden", side_effect=[TOKEN, HOOK]),
         ):
@@ -115,18 +128,18 @@ class GitHubSetup(unittest.TestCase):
 
     def test_invalid_repo_cancel_and_bad_token_keep_linear_unchanged(self):
         with (
-            patch("builtins.input", return_value="../private"),
+            patch("builtins.input", side_effect=["2", "../private"]),
             self.assertRaisesRegex(ValueError, "owner/repository"),
         ):
             setup.setup(self.target)
         with (
-            patch("builtins.input", return_value=REPO),
+            patch("builtins.input", side_effect=["2", REPO]),
             patch.object(wizard, "hidden", return_value="invalid"),
             self.assertRaisesRegex(ValueError, "fine-grained"),
         ):
             setup.setup(self.target)
         with (
-            patch("builtins.input", side_effect=[REPO, "n", "n"]),
+            patch("builtins.input", side_effect=["2", REPO, "n", "n"]),
             patch.object(wizard, "hidden", return_value=TOKEN),
             patch.object(setup, "verify_account", return_value=("operator", REPO)),
             patch.object(github_host, "prepare") as prepare,

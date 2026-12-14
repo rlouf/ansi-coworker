@@ -27,20 +27,24 @@ FIELDS = {
 
 
 REPOSITORY = re.compile(r"[a-zA-Z0-9-]+/(?!\.{1,2}$)[a-zA-Z0-9_.-]+")
+INSTALLATION = re.compile(r"[a-zA-Z0-9-]+/\*")
 
 
-def repository():
-    target = os.environ.get("ANSI_LINEAR_GITHUB_REPO", "")
-    if not REPOSITORY.fullmatch(target):
-        raise Unavailable("Set ANSI_LINEAR_GITHUB_REPO to one owner/repository.")
-    return target.split("/")
+def covers(scope, repo):
+    return bool(
+        isinstance(repo, str)
+        and REPOSITORY.fullmatch(repo)
+        and scope.casefold() in (repo.casefold(), repo.split("/")[0].casefold() + "/*")
+    )
 
 
 def check_target(name, args):
-    owner, repo = repository()
+    target = os.environ.get("ANSI_LINEAR_GITHUB_REPO", "")
+    repo = f"{args.get('owner')}/{args.get('repo')}"
     if (
         name not in FIELDS
-        or (args.get("owner"), args.get("repo")) != (owner, repo)
+        or not all(isinstance(args.get(k), str) and args[k] for k in ("owner", "repo"))
+        or not covers(target, repo)
         or args.keys() - {"owner", "repo"} - FIELDS[name]
     ):
         raise Unavailable(
@@ -67,13 +71,16 @@ def check_target(name, args):
 
 
 def allowed(name, args, request):
-    if request.watched_repo and request.watched_repo != os.getenv(
-        "ANSI_LINEAR_GITHUB_REPO"
-    ):
+    target = os.getenv("ANSI_LINEAR_GITHUB_REPO", "")
+    repo = f"{args.get('owner')}/{args.get('repo')}"
+    if request.watched_repo and request.watched_repo.casefold() != repo.casefold():
         return False
     # The server also supports interactive OAuth. Never start a read under
     # a different identity when the unattended operator token is absent.
-    if not os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip():
+    if INSTALLATION.fullmatch(target):
+        if not os.getenv("GITHUB_APP_INSTALLATION_ID"):
+            return False
+    elif not os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip():
         return False
     check_target(name, args)
     return True

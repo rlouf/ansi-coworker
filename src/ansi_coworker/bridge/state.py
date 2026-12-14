@@ -90,6 +90,15 @@ CREATE TABLE IF NOT EXISTS github_feedback (
     watch INTEGER REFERENCES github_watches ON DELETE SET NULL, metadata TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS feedback_by_watch ON github_feedback(watch);
+CREATE TABLE IF NOT EXISTS repo_grants (
+    request TEXT PRIMARY KEY REFERENCES inbox, installation TEXT NOT NULL,
+    repo TEXT NOT NULL COLLATE NOCASE
+);
+CREATE TABLE IF NOT EXISTS repo_changes (
+    request TEXT PRIMARY KEY REFERENCES repo_grants, repo_id INTEGER NOT NULL,
+    base TEXT NOT NULL, parent TEXT NOT NULL, branch TEXT NOT NULL UNIQUE,
+    head TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, number INTEGER
+);
 CREATE TABLE IF NOT EXISTS outbox (
     id TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
     kind TEXT NOT NULL, body TEXT NOT NULL, remote TEXT,

@@ -9,17 +9,28 @@ import time
 from pathlib import Path
 
 from . import bootstrap, host, ui, wizard
+from .github_app import OWNER
 from .host import require
 from .install import LISTENER
 
 # Same host revision as the SDK. Releases 0.10.0 and 0.10.1 lack MCP hooks.
 REVISION = "487cfbd4ca74082a6027f1b5146d9a99099ce718"
 PLUGIN = "github-reads"
+WORK = "github-work"
 SERVER = "github-mcp-server"
 
 
-def home(target):
-    return target.data / f"github-host-{REVISION[:12]}"
+def home(target, coding=False):
+    profile = "github-app" if coding else "github-host"
+    return target.data / f"{profile}-{REVISION[:12]}"
+
+
+def manifests(target, coding):
+    plugins = target.checkout / "plugins"
+    common = {LISTENER: plugins / LISTENER}
+    if coding:
+        return {**common, PLUGIN: plugins / "app" / PLUGIN, WORK: plugins / WORK}
+    return {**common, PLUGIN: plugins / PLUGIN}
 
 
 def build(root):
@@ -120,9 +131,9 @@ def build(root):
             shutil.copy(Path(tmp) / "target/release" / name, root / "bin" / name)
 
 
-def prepare(target):
+def prepare(target, *, coding=False):
     """Publish a complete host only after checking both hooks without credentials."""
-    dest = home(target)
+    dest = home(target, coding)
     if dest.exists():
         return
     ui.note(
@@ -142,12 +153,12 @@ def prepare(target):
             "HOME": str(root),
             "PATH": str(root / "bin") + os.pathsep + os.environ["PATH"],
         }
-        for name in (LISTENER, PLUGIN):
+        for name, source in manifests(target, coding).items():
             host.command(
                 "ansi",
                 "plugins",
                 "install",
-                target.checkout / "plugins" / name,
+                source,
                 "--no-connect",
                 cwd=target.checkout / "live",
                 env=env,
@@ -172,24 +183,30 @@ def prepare(target):
             "GitHub requires both MCP policy hooks. See docs/runtime.md.",
         )
         (root / ".ansi/models.toml").symlink_to(target.profile)
+        # Older guided installations keep their own agent and skill files.
+        # Stage a versioned workspace so enabling Git never overwrites edits.
+        if coding:
+            (root / "work").mkdir()
+            target.prepare_workspace(root / "work")
         root.rename(dest)
     ui.ok("Installed GitHub MCP Server and verified both policy hooks")
 
 
-def runtime(target, env, repo, token):
-    root = home(target)
+def runtime(target, env, connection):
+    root = home(target, bool(connection.app))
     message = "Check the private GitHub host, then run ./ansi-coworker setup --github."
     require(root.resolve() == root and root.is_dir(), message)
     # A workspace plugin takes precedence over an installed one. Do not give
     # a substituted plugin access to the operator's GitHub credential.
-    for name in (PLUGIN, LISTENER):
+    workspace = root / "work/live" if connection.app else target.workspace
+    require(workspace.resolve() == workspace and workspace.is_dir(), message)
+    for name, source in manifests(target, connection.app).items():
         manifest = root / ".ansi/plugins" / name / "plugin.yaml"
         require(
-            not (target.workspace / "plugins" / name).exists()
+            not (workspace / "plugins" / name).exists()
             and manifest.resolve() == manifest
             and manifest.is_file()
-            and manifest.read_bytes()
-            == (target.checkout / "plugins" / name / "plugin.yaml").read_bytes(),
+            and manifest.read_bytes() == (source / "plugin.yaml").read_bytes(),
             f"Check the {name} manifest before using GitHub.",
         )
     for name in ("ansi", "ansi-runtime", SERVER):
@@ -202,12 +219,18 @@ def runtime(target, env, repo, token):
         )
     guest = shutil.which("ansi-shell-guest", path=env["PATH"])
     require(guest, "Install the paired ansi-shell-guest binary.")
+    if connection.app:
+        env.update(connection.app.values())
+        env[OWNER] = connection.reviewer or "0"
+    else:
+        env["GITHUB_PERSONAL_ACCESS_TOKEN"] = connection.token
     return dict(
         env,
         HOME=str(root),
         CODEX_HOME=str(target.home / ".codex"),
         PATH=str(root / "bin") + os.pathsep + env["PATH"],
         MINIMAL_VM_EXECUTOR=guest,
-        ANSI_LINEAR_GITHUB_REPO=repo,
-        GITHUB_PERSONAL_ACCESS_TOKEN=token,
+        ANSI_LINEAR_GITHUB_REPO=connection.repo,
+        ANSI_LINEAR_WORKSPACE=str(workspace),
+        ANSI_SHELL_WORKSPACE_ROOT=str(workspace.parent),
     )

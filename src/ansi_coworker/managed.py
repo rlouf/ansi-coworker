@@ -209,9 +209,9 @@ class Services:
             connection = github_connection(target)
             if connection:
                 check_receiver(values)
-            if connection and connection.signing:
-                env.update(connection.values())
-                env["ANSI_LINEAR_GITHUB_WEBHOOK"] = "1"
+                env.update(connection.receiver())
+                if connection.signing:
+                    env["ANSI_LINEAR_GITHUB_WEBHOOK"] = "1"
             env.update(
                 {
                     k: v
@@ -254,11 +254,12 @@ class Services:
                     "Starting the runtime and listener. The first VM boot can take a few minutes…"
                 )
                 connection = github_connection(target)
+                env = connection.runtime(target) if connection else target.runtime_env()
                 self.launch(
                     "runtime",
                     ["ansi", "runtime", "serve"],
-                    connection.runtime(target) if connection else target.runtime_env(),
-                    target.workspace,
+                    env,
+                    Path(env["ANSI_LINEAR_WORKSPACE"]),
                 )
 
             def ready():
@@ -284,7 +285,8 @@ def status(target):
     _, config = settings(target)
     if connection := github_connection(target):
         events = "owner feedback on" if connection.signing else "PR feedback off"
-        print(f"  GitHub   {connection.repo} (read only, {events})")
+        access = "clone and open drafts" if connection.app else "read only"
+        print(f"  GitHub   {connection.repo} ({access}, {events})")
     if funnel.check(target, config.redirect):
         print(f"  Tailscale Funnel   {config.redirect.removesuffix(wizard.CALLBACK)}")
     expired = routing.expired(services, config.redirect)

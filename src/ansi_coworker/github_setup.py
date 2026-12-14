@@ -3,11 +3,13 @@
 import asyncio
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
 from . import github_host, host, routing, ui, wizard
-from .bridge.github_policy import REPOSITORY
+from .bridge.github_policy import INSTALLATION, REPOSITORY
+from .github_app import APP_ID, INSTALL_ID, KEY, OWNER, App, GitHubError, api
 from .host import require
 from .install import private_file
 
@@ -22,12 +24,36 @@ class Connection:
     repo: str
     token: str
     signing: str = ""
+    app: App | None = None
+    reviewer: str = ""
 
     def values(self):
+        if self.app:
+            return {
+                REPO: self.repo,
+                SIGNING: self.signing,
+                OWNER: self.reviewer,
+                **self.app.values(),
+            }
         return {REPO: self.repo, TOKEN: self.token, SIGNING: self.signing}
 
+    def receiver(self):
+        if self.app:
+            return {
+                REPO: self.repo,
+                SIGNING: self.signing,
+                OWNER: self.reviewer,
+                INSTALL_ID: self.app.installation,
+            }
+        return self.values() if self.signing else {}
+
     def runtime(self, target):
-        return github_host.runtime(target, target.runtime_env(), self.repo, self.token)
+        if self.app:
+            try:
+                self.app.validate(target.workspace)
+            except GitHubError as error:
+                raise ValueError(str(error)) from None
+        return github_host.runtime(target, target.runtime_env(), self)
 
 
 def load(target):
@@ -35,6 +61,13 @@ def load(target):
     if not target.github.exists():
         return None
     data = wizard.existing(target.github.read_text())
+    if data.keys() == {REPO, OWNER, SIGNING, APP_ID, INSTALL_ID, KEY}:
+        require(
+            INSTALLATION.fullmatch(data[REPO])
+            and (not data[SIGNING] or data[OWNER].isdigit()),
+            "Check the GitHub App configuration.",
+        )
+        return Connection(data[REPO], "", data[SIGNING], App.load(data), data[OWNER])
     require(
         data.keys() == {REPO, TOKEN, SIGNING}
         and REPOSITORY.fullmatch(data[REPO])
@@ -47,7 +80,16 @@ def load(target):
 def check_receiver(values):
     require(
         not any(
-            values.get(k) for k in (REPO, TOKEN, SIGNING, "ANSI_LINEAR_PUBLISH_TOKEN")
+            values.get(k)
+            for k in (
+                REPO,
+                TOKEN,
+                SIGNING,
+                APP_ID,
+                INSTALL_ID,
+                KEY,
+                "ANSI_LINEAR_PUBLISH_TOKEN",
+            )
         ),
         "GitHub is managed in receiver.env. Keep using the manual setup in docs/linear.md.",
     )
@@ -130,6 +172,10 @@ def interview(existing, config):
     )
     login, repo = asyncio.run(verify_account(repo, token))
     ui.ok(f"Verified @{login} can read {repo}")
+    return Connection(repo, token, feedback(existing if same else None, config, token))
+
+
+def feedback(existing, config, token=""):
     ui.heading("PR comments and reviews")
     ui.note(
         "On PRs linked in Linear, your comments, inline comments and submitted reviews can wake ansi."
@@ -140,7 +186,7 @@ def interview(existing, config):
             "Use a new random secret from your password manager. Paste the same value in GitHub after setup."
         )
         if (
-            same
+            existing
             and existing.signing
             and wizard.confirm("Reuse the saved webhook secret?")
         ):
@@ -155,7 +201,68 @@ def interview(existing, config):
             and signing not in (token, config.secret, config.signing),
             "Use a distinct GitHub webhook secret of at least 20 characters.",
         )
-    return Connection(repo, token, signing)
+    return signing
+
+
+def connect_app(target, existing, config):
+    ui.heading("Install a GitHub App")
+    ui.value("Create a private app", "https://github.com/settings/apps/new")
+    ui.note("Use your GitHub profile as the homepage. No OAuth callback is needed.")
+    ui.note(
+        "Give Contents and Pull requests read and write access, and Issues read access."
+    )
+    ui.value(
+        "Optional webhook URL",
+        config.redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
+    )
+    ui.note(
+        "For feedback, set a new random secret and subscribe to Issue comment, Pull request review comment and Pull request review. Otherwise disable the webhook."
+    )
+    ui.note(
+        "Generate a private key and keep the .pem file in a private folder with mode 0600. Install the app on all or selected repositories."
+    )
+    if (
+        existing
+        and existing.app
+        and wizard.confirm("Reuse the saved App, installation and private key path?")
+    ):
+        app = existing.app
+    else:
+        app_id = input(ui.prompt("App ID (numeric, on General) > ")).strip()
+        installation = input(
+            ui.prompt("Installation ID (last number in the installation URL) > ")
+        ).strip()
+        key = Path(input(ui.prompt("Path to the .pem file > ")).strip()).expanduser()
+        app = App(app_id, installation, str(key))
+    try:
+        app.validate(target.workspace)
+        account = app.verify()
+        repo = account["login"] + "/*"
+        require(INSTALLATION.fullmatch(repo), "Check the installed account.")
+        ui.ok(f"Verified GitHub App on @{account['login']}")
+        same = existing and existing.app == app
+        signing = feedback(existing if same else None, config)
+        reviewer = ""
+        if signing:
+            if account["type"] != "User":
+                login = input(
+                    ui.prompt("GitHub username whose reviews wake ansi > ")
+                ).strip()
+                require(
+                    re.fullmatch(r"[a-zA-Z0-9-]+", login), "Enter your GitHub username."
+                )
+                account = api(app.token(), f"/users/{login}")
+            require(
+                account["type"] == "User"
+                and type(account["id"]) is int
+                and account["id"] > 0,
+                "Choose a personal account for PR feedback.",
+            )
+            reviewer = str(account["id"])
+            ui.ok(f"Following feedback from @{account['login']}")
+        return Connection(repo, "", signing, app, reviewer)
+    except GitHubError as error:
+        raise ValueError(str(error)) from None
 
 
 def apply(services, connection):
@@ -164,7 +271,7 @@ def apply(services, connection):
     original = target.github.read_text() if target.github.exists() else None
     previous = load(target)
     roles = ["runtime"]
-    if (previous and previous.signing) or (connection and connection.signing):
+    if any(c and (c.signing or c.app) for c in (previous, connection)):
         roles.insert(0, "receiver")
     running = [role for role in roles if services.running(role)]
     try:
@@ -190,6 +297,21 @@ def apply(services, connection):
 def instructions(connection, redirect):
     ui.heading("Try it in Linear")
     ui.note("Start a new comment and choose @ansi from the mention menu.")
+    if connection.app:
+        ui.value("Ask", "Which repositories can you work on?")
+        ui.value("Request a draft", "Open a PR in owner/repo to fix the failing test.")
+        ui.note(
+            "Replace owner/repo and describe the task. You can also reply /pr owner/repo followed by your instructions."
+        )
+        if connection.signing:
+            ui.value(
+                "GitHub App webhook",
+                redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
+            )
+            ui.note(
+                "New drafts are watched automatically. To link another PR reply watch PR owner/repo#42 in its Linear thread."
+            )
+        return
     ui.value(
         "Ask about the connected repository",
         f"Read the README in {connection.repo}. What does it do? Link to the file.",
@@ -236,7 +358,7 @@ def setup(target):
                 ("PR events", "On" if existing.signing else "Off"),
             ]
         )
-        ui.choice(1, "Update the repository, token or PR events")
+        ui.choice(1, "Change access, credentials or PR events")
         ui.choice(2, "Disconnect GitHub")
         choice = input(ui.prompt("Number, or Enter to keep these settings > ")).strip()
         if not choice:
@@ -250,20 +372,37 @@ def setup(target):
             ):
                 apply(services, None)
                 ui.ok(
-                    "Disconnected GitHub. Remove the webhook and revoke the token on GitHub."
+                    "Disconnected GitHub. Uninstall the App or revoke the token and webhook on GitHub."
                 )
             return
         require(choice == "1", "Choose 1 or 2.")
     ui.note(
         "The agent can read code, issues and PRs. Your model and readers of the Linear thread may see repository content."
     )
-    ui.note("This connection cannot push changes or open PRs.")
-    connection = interview(existing, config)
+    ui.choice(
+        1, "GitHub App · clone, edit and open draft PRs in installed repositories"
+    )
+    ui.choice(2, "Read-only access to one repository with a personal token")
+    choice = input(ui.prompt("Number [1] > ")).strip() or "1"
+    require(choice in ("1", "2"), "Choose 1 or 2.")
+    if choice == "1":
+        connection = connect_app(target, existing, config)
+        ui.note(
+            "Allowed Linear users can request branches and draft PRs. Pushes can trigger CI. Coworker uses the bundled coding workspace and keeps your original workspace on disk."
+        )
+    else:
+        connection = interview(
+            existing if existing and not existing.app else None, config
+        )
     ui.heading("Review GitHub access")
     ui.rows(
         [
-            ("Repository", connection.repo),
-            ("Permissions", "Read only"),
+            (
+                "Repository access",
+                connection.repo
+                + (" (installed repositories)" if connection.app else ""),
+            ),
+            ("Permissions", "Clone and open drafts" if connection.app else "Read only"),
             ("PR events", "Your comments and reviews" if connection.signing else "Off"),
             ("Private settings", str(target.github)),
         ]
@@ -274,17 +413,22 @@ def setup(target):
     if not wizard.confirm("Apply GitHub settings?"):
         ui.note("Cancelled. Existing settings are unchanged.")
         return
-    github_host.prepare(target)
-    host.command(
-        "ansi",
-        "plugins",
-        "doctor",
-        github_host.PLUGIN,
-        "--json",
-        env=connection.runtime(target),
-        cwd=target.workspace,
-        error="GitHub plugin check failed. Review docs/runtime.md.",
-    )
+    github_host.prepare(target, coding=bool(connection.app))
+    env = connection.runtime(target)
+    plugins = [github_host.PLUGIN]
+    if connection.app:
+        plugins.append(github_host.WORK)
+    for plugin in plugins:
+        host.command(
+            "ansi",
+            "plugins",
+            "doctor",
+            plugin,
+            "--json",
+            env=env,
+            cwd=Path(env.get("ANSI_LINEAR_WORKSPACE", target.workspace)),
+            error=f"{plugin} check failed. Review docs/runtime.md.",
+        )
     apply(services, connection)
     ui.ok("GitHub settings saved")
     if not services.running("runtime"):

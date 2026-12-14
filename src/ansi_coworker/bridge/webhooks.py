@@ -237,6 +237,18 @@ def record(db, config, app, event):
         return None
     if not created and github.command(db, config.github, key, thread, actor, body):
         return key
+    if config.git_installation:
+        # promptContext can include other people's issue text and comments.
+        # Only the initiating human's own message can authorize a draft.
+        text = body
+        if created:
+            comment = obj(session.get("comment") or {})
+            text = ""
+            if comment.get("userId") == actor:
+                text = comment.get("body")
+            elif not session.get("sourceCommentId") and issue.get("creatorId") == actor:
+                text = issue.get("title")
+        github.grant(db, key, config.git_installation, text)
     projects.receive(db, config, key, thread, actor, body, created)
     if created:
         if (when := timestamp(session.get("createdAt"))) is not None:

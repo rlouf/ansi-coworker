@@ -52,6 +52,7 @@ class Config:
     actors: frozenset[str]
     project_creators: frozenset[str] = frozenset()
     github: GitHub | None = None
+    git_installation: str = ""
 
     @classmethod
     def load(cls, env=None):
@@ -100,6 +101,7 @@ class Config:
             actors,
             creators,
             github,
+            env.get("GITHUB_APP_INSTALLATION_ID", ""),
         )
 
 

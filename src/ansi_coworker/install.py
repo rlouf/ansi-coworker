@@ -318,6 +318,7 @@ class Installation:
             "events/*.json",
             "skills/answer/SKILL.md",
             "skills/answer/bin/linear-turn",
+            "skills/answer/bin/github-work",
         ):
             for path in source.glob(pattern):
                 require(path.resolve() == path, "Remove links from the guest template.")

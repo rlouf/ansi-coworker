@@ -11,15 +11,43 @@ from datetime import datetime
 from aiohttp import ClientError, web
 
 from . import state
-from .github_policy import REPOSITORY
+from .github_policy import INSTALLATION, REPOSITORY, covers
 
 USER_URL = "https://api.github.com/user"
-COMMAND = re.compile(r"(watch|unwatch) PR #([1-9][0-9]{0,9})", re.IGNORECASE)
+COMMAND = re.compile(
+    r"(watch|unwatch) PR (?:([a-z0-9-]+/[a-z0-9_.-]+))?#([1-9][0-9]{0,9})",
+    re.IGNORECASE,
+)
 EVENTS = {
     "issue_comment": ("created", "comment", "issuecomment-"),
     "pull_request_review_comment": ("created", "comment", "discussion_r"),
     "pull_request_review": ("submitted", "review", "pullrequestreview-"),
 }
+
+
+def grant(db, key, installation, text):
+    """A positive directive from an allowed human grants one destination, once."""
+    if not isinstance(text, str):
+        return
+    directive = re.match(
+        r"^\s*(?:@\S+\s+)?(?:/pr|(?:please\s+)?(?:open|create|prepare|submit|make)"
+        r"\s+(?:a\s+)?(?:draft\s+)?(?:pr|pull request)\s+(?:in|for|on))"
+        r"\s+(?:https://github\.com/)?([a-z0-9-]+/[a-z0-9_.-]+)(?=\s|[:,]|$)",
+        text,
+        re.IGNORECASE,
+    )
+    if directive and REPOSITORY.fullmatch(repo := directive[1].rstrip(".")):
+        db.execute("INSERT INTO repo_grants VALUES(?,?,?)", (key, installation, repo))
+
+
+def draft_url(db, request):
+    row = db.execute(
+        "SELECT repo,number FROM repo_changes JOIN repo_grants USING(request) "
+        "WHERE request=? AND number IS NOT NULL",
+        (request,),
+    ).fetchone()
+    if row:
+        return f"https://github.com/{row['repo']}/pull/{row['number']}"
 
 
 @dataclass(frozen=True, repr=False)
@@ -28,6 +56,7 @@ class GitHub:
     signing: str
     owner: int | None = None
     publish_token: str | None = None
+    installation: str = ""
 
     @classmethod
     def load(cls, env=None):
@@ -36,6 +65,14 @@ class GitHub:
         if not secret:
             return None
         repo = env.get("ANSI_LINEAR_GITHUB_REPO", "").strip()
+        if INSTALLATION.fullmatch(repo):
+            user = env.get("ANSI_GITHUB_FEEDBACK_USER", "")
+            install = env.get("GITHUB_APP_INSTALLATION_ID", "")
+            if not (user.isdecimal() and int(user) > 0 and install.isdecimal()):
+                raise ValueError(
+                    "Check GitHub App settings and the connected reviewer's identity."
+                )
+            return cls(repo, secret, int(user), installation=install)
         if not REPOSITORY.fullmatch(repo):
             raise ValueError("set ANSI_LINEAR_GITHUB_REPO to the webhook repository")
         token = env.get("ANSI_LINEAR_PUBLISH_TOKEN", "").strip()
@@ -45,6 +82,8 @@ class GitHub:
 
     async def connected(self, http):
         """Resolve the connected user once per receiver start. Never infer it from a PR."""
+        if self.installation:
+            return self
         token = os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip()
         if not token and self.publish_token:
             return replace(self, owner=None)  # CI needs no personal read credential.
@@ -78,7 +117,7 @@ def reconcile(db, config):
     for row in db.execute("SELECT id, repo, actor FROM github_watches").fetchall():
         if (
             not gh
-            or row["repo"].casefold() != gh.repo.casefold()
+            or not covers(gh.repo, row["repo"])
             or row["actor"] not in config.actors
         ):
             db.execute("DELETE FROM github_watches WHERE id=?", (row["id"],))
@@ -99,18 +138,22 @@ def command(db, config, key, thread, actor, body):
     db.execute(
         "UPDATE inbox SET mode='watch_command',finished=1 WHERE request=?", (key,)
     )
-    action, number = match.groups()
+    action, repo, number = match.groups()
     if not config:
         message = "GitHub wakeups are disabled on this installation."
     elif config.owner is None and action.lower() == "watch":
         message = "I couldn’t verify the connected GitHub account. Ask the operator to reconnect it."
+    elif not covers(config.repo, repo or config.repo):
+        message = (
+            f"Specify an accessible repository with `{action} PR owner/repo#{number}`."
+        )
     elif not db.execute(
         "SELECT 1 FROM threads WHERE thread=? AND started=1 AND stopped=0", (thread,)
     ).fetchone():
         message = "Wait for the first reply, then try the watch command again."
     else:
         message = change_watch(
-            db, config.repo, int(number), thread, actor, action.lower()
+            db, repo or config.repo, int(number), thread, actor, action.lower()
         )
     state.enqueue(db, key, "response", message)
     return True
@@ -143,7 +186,7 @@ def change_watch(db, repo, number, thread, actor, action):
         return "Another Linear thread already watches this PR. Unwatch it there first."
     return (
         f"Watching {link} for comments and reviews by the connected GitHub user. "
-        f"Reply with `unwatch PR #{number}` to stop."
+        f"Reply with `unwatch PR {repo}#{number}` to stop."
     )
 
 
@@ -162,7 +205,13 @@ def normalize(gh, kind, event):
     if event.get("action") != action:
         return None
     try:
-        if event["repository"]["full_name"].casefold() != gh.repo.casefold():
+        repo = event["repository"]["full_name"]
+        if not covers(gh.repo, repo):
+            return None
+        if (
+            gh.installation
+            and str(event.get("installation", {}).get("id")) != gh.installation
+        ):
             return None
         if kind == "issue_comment":
             pull = event["issue"]
@@ -198,12 +247,12 @@ def normalize(gh, kind, event):
         if not isinstance(body, str) or (not review and not body.strip()):
             raise web.HTTPBadRequest()
         data = {
-            "github_repo": gh.repo,
+            "github_repo": repo,
             "pull_number": number,
             "github_actor_id": str(user_id),
             "author": login,
             "kind": kind,
-            "url": f"https://github.com/{gh.repo}/pull/{number}#{anchor}{feedback_id}",
+            "url": f"https://github.com/{repo}/pull/{number}#{anchor}{feedback_id}",
         }
         if review:
             status = item["state"].lower()
@@ -236,7 +285,7 @@ def accept(db, config, kind, delivery, event):
             WHERE repo=? AND number=? AND started=1 AND stopped=0 AND access IS NOT NULL
             AND since<=?
             """,
-            (gh.repo, data["pull_number"], timestamp),
+            (data["github_repo"], data["pull_number"], timestamp),
         ).fetchone()
         if not watch or watch["actor"] not in config.actors:
             return False
@@ -249,7 +298,7 @@ def accept(db, config, kind, delivery, event):
             return False
         # The delivery header is outside the HMAC. Also deduplicate the signed
         # feedback identity, including across unwatch and a later re-watch.
-        key = f"github:{gh.repo.lower()}:{kind}:{feedback_id}"
+        key = f"github:{data['github_repo'].lower()}:{kind}:{feedback_id}"
         inserted = db.execute(
             """INSERT OR IGNORE INTO inbox(request,thread,actor,mode,body,received)
                VALUES (?,?,?,'github',?,?)""",
