@@ -217,6 +217,27 @@ class Setup(unittest.TestCase):
         self.assertFalse(self.target.draft.exists())
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
 
+    def test_private_workspace_doctor_works_before_receiver_setup(self):
+        self.target.workspace.mkdir(parents=True)
+        self.target.state.mkdir(parents=True)
+        wizard.save(self.target.runtime, "OPENAI_API_KEY=fixture")
+        with (
+            patch("builtins.open") as tty,
+            patch("subprocess.run") as run,
+        ):
+            run.return_value.returncode = 1
+            self.cli("doctor", "--workspace", status=1)
+        tty.assert_called_once_with("/dev/tty", "w")
+        self.assertEqual(run.call_args.args[0], ["ansi", "doctor"])
+        opts = run.call_args.kwargs
+        self.assertEqual(opts["cwd"], self.target.workspace)
+        self.assertEqual(opts["env"]["OPENAI_API_KEY"], "fixture")
+        self.assertNotIn(SECRET, opts["env"].values())
+        self.assertNotIn(SIGNING, opts["env"].values())
+        self.assertIs(opts["stderr"], tty.return_value.__enter__.return_value)
+        self.assertIs(opts["stdout"], opts["stderr"])
+        self.assertFalse(self.target.receiver.exists())
+
     def test_setup_with_shared_umask_keeps_new_directories_private(self):
         previous = os.umask(0o002)
         try:

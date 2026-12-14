@@ -94,6 +94,27 @@ host tools, asking for app secrets or making model requests. Run it with
 uv available. If the machine cannot run a guest, try `make demo`. The
 offline example uses Make and Python 3.11+.
 
+### If ansi doctor fails during setup
+
+The wizard checks the local ansi profile, journal and workspace before
+opening a tunnel. It checks the installed workspace again before saving
+the receiver settings. If a check fails, run this in a private terminal
+from your checkout.
+
+```sh
+./ansi-coworker doctor --workspace
+```
+
+This runs the same local `ansi doctor` with the wizard's model settings.
+It uses the installed workspace if present and the `live/` template on a
+first run. It works before Linear authorization and makes no model request.
+Read the `[error]` lines locally. Details can contain private information.
+Keep the journal and saved answers in place.
+
+After fixing the failed check, repeat `./ansi-coworker setup`. If a temporary
+Cloudflare tunnel stopped, replace **both** the redirect URI and the webhook
+URL on the same Linear OAuth app with the URLs from the new tunnel.
+
 ## Choose a public endpoint
 
 | Choice | How it works |

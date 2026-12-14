@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import ssl
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -196,11 +197,57 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
 
         with (
             patch.object(prerequisites, "verify_model"),
+            patch.object(self.target, "check_workspace") as check,
             patch.object(routing, "choose", side_effect=cancel),
             self.assertRaises(KeyboardInterrupt),
         ):
             guided.setup(self.target, guided.SimpleNamespace(command="setup"))
+        check.assert_called_once_with(ROOT / "live")
         self.assertFalse(self.services.running("tunnel"))
+
+    def test_workspace_failure_preserves_answers_and_precedes_a_new_tunnel(self):
+        target = self.target
+        target.workspace.mkdir(parents=True)
+        wizard.save(target.draft, SECRET)
+        report = {
+            "ok": False,
+            "checks": [
+                {"name": "plugins", "status": "error", "detail": SECRET},
+                {"name": "vm", "status": "warn"},
+                {"name": SIGNING, "status": "error"},
+            ],
+        }
+        failure = subprocess.CompletedProcess(
+            [], 1, json.dumps(report).encode(), SIGNING.encode()
+        )
+        with (
+            patch.object(prerequisites, "verify_model"),
+            patch.object(routing, "choose") as choose,
+            patch("subprocess.run", return_value=failure) as run,
+            self.assertRaises(ValueError) as raised,
+        ):
+            guided.setup(target, guided.SimpleNamespace(command="setup"))
+        message = str(raised.exception)
+        self.assertIn("ansi doctor failed (plugins)", message)
+        self.assertIn("./ansi-coworker doctor --workspace", message)
+        self.assertNotIn(SECRET, message)
+        self.assertNotIn(SIGNING, message)
+        self.assertEqual(run.call_args.args[0], ("ansi", "doctor", "--json"))
+        self.assertEqual(run.call_args.kwargs["cwd"], target.workspace)
+        choose.assert_not_called()
+        self.assertEqual(target.draft.read_text(), SECRET)
+        self.assertFalse(target.receiver.exists())
+
+    def test_unreadable_doctor_output_still_blocks_activation(self):
+        for data in (SECRET.encode(), b'{"ok": true}', b'{"checks": null}'):
+            failure = subprocess.CompletedProcess([], 1, data, SIGNING.encode())
+            with (
+                patch("subprocess.run", return_value=failure),
+                self.assertRaisesRegex(ValueError, "doctor --workspace") as raised,
+            ):
+                self.target.check_workspace(self.target.workspace)
+            self.assertNotIn(SECRET, str(raised.exception))
+            self.assertNotIn(SIGNING, str(raised.exception))
 
     def test_stale_pid_never_signals_another_process(self):
         wizard.save(

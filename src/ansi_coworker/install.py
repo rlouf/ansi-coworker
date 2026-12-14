@@ -3,6 +3,7 @@
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -35,6 +36,34 @@ def child_env():
         for k, v in os.environ.items()
         if not k.startswith(("LINEAR_", "GITHUB_", "ANSI_LINEAR_"))
     }
+
+
+def doctor_failure(report):
+    # Details can contain profile contents and paths. Only quote known check
+    # names, even if a plugin or an agent supplies a name of its own.
+    checks = report.get("checks") if isinstance(report, dict) else None
+    if not isinstance(checks, list):
+        return ""
+    known = [
+        "config",
+        "model",
+        "vm",
+        "agents",
+        "global-agents",
+        "plugins",
+        "skills",
+        "database",
+        "journal",
+        "queue",
+    ]
+    names = ", ".join(
+        check["name"]
+        for check in checks
+        if isinstance(check, dict)
+        and check.get("status") == "error"
+        and check.get("name") in known
+    )
+    return f"ansi doctor failed ({names}). " if names else "ansi doctor failed. "
 
 
 class Installation:
@@ -318,11 +347,35 @@ class Installation:
                     "Installation changed during setup. Review and retry.",
                 )
                 ready.rename(target)
+        self.check_workspace(self.workspace)
+
+    def doctor_root(self):
+        # A first run can check the profile and journal against the template
+        # before creating public routes or installing the listener.
+        return self.workspace if self.workspace.exists() else self.checkout / "live"
+
+    def check_workspace(self, root):
         host.command(
             "ansi",
             "doctor",
-            cwd=self.workspace,
+            "--json",
+            cwd=root,
             env=self.runtime_env(),
-            raw=True,
-            error="Run ansi doctor privately in the live workspace, then retry setup.",
+            explain=doctor_failure,
+            error="Run ./ansi-coworker doctor --workspace in a private terminal, then retry setup.",
         )
+
+    def show_workspace_doctor(self):
+        self.paths()
+        self.binaries()
+        # Keep raw diagnostics out of redirected output and setup logs.
+        with open("/dev/tty", "w") as terminal:
+            return subprocess.run(
+                ["ansi", "doctor"],
+                cwd=self.doctor_root(),
+                env=self.runtime_env(),
+                stdin=subprocess.DEVNULL,
+                stdout=terminal,
+                stderr=terminal,
+                check=False,
+            ).returncode

@@ -56,9 +56,16 @@ def main() -> None:
         ("start", "start the configured receiver and runtime"),
         ("stop", "stop only the processes started by setup"),
         ("status", "inspect the local installation"),
-        ("doctor", "check the model, public routes and local services"),
     ):
         commands.add_parser(name, help=description)
+    doctor = commands.add_parser(
+        "doctor", help="check the model, public routes and local services"
+    )
+    doctor.add_argument(
+        "--workspace",
+        action="store_true",
+        help="show local ansi doctor details in a private terminal, even during setup",
+    )
     commands.add_parser("demo", help="replay the conversation offline")
     commands.add_parser("reset", help="restore the task and back up the previous copy")
     request = commands.add_parser(
@@ -163,7 +170,10 @@ def main() -> None:
             from . import managed
             from .install import Installation
 
-            managed.run(args.command, Installation(root))
+            target = Installation(root)
+            if args.command == "doctor" and args.workspace:
+                raise SystemExit(target.show_workspace_doctor())
+            managed.run(args.command, target)
             return
         if args.command in ("setup", "configure"):
             try:
