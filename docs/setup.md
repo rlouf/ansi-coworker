@@ -179,7 +179,9 @@ endpoint and update both URLs in Linear.
 2. Enter the OAuth client ID. Use **Copy ID** for the test team and
    each allowed human, starting with yourself. Separate multiple UUIDs
    with commas. Enter the client secret and the separate webhook signing
-   secret with echo disabled.
+   secret with echo disabled. When you resume setup with the same app,
+   the wizard reuses saved secrets. Changing a tunnel URL alone does
+   not require a new signing secret.
 3. Review the proposed changes. Applying prepares the verified guest boot files,
    a private copy of the live sample and the trusted [listener](../plugins/liaison-listener/plugin.yaml).
    Review [its host command](../src/ansi_coworker/bridge/listener.py) first.
@@ -191,17 +193,29 @@ endpoint and update both URLs in Linear.
    activities, mentions and delegation. Press Enter after the browser
    confirms installation. An expired link can be regenerated in place.
    The receiver checks the app and team before starting the runtime.
-5. Choose the optional conversation check. In a test issue, mention
-   **@ansi** using the picker and include the exact question and code.
-   Reply with the second prompt in the same thread. The wizard waits
-   up to two minutes per step for signed delivery, a completed turn and
-   a response receipt. It reads local state and never polls Linear.
-   Check the answer yourself. The sample prints nothing, including no newline.
-   If a check times out, inspect status and repeat setup to try again.
+5. Open a test issue on that team and start the optional conversation check.
+   You have two minutes per step, including the time ansi takes to reply.
+   - **Post a new comment.** Type `@ansi` and select the agent from the
+     mention menu. Paste the exact question and bracketed code from the
+     terminal after the mention, then send the comment.
+   - **Reply to ansi** in that same thread with the second question and its
+     new code. Check the answers yourself. The sample prints nothing,
+     including no newline.
 
-The default answers questions about the packing-list sample. Board
-changes, project creation, extra MCP reads and GitHub publishing are
-optional. See [adapt the agent](adapt.md).
+The wizard checks local records for a signed delivery, a completed turn
+and a response receipt. It never polls Linear. If it still waits after
+you post, check that the app has the **current** webhook URL and **Agent
+session events** enabled. If Linear reports HTTP 401, check the signing
+secret and the host clock. For HTTP 403, check the app’s team access and
+the allowed user IDs. After a timeout, run `./ansi-coworker status`, then
+`./ansi-coworker setup` for fresh codes. Leave a working tunnel running.
+
+The wizard sets up Linear. To add GitHub, follow the separate instructions
+for [repository reads](linear.md#connect-github), [PR comments and
+reviews](linear.md#watch-a-pull-request) or [draft PR publishing](draft-pr.md).
+The guided tunnels only accept Linear requests. GitHub webhooks need a
+separate HTTPS route. For board changes and project creation, see
+[adapt the agent](adapt.md).
 
 ## Manage the installation
 

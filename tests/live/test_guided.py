@@ -25,6 +25,7 @@ from ansi_coworker import (
     managed,
     prerequisites,
     routing,
+    ui,
     wizard,
 )
 from ansi_coworker.bridge import state
@@ -463,6 +464,49 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         self.services.stop("receiver")
         self.assertTrue(self.target.receiver.exists())
 
+    def test_conversation_shows_what_to_post_and_where_to_reply(self):
+        state.connect(self.target.state).close()
+        receipt = ("thread", "human")
+        with (
+            patch.object(wizard, "confirm", return_value=True),
+            patch.object(guided.secrets, "token_hex", side_effect=["first", "second"]),
+            patch.object(
+                guided, "delivery", return_value=("Delivered", receipt)
+            ) as delivery,
+        ):
+            guided.conversation(self.target)
+        output = self.output.getvalue()
+        first = f"{guided.QUESTION} [first]"
+        second = f"{guided.FOLLOWUP} [second]"
+        self.assertIn("two minutes", output)
+        self.assertLess(output.index("select the agent"), output.index(first))
+        self.assertNotIn("@ansi " + first, output)
+        self.assertLess(output.index(first), output.index("Reply in the same thread"))
+        self.assertLess(output.index("Reply in the same thread"), output.index(second))
+        self.assertIn("Two deliveries confirmed", output)
+        self.assertEqual(delivery.call_args.args[-1], receipt)
+
+    def test_resuming_shows_both_current_addresses_without_prompting(self):
+        current = {
+            wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)
+        }
+        with patch("builtins.input") as prompt:
+            self.assertEqual(
+                wizard.interview(
+                    self.target,
+                    guided.SimpleNamespace(command="setup"),
+                    current,
+                    "",
+                    lambda old: old,
+                ),
+                {},
+            )
+        prompt.assert_not_called()
+        output = self.output.getvalue()
+        self.assertIn(ORIGIN + "/oauth/callback", output)
+        self.assertIn(ORIGIN + "/webhooks/linear", output)
+        self.assertIn("saved webhook signing secret", output)
+
     def test_signed_receipt_and_matching_followup_are_required(self):
         with closing(state.connect(self.target.state)) as db:
             marker = secrets.token_hex(4)
@@ -475,7 +519,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
             def result():
                 return guided.delivery(db, marker, guided.QUESTION)
 
-            self.assertIsNone(result()[1])
+            self.assertEqual(result(), ("Waiting for your new comment in Linear", None))
             db.execute("INSERT INTO deliveries VALUES('delivery')")
             db.execute("INSERT INTO delivery_requests VALUES('delivery','first')")
             self.assertIn("Webhook received", result()[0])
@@ -496,4 +540,51 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
                 )
             with patch.object(wizard, "confirm", return_value=True):
                 guided.conversation(self.target, timeout=0)
-            self.assertIn("Live check pending", self.output.getvalue())
+            output = self.output.getvalue()
+            self.assertIn("Live check pending", output)
+            self.assertIn("Agent session events", output)
+            self.assertIn("fresh code", output)
+            self.assertNotIn("Two deliveries confirmed", output)
+
+
+class Terminal(unittest.TestCase):
+    def test_countdown_only_redraws_on_a_color_terminal(self):
+        for tty, term, no_color, live in (
+            (True, "xterm-256color", "", True),
+            (True, "xterm-256color", "1", False),
+            (True, "dumb", "", False),
+            (False, "xterm-256color", "", False),
+        ):
+            with (
+                self.subTest(tty=tty, term=term, no_color=no_color),
+                redirect_stdout(io.StringIO()) as stream,
+                patch.object(stream, "isatty", return_value=tty),
+                patch.dict(os.environ, TERM=term, NO_COLOR=no_color, COLUMNS="80"),
+            ):
+                ui.section("Try a conversation", 5)
+                with ui.countdown() as update:
+                    update("Waiting", 120)
+                    update("Waiting", 120)
+                    update("Waiting", 119)
+                    update("Sending", 30)
+                output = stream.getvalue()
+                self.assertIn("5/5", output)
+                self.assertEqual(output.count("Sending"), 1)
+                if live:
+                    self.assertEqual(output.count("2:00 left"), 1)
+                    self.assertIn("1:59 left", output)
+                    self.assertTrue(output.endswith("\r\033[2K"))
+                else:
+                    self.assertEqual(output.count("Waiting"), 1)
+                    self.assertNotIn("\033", output)
+
+    def test_copyable_urls_on_a_narrow_terminal(self):
+        with (
+            patch.dict(os.environ, COLUMNS="38"),
+            redirect_stdout(io.StringIO()) as stream,
+        ):
+            wizard.endpoints(QUICK)
+            ui.rows([("Long copyable value", QUICK)])
+        lines = [line.strip() for line in stream.getvalue().splitlines()]
+        self.assertEqual(lines.count(QUICK), 2)
+        self.assertIn(QUICK.replace("/oauth/callback", "/webhooks/linear"), lines)

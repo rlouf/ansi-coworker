@@ -5,6 +5,7 @@ import asyncio
 import json
 import shutil
 import sqlite3
+import sys
 import tempfile
 from pathlib import Path
 
@@ -227,6 +228,15 @@ def main() -> None:
             "Cannot read the receiver store. Check ./ansi-coworker status and the private state directory."
         )
     except (ValueError, OSError) as error:
+        if args.command in ("setup", "configure"):
+            from . import ui
+
+            print(
+                ui.style("\n  Setup stopped", "1;31", stream=sys.stderr),
+                file=sys.stderr,
+            )
+            print(f"  {error}", file=sys.stderr)
+            raise SystemExit(2) from None
         parser.error(str(error))
 
 

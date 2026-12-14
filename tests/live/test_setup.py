@@ -159,9 +159,10 @@ class Setup(unittest.TestCase):
         changed = self.target.workspace / "agents/liaison.md"
         changed.write_text("customized")
         inode = active.stat().st_ino
-        self.assertIn(
-            "Nothing changed", self.cli("setup", "--prepare-only", answers=[])
-        )
+        resumed = self.cli("setup", "--prepare-only", answers=[])
+        self.assertIn("Nothing changed", resumed)
+        self.assertIn("saved webhook signing secret", resumed)
+        self.assertEqual(self.hidden, 0)
         self.assertIn("Nothing changed", self.cli("setup", *self.args, "--apply"))
         self.assertEqual(active.stat().st_ino, inode)
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
@@ -369,7 +370,9 @@ class Setup(unittest.TestCase):
             'rotate_secrets = "yes"',
         ):
             self.file.write_text(text)
-            self.cli("setup", *self.args, "--apply", status=2)
+            output = self.cli("setup", *self.args, "--apply", status=2)
+            self.assertIn("Setup stopped", output)
+            self.assertNotIn("usage:", output)
         self.file.write_text(PUBLIC)
         del os.environ["LINEAR_WEBHOOK_SECRET"]
         self.assertIn(

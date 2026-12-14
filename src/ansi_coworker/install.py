@@ -9,7 +9,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from . import bootstrap, host
+from . import bootstrap, host, ui
 from .host import require
 
 LISTENER = "liaison-listener"
@@ -284,13 +284,13 @@ class Installation:
             try:
                 check()
             except ValueError as exc:
-                print(f"  [!] {title} — {exc}")
+                ui.warn(f"{title} — {exc}")
             except (OSError, KeyError, TypeError):
-                print(
-                    f"  [!] {title} — Check the profile, file permissions and installed versions."
+                ui.warn(
+                    f"{title} — Check the profile, file permissions and installed versions."
                 )
             else:
-                print(f"  [ok] {title}")
+                ui.ok(title)
                 continue
             ok = False
         return ok
@@ -350,7 +350,7 @@ class Installation:
         for title, target, build in self.resources():
             if target.exists():
                 continue
-            print(f"  Preparing {title}…", flush=True)
+            ui.busy(f"Preparing {title}…")
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             # Publish whole directories. Never stage anything in the guest mount.
             parent = self.data if target == self.workspace else target.parent

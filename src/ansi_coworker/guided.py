@@ -1,11 +1,12 @@
 """Connect the host to one Linear team without a second terminal."""
 
+import math
 import secrets
 import time
 from contextlib import closing
 from types import SimpleNamespace
 
-from . import managed, prerequisites, routing, wizard
+from . import managed, prerequisites, routing, ui, wizard
 from .bridge import linear, state
 from .host import require
 
@@ -14,21 +15,21 @@ FOLLOWUP = "Does that include a newline?"
 
 
 def approval(db, config):
-    print(
-        "\n  Open this one-use link privately as a Linear admin, including from another computer."
-    )
-    print("  Grant access only to the selected team. The link expires in ten minutes.")
-    print("  App scopes   " + linear.SCOPES)
+    ui.heading("Authorize ansi in your browser")
+    ui.note("Sign in as a Linear admin and grant access only to the selected team.")
+    ui.note("This private link works once and expires in 10 minutes.")
+    ui.rows([("Permissions", linear.SCOPES)])
+    print(flush=True)
     # The one-use state must not be sent to a redirected stdout or logfile.
     with open("/dev/tty", "w") as terminal:
         print(linear.authorize(db, config), file=terminal)
-    input("Press Enter after Linear confirms installation > ")
+    print()
+    input(ui.prompt("Press Enter after Linear confirms installation > "))
 
 
 def connect(services, config):
     target = services.target
-    print("\n4  Connect Linear")
-    wizard.endpoints(config.redirect)
+    ui.section("Connect Linear", 4)
     services.receiver()
     routing.verify(target, config.redirect, active=True)
     with closing(state.connect(target.state)) as db:
@@ -40,11 +41,14 @@ def connect(services, config):
             finally:
                 # A cancelled or superseded browser link cannot complete later.
                 db.execute("DELETE FROM authorization")
-            print(
-                "  No grant recorded. Check the redirect URI, app secrets and team access."
+            ui.warn(
+                "No grant recorded. Check the redirect URI, app secrets and team access."
             )
+            wizard.endpoints(config.redirect)
             choice = input(
-                "Enter for a new link, 'team' to correct the team, or 'q' to pause > "
+                ui.prompt(
+                    "Enter for a new link, 'team' to correct the team, or 'q' to pause > "
+                )
             ).strip()
             if choice == "team":
                 services.stop("receiver")
@@ -58,20 +62,34 @@ def connect(services, config):
                     "Authorization paused. Use ./ansi-coworker configure for edits, then repeat setup."
                 )
         identity = db.execute("SELECT org,app,team FROM installation").fetchone()
-        print(
-            f"  [ok] Linear app …{identity['app'][-6:]} in team …{identity['team'][-6:]}"
+        ui.ok(
+            f"Linear app …{identity['app'][-6:]} connected to team …{identity['team'][-6:]}"
         )
-        print(
-            f"  Allowed requesters   {wizard.describe('actor_ids', ','.join(sorted(config.actors)))}"
-        )
-        print(
-            f"  Project creators   {len(config.project_creators)} (confirmation required)"
-        )
+        github = "Configured" if config.github else "Off"
         if config.github and routing.socket_path(target, config.redirect):
-            print("  GitHub webhook   off (this tunnel only accepts Linear)")
-        else:
-            print("  GitHub webhook   " + ("configured" if config.github else "off"))
+            github = "Off · this tunnel only accepts Linear"
+        ui.rows(
+            [
+                (
+                    "Allowed users",
+                    wizard.describe("actor_ids", ",".join(sorted(config.actors))),
+                ),
+                (
+                    "Project creators",
+                    f"{len(config.project_creators)} (confirmation required)",
+                ),
+                ("GitHub webhook", github),
+            ]
+        )
     services.runtime()
+
+
+def waiting(initial):
+    return (
+        "Waiting for your reply in Linear"
+        if initial
+        else "Waiting for your new comment in Linear"
+    )
 
 
 def delivery(db, marker, question, initial=None):
@@ -93,51 +111,81 @@ def delivery(db, marker, question, initial=None):
         ),
     ).fetchone()
     if not rows:
-        return "Waiting for a matching signed webhook", None
+        return waiting(initial), None
     if not rows["event"]:
         return "Webhook received, waiting for the listener", None
     if not rows["attempt"] or not rows["finished"]:
-        return "Turn submitted, waiting for the model", None
+        return "ansi is working on the answer", None
     if not rows["sent"] or rows["remote"] != rows["id"]:
-        return "Turn finished, waiting for delivery", None
+        return "Sending the answer to Linear", None
     return "Response delivered in the original thread", (rows["thread"], rows["actor"])
 
 
+def retry_help(stage, initial):
+    ui.warn("Live check pending. This step timed out.")
+    if stage == waiting(initial):
+        ui.note(
+            "Reply to ansi’s answer in the same thread with the exact text and code."
+            if initial
+            else "Check the @ansi mention, the exact question and the code."
+        )
+        ui.note("In Linear, check the webhook URL and Agent session events.")
+        ui.heading("If Linear reports a delivery error")
+        ui.rows(
+            [
+                ("HTTP 401", "Check the signing secret and your system clock."),
+                ("HTTP 403", "Check app access, team and allowed user IDs."),
+            ]
+        )
+    else:
+        ui.note(f"Last update — {stage}.")
+    ui.heading("Try again")
+    ui.note("Run ./ansi-coworker setup for a fresh code. Leave the agent running.")
+
+
 def conversation(target, timeout=120):
-    print("\n5  Try a conversation")
+    ui.section("Try a conversation", 5)
+    ui.note("Open a test issue in the selected Linear team before starting.")
+    ui.note("You’ll post two messages. You have two minutes for each step.")
     if not wizard.confirm(
         "Check a live reply in a test issue now? This uses your model."
     ):
-        print("  Live check pending. Repeat setup whenever you are ready.")
+        ui.note("Skipped. Run ./ansi-coworker setup whenever you want to test.")
         return
     initial = None
     with managed.database(target) as db:
         for question in (QUESTION, FOLLOWUP):
             marker = secrets.token_hex(5)
             if initial:
-                print("  Reply in the same Linear thread.")
+                ui.heading("2 of 2   Reply in the same thread")
+                ui.note("Reply directly to ansi’s answer. No new mention is needed.")
             else:
-                print(
-                    "  Mention the app on a test issue. Select @ansi from the menu and include the code."
-                )
-            print(f"  {'' if initial else '@ansi '}{question} [{marker}]", flush=True)
-            last = None
+                ui.heading("1 of 2   Post a new comment in Linear")
+                ui.note("Start a new top-level comment on the issue.")
+                ui.note("Type @ansi and select the agent from the mention menu.")
+            print()
+            ui.value(
+                "Paste this entire line and send"
+                if initial
+                else "Paste this after the mention and send",
+                f"{question} [{marker}]",
+            )
+            print()
             deadline = time.monotonic() + timeout
-            while True:
-                stage, receipt = delivery(db, marker, question, initial)
-                if stage != last:
-                    print("  " + stage, flush=True)
-                    last = stage
-                if receipt:
-                    initial = receipt
-                    break
-                if time.monotonic() >= deadline:
-                    print(
-                        "  Live check pending. Use ./ansi-coworker status and repeat setup to retry."
-                    )
-                    return
-                time.sleep(0.5)
-    print("  [ok] Two deliveries confirmed. Check the answers in your Linear thread.")
+            with ui.countdown() as update:
+                while True:
+                    stage, receipt = delivery(db, marker, question, initial)
+                    left = deadline - time.monotonic()
+                    if receipt or left <= 0:
+                        break
+                    update(stage, math.ceil(left))
+                    time.sleep(min(0.5, left))
+            if not receipt:
+                retry_help(stage, initial)
+                return
+            ui.ok(stage)
+            initial = receipt
+    ui.ok("Two deliveries confirmed. Check the answers in your Linear thread.")
 
 
 def setup(target, args):
@@ -153,8 +201,8 @@ def setup(target, args):
             services.rollback()
             return
         if not (services.running("receiver") and services.running("runtime")):
-            print(
-                "  Setup can run the receiver and ansi in the background. Startup may use model credits."
+            ui.note(
+                "The receiver and ansi run in the background. Startup may use model credits."
             )
             require(
                 wizard.confirm("Start and connect the agent now?"),
@@ -164,9 +212,20 @@ def setup(target, args):
     except BaseException:
         services.rollback()
         raise
-    print("\n  Agent running. Use ./ansi-coworker status or ./ansi-coworker stop.")
-    if routing.temporary(config.redirect):
-        print(
-            "  Stopping the tunnel expires both public URLs. Rerun setup to renew them."
-        )
+    ui.ok("Agent running")
     conversation(target)
+    ui.section("Your coworker is running")
+    ui.rows(
+        [("Check status", "./ansi-coworker status"), ("Stop", "./ansi-coworker stop")]
+    )
+    if routing.temporary(config.redirect):
+        ui.warn(
+            "Stopping this tunnel expires both Linear URLs. Repeat setup to renew them."
+        )
+    ui.heading("Optional   GitHub")
+    ui.note("For repository reads and PR feedback, see docs/linear.md.")
+    if routing.socket_path(target, config.redirect):
+        ui.note(
+            "This tunnel only receives Linear events. PR webhooks need a separate HTTPS route."
+        )
+    ui.note("For draft PR publishing, see docs/draft-pr.md.")

@@ -38,9 +38,15 @@ if that directory already exists.
    and copy the redirect and webhook URLs from the terminal into its settings.
    Choose a team and who can use ansi. Review the settings, approve background
    startup and open the authorization link in a browser on any computer.
-4. **Try a conversation.** If you opt in, the wizard gives you a question
-   to ask **@ansi** in a test issue and a follow-up to post in the same
-   thread. It checks that both replies reached Linear.
+4. **Try a conversation.** Open a test issue before starting the optional
+   check. Start a new comment, select **@ansi** from the mention menu and
+   paste the question and code from the terminal after it. Send the comment.
+   Reply to ansi in the same thread with the second prompt. The wizard
+   checks that both answers reached Linear.
+
+**GitHub is optional.** After setup you can enable [repository reads](docs/linear.md#connect-github),
+[PR comments and reviews](docs/linear.md#watch-a-pull-request) or
+[draft PR publishing](docs/draft-pr.md) separately.
 
 To pause, press Ctrl-C. To resume, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
 Already running ansi-linear? [Upgrade your existing installation](docs/setup.md#upgrade-from-ansi-linear).

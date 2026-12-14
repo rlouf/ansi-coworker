@@ -9,7 +9,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from . import bootstrap, host, wizard
+from . import bootstrap, host, ui, wizard
 from .host import require
 
 
@@ -52,7 +52,7 @@ def prepare_linux():
                     "Ask an administrator for access to /dev/kvm.",
                 )
             if group.gr_gid not in os.getgroups() and os.getgid() != group.gr_gid:
-                print("  Continuing in the kvm group for this session.", flush=True)
+                ui.busy("Continuing in the kvm group for this session.")
                 os.execlp("sg", "sg", "kvm", "-c", "exec ./ansi-coworker setup")
         return
     return True
@@ -112,7 +112,7 @@ def model(installation, *, replace=False):
             except ValueError:
                 pass  # The configured provider may just need a key.
             else:
-                print("  [ok] Keeping the configured default model.")
+                ui.ok("Using your default ansi model")
                 return
         defaults = [
             m.get("api_key_env")
@@ -125,30 +125,30 @@ def model(installation, *, replace=False):
             "Check the default model and credentials in ~/.ansi/models.toml.",
         )
         variable = defaults[0]
-        print(
-            "  Enter a key for your existing model. Check its URL in ~/.ansi/models.toml."
+        ui.note(
+            "Enter a key for your existing model. Check its URL in ~/.ansi/models.toml."
         )
     else:
-        print(
-            "\n  Choose a model for the live agent. It will see authorized issue content."
-        )
-        print("  1  Anthropic Messages\n  2  OpenAI Chat Completions")
+        ui.heading("Choose a model")
+        ui.note("This provider will receive the Linear issue and conversation.")
+        ui.choice(1, "Anthropic Messages")
+        ui.choice(2, "OpenAI Chat Completions")
         choices = {"1": ("anthropic", "claude-sonnet-4-6"), "2": ("openai", "gpt-4.1")}
-        while (choice := input("Provider [1/2] > ").strip()) not in choices:
-            print(
-                "  Choose 1 or 2. For other providers, configure ~/.ansi/models.toml."
+        while (choice := input(ui.prompt("Provider [1/2] > ")).strip()) not in choices:
+            ui.warn(
+                "Choose 1 or 2. For other providers, configure ~/.ansi/models.toml."
             )
         provider, example = choices[choice]
         while True:
-            name = input(f"Model ID [{example}] > ").strip() or example
+            name = input(ui.prompt(f"Model ID [{example}] > ")).strip() or example
             if re.fullmatch(r"[A-Za-z0-9._:-]+", name):
                 break
-            print("  Enter a model ID available to this account.")
+            ui.warn("Enter a model ID available to this account.")
         variable, contents = new_profile(provider, name)
-    print("  A private runtime.env keeps the model key available across restarts.")
+    ui.note("Your key stays in a private runtime.env file for restarts.")
     key = os.getenv(variable)
     if not key or not wizard.confirm(f"Save the existing {variable} from this shell?"):
-        key = wizard.hidden(f"{variable} (hidden) > ")
+        key = wizard.hidden(ui.prompt(f"{variable} (hidden) > "))
     require(key.strip() and key.isprintable(), "Supply a model key and retry setup.")
     require(
         wizard.confirm("Save these model settings in your private host profile?"),
@@ -161,25 +161,24 @@ def model(installation, *, replace=False):
     original = installation.runtime.read_text() if installation.runtime.exists() else ""
     wizard.save(installation.runtime, wizard.render(original, {variable: key.strip()}))
     host.model(False, installation.ansi)
-    print("  [ok] Default model configured. Only the runtime receives its key.")
+    ui.ok("Default model configured. Only the runtime receives its key.")
 
 
 def verify_model(installation):
     model(installation)
+    print()
     if not wizard.confirm(
-        "Check this model now with a small, potentially billable request?"
+        "Check this model with a small, potentially billable request?"
     ):
-        print(
-            "  Provider check skipped. The runtime can still contact the provider on startup."
-        )
+        ui.note("Check skipped. Startup can still use model credits.")
         return
     while True:
         try:
             host.model(True, installation.ansi)
-            print("  [ok] Model answered the check.")
+            ui.ok("Model answered the check")
             return
         except ValueError as exc:
-            print(f"  {exc}")
+            ui.warn(str(exc))
             if not wizard.confirm("Replace the model key and retry the request?"):
                 raise
             model(installation, replace=True)
