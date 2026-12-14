@@ -30,7 +30,7 @@ credentials. Publishing [draft PRs](draft-pr.md) is optional.
 ## Observed results
 
 The following three reports were generated on 14 December from a
-[clean checkout of d5db166](https://github.com/rlouf/ansi-linear/tree/d5db166e69319640e6142d7e38faf86d16a8e0e9)
+[clean checkout of d5db166](https://github.com/rlouf/ansi-coworker/tree/d5db166e69319640e6142d7e38faf86d16a8e0e9)
 with a fresh home. Counts overlap across profiles. These are individual
 loopback observations. They exclude public network and provider latency.
 
@@ -59,15 +59,15 @@ cannot resolve a base commit. [Stage the installed revision](deployment.md#choos
 once to provide a service-owned bare repository. The test checks both
 the dry run and application against the full commit ID.
 
-The [first service run](https://github.com/rlouf/ansi-linear/actions/runs/49295767752)
+The [first service run](https://github.com/rlouf/ansi-coworker/actions/runs/49295767752)
 resumed after a cold restart but failed before patch delivery. Reproducing
 the fixed Python import under the original runtime mount restrictions
-[showed a read-only namespace limit](https://github.com/rlouf/ansi-linear/actions/runs/49296343752).
+[showed a read-only namespace limit](https://github.com/rlouf/ansi-coworker/actions/runs/49296343752).
 The optional [unit override](../deploy/packing.conf) lets Bubblewrap
 restrict nested namespaces in its own sandbox. The host account remains
 unprivileged.
 
-The [rerun at f49273a](https://github.com/rlouf/ansi-linear/actions/runs/49296618489)
+The [rerun at f49273a](https://github.com/rlouf/ansi-coworker/actions/runs/49296618489)
 passed both jobs. The guest ran the mounted wait and resume commands.
 The installed services accepted a mention while ansi was down, preserved
 the edited brief across a cold restart, tested the change in Bubblewrap
@@ -82,7 +82,7 @@ Use a fresh clone at the revision under review. To reproduce the fixed
 service run, start with the following commit.
 
 ```sh
-git clone https://github.com/rlouf/ansi-linear.git ansi-coworker
+git clone https://github.com/rlouf/ansi-coworker.git
 cd ansi-coworker
 git checkout --detach f49273a1c939adcebfb93e531e2b63801b759ffa
 ```

@@ -29,7 +29,7 @@ install_ansi_coworker() {
         echo "A fresh directory is required. To resume your own checkout, run cd ~/ansi-coworker && ./ansi-coworker setup" >&2
         exit 1
     fi
-    if ! git clone --branch main https://github.com/rlouf/ansi-linear.git "$dir"; then
+    if ! git clone --branch main https://github.com/rlouf/ansi-coworker.git "$dir"; then
         rmdir "$dir" 2>/dev/null || true
         exit 1
     fi

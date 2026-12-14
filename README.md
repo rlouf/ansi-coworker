@@ -18,7 +18,7 @@ Ubuntu 24.04 host with KVM, curl, Git and Python 3. Have your model API
 key and Linear workspace admin access ready.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-linear/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-coworker/main/install.sh | sh
 ```
 
 The [installer](install.sh) clones the repository into `~/ansi-coworker`
@@ -109,7 +109,7 @@ to get a new one and update both URLs in Linear. See the
 For the offline demo, skip the installer and use a local checkout.
 
 ```sh
-git clone https://github.com/rlouf/ansi-linear.git ansi-coworker
+git clone https://github.com/rlouf/ansi-coworker.git
 cd ansi-coworker
 make demo
 make test

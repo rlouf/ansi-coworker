@@ -146,7 +146,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         # Exercise curl | sh, a real clone and the terminal handoff offline.
         substitute(
             upstream / "install.sh",
-            "https://github.com/rlouf/ansi-linear.git",
+            "https://github.com/rlouf/ansi-coworker.git",
             upstream.as_uri(),
         )
         for args in (
