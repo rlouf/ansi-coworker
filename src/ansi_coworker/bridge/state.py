@@ -99,6 +99,13 @@ CREATE TABLE IF NOT EXISTS repo_changes (
     base TEXT NOT NULL, parent TEXT NOT NULL, branch TEXT NOT NULL UNIQUE,
     head TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, number INTEGER
 );
+-- Only signed feedback on a draft we opened can reserve a follow-up commit.
+CREATE TABLE IF NOT EXISTS repo_revisions (
+    request TEXT PRIMARY KEY REFERENCES github_feedback,
+    draft TEXT NOT NULL REFERENCES repo_changes, parent TEXT, head TEXT,
+    confirmed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS revisions_by_draft ON repo_revisions(draft,confirmed);
 CREATE TABLE IF NOT EXISTS outbox (
     id TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
     kind TEXT NOT NULL, body TEXT NOT NULL, remote TEXT,
@@ -347,10 +354,12 @@ def retire(db, thread, *, actor=None, activity=None):
         "I’ve stopped work in this thread. Pending replies and changes were canceled."
     )
     if db.execute(
-        "SELECT 1 FROM repo_changes JOIN inbox USING(request) WHERE thread=? AND number IS NULL",
+        """SELECT 1 FROM repo_changes JOIN inbox USING(request) WHERE thread=?1 AND number IS NULL
+           UNION ALL SELECT 1 FROM repo_revisions JOIN inbox USING(request)
+           WHERE thread=?1 AND head IS NOT NULL AND confirmed=0""",
         (thread,),
     ).fetchone():
-        body += " A branch or draft PR may already have reached GitHub. Check before retrying."
+        body += " A branch, commit or draft PR may already have reached GitHub. Check before retrying."
     for (effect,) in db.execute(
         """SELECT DISTINCT effect FROM pending_writes JOIN outbox USING(id)
         JOIN inbox USING(request) WHERE thread=?""",

@@ -9,7 +9,9 @@ over a task, open **Assignee** and pick **ansi** as the delegate. You stay
 the assignee. If ansi asks a question, reply in that thread when you're
 ready, even after a restart. With [GitHub connected](docs/linear.md#watch-a-pull-request),
 your comments and reviews on a linked pull request wake the same thread.
-You decide when to close the issue.
+On drafts ansi opened through the GitHub App, ask for a change directly
+on the PR. ansi tests the change, pushes a commit to the same branch and
+reports back in Linear. You decide when to merge and close the issue.
 
 ## Interactive setup
 
@@ -47,8 +49,9 @@ if that directory already exists.
 5. **Connect GitHub (optional).** Run [`./ansi-coworker setup --github`](docs/setup.md#connect-github)
    to jump here if Linear is already connected. Choose **GitHub App** to let
    ansi clone any repository in the installation, edit and test code in its
-   microVM, and open a draft PR. GitHub lets you select all repositories
-   or a subset. A personal token also works for single-repository reads.
+   microVM, and open a draft PR. Enable the signed webhook to request
+   revisions on GitHub. GitHub lets you select all repositories or a
+   subset. A personal token also works for single-repository reads.
 
 Try a small task in Linear. Select **@ansi** from the mention menu and
 replace the repository names with yours.
@@ -56,8 +59,9 @@ replace the repository names with yours.
 > @ansi Open a PR in owner/client to update the example for the new API in owner/server. Run the relevant tests and report the results.
 
 If ansi needs a destination, reply `/pr owner/client` followed by the task.
-The [GitHub guide](docs/setup.md#connect-github) explains how to follow
-feedback on the draft in the same Linear thread.
+Once the draft is up, try leaving an inline comment like **Please add a test
+for an empty response.** No mention is needed. The [GitHub guide](docs/setup.md#review-a-draft)
+explains who can request edits and when ansi will stop.
 
 To pause, press Ctrl-C. To resume, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
 Already running ansi-linear? [Upgrade your existing installation](docs/setup.md#upgrade-from-ansi-linear).

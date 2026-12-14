@@ -270,6 +270,10 @@ def collect(db, event):
         outcome = data.get("outcome")
         if (url := github.draft_url(db, request)) and url not in data["body"]:
             data["body"] = f"Draft PR {url}\n\n" + data["body"][:7700]
+        if row["mode"] == "github" and (
+            receipt := github.revision_receipt(db, request)
+        ):
+            data["body"] = receipt + "\n\n" + data["body"][:7700]
         if row["mode"] == "delegate" and outcome == "question":
             if not db.execute(
                 "SELECT 1 FROM questions WHERE request=?", (request,)

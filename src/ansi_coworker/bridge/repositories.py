@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from ..github_app import api, check
+from ..github_app import GitHubError, api, check
 from . import github, state
 
 BLOCK = 192 * 1024
@@ -80,12 +80,33 @@ def identity(token, repo):
     return info["id"], info["default_branch"]
 
 
-def clone(app, repo, path, offset):
+def clone(db, app, repo, path, offset, revision=None):
     """One immutable snapshot per request and repo, outside every guest mount."""
     if not path.exists():
         check(offset == 0, "Restart the checkout.")
-        token = app.token(repo)
+        token = app.token(repo, review=bool(revision))
         repo_id, base = identity(token, repo)
+        branch = base
+        if revision:
+            expected = draft_head(token, repo, revision, repo_id, base)
+            if expected != revision["expected"]:
+                # The last turn may have died after GitHub accepted the push.
+                # Only recover an exact child recorded before that push.
+                recovered = db.execute(
+                    """UPDATE repo_revisions SET confirmed=1
+                       WHERE draft=? AND parent=? AND head=? AND confirmed=0 AND request!=?""",
+                    (
+                        revision["draft"],
+                        revision["expected"],
+                        expected,
+                        revision["request"],
+                    ),
+                )
+                check(
+                    recovered.rowcount,
+                    "Someone else updated the draft. Check GitHub before continuing.",
+                )
+            branch = revision["branch"]
         with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
             stage = Path(tmp)
             git(
@@ -95,6 +116,8 @@ def clone(app, repo, path, offset):
                 "--no-tags",
                 "--depth=1",
                 "--single-branch",
+                "--branch",
+                branch,
                 "--",
                 remote(repo),
                 "objects.git",
@@ -102,13 +125,15 @@ def clone(app, repo, path, offset):
             )
             bare = stage / "objects.git"
             check(
-                git(bare, "symbolic-ref", "HEAD") == "refs/heads/" + base,
-                "The default branch changed. Retry the checkout.",
+                git(bare, "symbolic-ref", "HEAD") == "refs/heads/" + branch,
+                "The branch changed. Retry the checkout.",
             )
             parent = git(bare, "rev-parse", "--verify", "HEAD^{commit}")
+            if revision:
+                check(parent == expected, "The draft changed. Check GitHub.")
             with (stage / "source").open("wb") as stream:
                 git(bare, "archive", "--format=tar.gz", parent, output=stream)
-            (stage / "metadata").write_text(json.dumps([repo_id, base, parent]))
+            (stage / "metadata").write_text(json.dumps([repo_id, branch, parent]))
             stage.rename(path)
     repo_id, base, parent = json.loads((path / "metadata").read_text())
     with (path / "source").open("rb") as stream:
@@ -203,9 +228,14 @@ def pull_request(token, repo, job, active):
                 "draft": True,
             },
         )
+    verify_draft(pr, job)
+    check(pr["head"]["sha"] == job["head"], "The draft changed. Check GitHub.")
+    return pr["number"]
+
+
+def verify_draft(pr, job):
     check(
-        pr["head"]["sha"] == job["head"]
-        and pr["head"]["ref"] == branch
+        pr["head"]["ref"] == job["branch"]
         and pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == job["repo_id"]
         and pr["base"]["ref"] == job["base"]
         and pr["state"] == "open"
@@ -214,10 +244,9 @@ def pull_request(token, repo, job, active):
         and pr["number"] > 0,
         "The pull request changed. Inspect it in GitHub.",
     )
-    return pr["number"]
 
 
-def publish(db, app, request, repo, path, args, active):
+def message(args):
     title, description = args["title"], args["description"]
     check(
         isinstance(title, str)
@@ -226,8 +255,13 @@ def publish(db, app, request, repo, path, args, active):
         and len(title) <= 200
         and isinstance(description, str)
         and len(description) <= 8000,
-        "Check the PR title and description.",
+        "Check the title and description.",
     )
+    return title, description
+
+
+def publish(db, app, request, repo, path, args, active):
+    title, description = message(args)
     job = db.execute(
         "SELECT * FROM repo_changes WHERE request=?", (request,)
     ).fetchone()
@@ -277,6 +311,72 @@ def publish(db, app, request, repo, path, args, active):
         if os.getenv("ANSI_GITHUB_FEEDBACK_USER", "0") != "0":
             github.change_watch(db, repo, number, row["thread"], row["actor"], "watch")
     return {"url": github.draft_url(db, request), "sha": job["head"]}
+
+
+def draft_head(token, repo, revision, repo_id, base):
+    check(
+        (repo_id, base) == (revision["repo_id"], revision["base"])
+        and revision["branch"] != base,
+        "The repository or base branch changed. Check GitHub.",
+    )
+    pr = api(token, f"/repos/{repo}/pulls/{revision['number']}")
+    verify_draft(pr, revision)
+    check(pr["number"] == revision["number"], "The draft changed. Check GitHub.")
+    return pr["head"]["sha"]
+
+
+def revise(db, app, repo, path, args, active, revision):
+    """Append one direct child to our draft. Never create or retarget a PR here."""
+    request = revision["request"]
+    url = github.draft_url(db, revision["draft"])
+    if revision["confirmed"]:
+        return {"url": url, "sha": revision["head"]}
+    repo_id, branch, parent = json.loads((path / "metadata").read_text())
+    check(
+        (repo_id, branch, parent)
+        == (revision["repo_id"], revision["branch"], revision["expected"]),
+        "The draft changed since checkout. Check GitHub.",
+    )
+    head = revision["head"] or commit(path, parent, args["digest"], *message(args))
+    token = app.token(repo, write=True)
+    current = draft_head(token, repo, revision, *identity(token, repo))
+    check(
+        current in (parent, head),
+        "Someone else updated the draft. Check GitHub before continuing.",
+    )
+    if not revision["head"]:
+        # A retry must reuse this exact commit, including after a lost push reply.
+        db.execute(
+            "UPDATE repo_revisions SET parent=?,head=? WHERE request=?",
+            (parent, head, request),
+        )
+    if current != head:
+        bare = path / "objects.git"
+        ref = "refs/heads/" + branch
+        latest = active()
+        check(
+            latest["parent"] == latest["expected"] == parent,
+            "The draft changed. Check GitHub.",
+        )
+        try:
+            # Compare the exact ref again on the server. Even deleting the
+            # branch after the API check must not let us recreate it.
+            git(
+                bare,
+                "push",
+                f"--force-with-lease={ref}:{parent}",
+                remote(repo),
+                f"{head}:{ref}",
+                token=token,
+            )
+        except (GitHubError, subprocess.TimeoutExpired):
+            if (
+                git(bare, "ls-remote", "--refs", remote(repo), ref, token=token)
+                != f"{head}\t{ref}"
+            ):
+                raise
+    db.execute("UPDATE repo_revisions SET confirmed=1 WHERE request=?", (request,))
+    return {"url": url, "sha": head}
 
 
 def cleanup(root, db):

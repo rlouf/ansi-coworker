@@ -255,13 +255,14 @@ text `watch PR owner/repo#42`, using your repository and PR number.
 The single-repository connection also accepts `watch PR #42`. Once ansi confirms
 the watch, the connected GitHub user's new comments, inline comments and
 submitted reviews wake the same issue session automatically. No GitHub
-mention is needed. The agent summarizes the feedback in that thread with a
-link to GitHub. Reply `unwatch PR owner/repo#42` there to stop. The commands work
+mention is needed. The agent replies in that thread with a link to GitHub.
+Reply `unwatch PR owner/repo#42` there to stop. The commands work
 on follow-ups from allowed Linear users. A link in the issue description,
 a model response or text on GitHub cannot subscribe a thread.
 With owner feedback enabled, drafts opened through the GitHub App
-automatically link to their originating threads. The [Linux packing-list
-example](draft-pr.md) also supports automatic linking.
+automatically link to their originating threads. [Request a change on the
+draft](setup.md#review-a-draft) to have ansi push a follow-up commit.
+The [Linux packing-list example](draft-pr.md) also supports automatic linking.
 
 ### Configure the optional webhook
 
@@ -319,11 +320,18 @@ watch multiple PRs. The receiver records the watch locally without checking
 that the PR exists. The webhook provides the feedback directly. To let the
 agent inspect code as well, [enable GitHub reads](#connect-github) for the same
 repository in the runtime. Feedback turns cannot use the Linear read
-account, create projects or write to GitHub.
+account, create projects, post to GitHub or open a new PR.
+
+Only the configured reviewer's feedback on an open draft that this GitHub
+App installation created for that same thread can trigger a push. The host
+checks the repository ID, PR number, base and branch, then requires the
+branch to still point to the last commit ansi published. A concurrent push
+blocks the update. A personal token or a watch on an unrelated PR grants
+no write access.
 
 Unwatching cancels outstanding feedback for that PR. Linear Stop or issue
-closure ends all watches in the affected thread. An answer already sent to
-Linear cannot be recalled. To disable the integration, remove the GitHub
+closure ends all watches in the affected thread. A reply already sent or
+a push already in flight cannot be recalled. To disable the integration, remove the GitHub
 webhook, clear the webhook settings and restart the receiver. This retires
 the watches. Repeat the watch command after re-enabling.
 

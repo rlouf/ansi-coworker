@@ -17,11 +17,11 @@ TOOLS = {
     "repositories": ("List installed repositories, 100 per page.", ("page",)),
     "clone": ("Read a checkout chunk with github-work clone.", ("repo", "offset")),
     "upload": (
-        "Stage a submission chunk with github-work pr.",
+        "Stage selected files with github-work pr or revise.",
         ("repo", "offset", "data"),
     ),
     "publish": (
-        "Create a draft from the staged files.",
+        "Publish selected files to the draft authorized for this turn.",
         ("repo", "digest", "title", "description"),
     ),
 }
@@ -69,14 +69,37 @@ def call(params):
         current = read_policy.authorize(root, caller)
         check(current.id == request, "This request is no longer active.")
         row = db.execute(
-            """SELECT i.thread, i.actor, g.repo, g.installation
-                FROM work_items i LEFT JOIN repo_grants g USING(request)
-                WHERE i.request=? AND i.mode IN ('advice','delegate')
+            """SELECT i.mode, i.thread, i.actor, g.repo, g.installation,
+                       r.*, c.repo_id, c.base, c.branch, c.number,
+                       COALESCE((SELECT head FROM repo_revisions prior
+                                 WHERE prior.draft=r.draft AND prior.confirmed=1
+                                 ORDER BY prior.rowid DESC LIMIT 1), c.head) AS expected
+                FROM work_items i LEFT JOIN repo_revisions r USING(request)
+                LEFT JOIN repo_changes c ON c.request=r.draft
+                LEFT JOIN repo_grants g ON g.request=COALESCE(r.draft, i.request)
+                WHERE i.request=? AND i.mode IN ('advice','delegate','github')
                 AND i.finished=0 AND i.stopped=0""",
             (request,),
         ).fetchone()
         check(row, "Only an active Linear request can use Git.")
-        if write:
+        if row["mode"] == "github":
+            owner = os.getenv("ANSI_GITHUB_FEEDBACK_USER", "0")
+            check(
+                owner != "0"
+                and row["actor"] == "github:" + owner
+                and current.watched_repo
+                and current.watched_repo.casefold() == repo.casefold(),
+                "Only the connected reviewer can revise the linked draft.",
+            )
+            # The signed delivery selected a specific draft. There is no
+            # repository discovery or draft creation path for review turns.
+            check(
+                row["draft"]
+                and row["installation"] == app.installation
+                and row["repo"].casefold() == repo.casefold(),
+                "This feedback is read-only.",
+            )
+        elif write:
             check(
                 row["installation"] == app.installation
                 and row["repo"].casefold() == repo.casefold(),
@@ -86,6 +109,7 @@ def call(params):
 
     with closing(sqlite3.connect(root / "bridge.sqlite", isolation_level=None)) as db:
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
         active()
         if name == "repositories":
             page = args["page"]
@@ -100,11 +124,16 @@ def call(params):
             path = cache / hashlib.sha256(repo.casefold().encode()).hexdigest()
             with (cache / "lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                active()
+                row = active()
+                revision = row if row["mode"] == "github" else None
                 if name == "clone":
-                    result = repositories.clone(app, repo, path, offset)
+                    result = repositories.clone(db, app, repo, path, offset, revision)
                 elif name == "upload":
                     result = repositories.upload(path, offset, args["data"])
+                elif revision:
+                    result = repositories.revise(
+                        db, app, repo, path, args, active, revision
+                    )
                 else:
                     result = repositories.publish(
                         db, app, request, repo, path, args, active

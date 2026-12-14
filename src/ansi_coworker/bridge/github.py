@@ -51,6 +51,20 @@ def draft_url(db, request):
         return f"https://github.com/{row['repo']}/pull/{row['number']}"
 
 
+def revision_receipt(db, request):
+    row = db.execute(
+        """SELECT g.repo,c.number,r.head,r.confirmed FROM repo_revisions r
+           JOIN repo_changes c ON c.request=r.draft JOIN repo_grants g ON g.request=r.draft
+           WHERE r.request=? AND r.head IS NOT NULL""",
+        (request,),
+    ).fetchone()
+    if row:
+        url = f"https://github.com/{row['repo']}/pull/{row['number']}"
+        if row["confirmed"]:
+            return f"Updated [PR #{row['number']}]({url}) in [{row['head'][:8]}]({url}/commits/{row['head']})."
+        return f"I couldn’t confirm the push to [PR #{row['number']}]({url}). Check GitHub before retrying."
+
+
 @dataclass(frozen=True, repr=False)
 class GitHub:
     repo: str
@@ -198,7 +212,7 @@ def positive(value):
 
 
 def normalize(gh, kind, event):
-    """Keep only the fields needed to identify and summarize one human response."""
+    """Keep one human response and the context needed to locate the reviewed code."""
     spec = EVENTS.get(kind)
     if not spec:
         return None
@@ -272,6 +286,33 @@ def normalize(gh, kind, event):
         raise web.HTTPBadRequest() from None
 
 
+def revision_target(db, gh, watch, event, data, body):
+    """Bind the delivery to a draft we opened for this same Linear thread."""
+    repo_id = event["repository"].get("id")
+    if not (
+        gh.installation
+        and type(repo_id) is int
+        and 0 < repo_id < 2**63
+        and body.strip()
+        and data.get("review_state") != "approved"
+    ):
+        return None
+    return db.execute(
+        """SELECT c.request FROM repo_changes c JOIN repo_grants g USING(request)
+           JOIN inbox i USING(request)
+           WHERE g.installation=? AND g.repo=? AND c.repo_id=? AND c.number=?
+           AND i.thread=? AND i.actor=? AND i.mode IN ('advice','delegate')""",
+        (
+            gh.installation,
+            watch["repo"],
+            repo_id,
+            watch["number"],
+            watch["thread"],
+            watch["actor"],
+        ),
+    ).fetchone()
+
+
 def accept(db, config, kind, delivery, event):
     """Handle a signature-verified GitHub delivery. The payload cannot select a thread."""
     gh = config.github
@@ -290,7 +331,23 @@ def accept(db, config, kind, delivery, event):
         ).fetchone()
         if not watch or watch["actor"] not in config.actors:
             return False
+        # Keep the original event schema for read-only installations.
+        draft = revision_target(db, gh, watch, event, data, body)
+        if draft:
+            data["can_revise"] = True
+            item = event[EVENTS[kind][1]]
+            sha = item.get("commit_id")
+            if isinstance(sha, str) and re.fullmatch("[a-f0-9]{40}", sha):
+                data["reviewed_sha"] = sha
+            if kind == "pull_request_review_comment":
+                if item.get("side") in ("LEFT", "RIGHT"):
+                    data["side"] = item["side"]
+                hunk = item.get("diff_hunk")
+                if isinstance(hunk, str) and hunk:
+                    data["diff_hunk"] = hunk[-2000:]
         size = len(json.dumps([data, body]))
+        if size > 48000 and data.pop("diff_hunk", None):
+            size = len(json.dumps([data, body]))
         if size > 48000:
             raise web.HTTPRequestEntityTooLarge(max_size=48000, actual_size=size)
         if not db.execute(
@@ -320,4 +377,9 @@ def accept(db, config, kind, delivery, event):
             "INSERT INTO github_feedback(request,watch,metadata) VALUES(?,?,?)",
             (key, watch["id"], json.dumps(data)),
         )
+        if draft:
+            db.execute(
+                "INSERT INTO repo_revisions(request,draft) VALUES(?,?)",
+                (key, draft["request"]),
+            )
     return True

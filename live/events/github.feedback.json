@@ -58,6 +58,20 @@
     "body": {
       "type": "string"
     },
+    "can_revise": {
+      "const": true
+    },
+    "reviewed_sha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "side": {
+      "enum": ["LEFT", "RIGHT"]
+    },
+    "diff_hunk": {
+      "type": "string",
+      "maxLength": 2000
+    },
     "review_state": {
       "enum": [
         "approved",

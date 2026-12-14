@@ -87,14 +87,22 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("list").add_argument("--page", type=int, default=1)
     commands.add_parser("clone").add_argument("repo")
-    publish = commands.add_parser("pr")
+    publish = commands.add_parser("pr", aliases=["revise"])
     publish.add_argument("repo")
     publish.add_argument("title")
     publish.add_argument("--body", default="")
     publish.add_argument("files", nargs="+")
     args = parser.parse_args()
     turns = subprocess.check_output(["/agent/bin/linear-turn"]).splitlines()
-    request = json.loads(turns[0])["request_id"]
+    turn = json.loads(turns[0])
+    request = turn["request_id"]
+    if args.action in ("pr", "revise"):
+        if args.action == "revise" and not turn.get("can_revise"):
+            raise SystemExit("Only feedback on a linked Coworker draft can revise it.")
+        if args.action == "pr" and turn["mode"] == "github":
+            raise SystemExit(
+                "Use revise for an authorized update to the existing draft."
+            )
     if args.action == "list":
         print(*tool("repositories", request=request, page=args.page), sep="\n")
         return

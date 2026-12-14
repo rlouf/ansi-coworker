@@ -3,13 +3,11 @@
 import asyncio
 import json
 import sys
-from dataclasses import replace
 from uuid import uuid4
 
 from evidence import measurements
-from fixture import event
 from test_clarification import BRIEF, DECISION, Clarifications
-from test_repositories import command, install_git_fixture
+from test_repositories import run_git_review
 from test_runtime import TURN, WORKSPACE, RuntimeExample
 
 
@@ -33,6 +31,14 @@ class GuestTools:
                 " && checkout=$(github-work clone sample/example)"
                 ' && cd "${checkout%% *}" && test "$(cat greeting)" = hello'
                 " && echo hi > greeting && github-work pr sample/example Greet greeting"
+            )
+        elif trigger["payload"].get("can_revise"):
+            name, expected = "revise", "https://github.com/sample/example/pull/44"
+            command = (
+                'test -z "$GITHUB_APP_PRIVATE_KEY_PATH$GITHUB_PERSONAL_ACCESS_TOKEN"'
+                " && checkout=$(github-work clone sample/example)"
+                ' && cd "${checkout%% *}" && test "$(cat greeting)" = hi'
+                " && echo welcome > greeting && github-work revise sample/example Revise greeting"
             )
         elif body == self.brief:
             name, command, expected = "wait", "linear-turn --wait", None
@@ -151,26 +157,16 @@ class GitGuest(GuestTools, RuntimeExample):
     prepare_runtime = Guest.prepare_runtime
 
     async def answer(self, trigger):
-        self.assertEqual(trigger["payload"]["body"], "/pr sample/example hello")
+        self.assertIn(
+            trigger["payload"]["body"],
+            ("/pr sample/example hello", "Say welcome instead."),
+        )
         return {"body": "Updated the greeting."}
 
     async def test_real_guest_checkout_and_draft(self):
-        await install_git_fixture(self)
-        await self.client.close()
-        self.config = replace(self.config, git_installation="2")
-        await self.start_receiver()
-        data = event()
-        data["agentSession"]["comment"] = {
-            "userId": "human",
-            "body": "/pr sample/example hello",
-        }
-        async with self.runtime():
-            await self.deliver(data)
-            await self.activity("thought")
-            body, _, _ = await self.activity("response")
-        self.assertIsNone(self.command_error)
-        self.assertIn("https://github.com/sample/example/pull/44", body)
-        head = self.db.execute("SELECT head FROM repo_changes").fetchone()[0]
-        self.assertEqual(
-            command(self.root / "example", "show", head + ":greeting"), "hi"
-        )
+        try:
+            await run_git_review(self)
+        finally:
+            if self.command_error:
+                self.fail(self.command_error)
+        self.assertEqual(self.executed, ["git", "revise"])
