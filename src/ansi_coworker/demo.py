@@ -4,7 +4,10 @@ import hashlib
 import hmac
 import json
 import secrets
+import shutil
+import tempfile
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from . import worklog
 from .sample import Event, Settings, conversation
@@ -94,7 +97,33 @@ class ScriptedWorker:
         self.seen.add(event.key)
 
 
-def demo(settings: Settings) -> None:
+def reset(root: Path | None = None) -> None:
+    """Back up and restore the disposable example."""
+    root = root or Path.cwd()
+    source = root / "examples/packing-list"
+    target = root / "workspace/packing-list"
+    if not source.is_dir() or not target.parent.is_dir():
+        raise ValueError("run reset from the ansi-coworker checkout")
+    if (
+        target.parent.is_symlink()
+        or target.is_symlink()
+        or (root / ".state").is_symlink()
+    ):
+        raise ValueError("refusing to reset through a symlink")
+    if target.exists():
+        (root / ".state").mkdir(exist_ok=True)
+        backup = Path(tempfile.mkdtemp(prefix="previous-", dir=root / ".state"))
+        target.rename(backup / target.name)
+        print(f"Previous copy saved under {backup}")
+    shutil.copytree(
+        source, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
+    )
+    print(f"Ready in {target}")
+
+
+def demo(settings: Settings | None = None) -> None:
+    """Replay the sample conversation offline."""
+    settings = settings or Settings.load(Path.cwd())
     linear = FakeLinear()
     worker = ScriptedWorker(linear)
     print(f"{settings.team}-1  ·  Packing list  ·  offline simulation")

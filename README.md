@@ -64,6 +64,7 @@ for an empty response.** No mention is needed. The [GitHub guide](docs/setup.md#
 explains who can request edits and when ansi will stop.
 
 To pause, press Ctrl-C. To resume, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
+Use `./ansi-coworker setup --help` to see all setup options.
 Already running ansi-linear? [Upgrade your existing installation](docs/setup.md#upgrade-from-ansi-linear).
 You can also [try the offline demo](#try-it-offline) without accounts or a VM.
 

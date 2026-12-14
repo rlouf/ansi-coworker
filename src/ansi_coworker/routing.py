@@ -301,7 +301,9 @@ def choose(services, previous):
         )
         ui.choice(3, "My own HTTPS hostname", "Use your domain and reverse proxy")
         print()
-        choice = input(ui.prompt("Public endpoint [1/2/3] > ")).strip()
+        choice = ui.ask(
+            "Public endpoint [1/2/3]", choices=["1", "2", "3"], default=None
+        )
         if choice == "1":
             try:
                 redirect = funnel.setup(services.target)
@@ -347,9 +349,7 @@ def choose(services, previous):
             ui.note(
                 "Route only GET /oauth/callback and POST /webhooks/linear to 127.0.0.1:8787."
             )
-            input(ui.prompt("Press Enter when DNS and HTTPS are ready > "))
-        else:
-            ui.warn("Choose 1, 2 or 3.")
+            ui.ask("Press Enter when DNS and HTTPS are ready")
     if previous and redirect != previous and not temporary(previous):
         ui.warn("Update BOTH URLs in your Linear app after this step.")
     while True:

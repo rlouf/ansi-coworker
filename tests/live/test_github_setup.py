@@ -104,7 +104,10 @@ class GitHubSetup(unittest.TestCase):
             },
         }
         with (
-            patch("builtins.input", side_effect=["", "41", "317", str(key), "y", "y"]),
+            patch(
+                "click.termui.visible_prompt_func",
+                side_effect=["", "41", "317", str(key), "y", "y"],
+            ),
             patch.object(wizard, "hidden", return_value=HOOK),
             patch.object(
                 github_app,
@@ -169,7 +172,7 @@ class GitHubSetup(unittest.TestCase):
             patch.object(github_host, "runtime", return_value={}),
             patch("ansi_coworker.host.command", return_value={"ok": True}),
             patch(
-                "builtins.input",
+                "click.termui.visible_prompt_func",
                 side_effect=[
                     "2",
                     REPO,
@@ -201,18 +204,20 @@ class GitHubSetup(unittest.TestCase):
 
     def test_invalid_repo_cancel_and_bad_token_keep_linear_unchanged(self):
         with (
-            patch("builtins.input", side_effect=["2", "../private"]),
+            patch("click.termui.visible_prompt_func", side_effect=["2", "../private"]),
             self.assertRaisesRegex(ValueError, "owner/repository"),
         ):
             setup.setup(self.target)
         with (
-            patch("builtins.input", side_effect=["2", REPO]),
+            patch("click.termui.visible_prompt_func", side_effect=["2", REPO]),
             patch.object(wizard, "hidden", return_value="invalid"),
             self.assertRaisesRegex(ValueError, "fine-grained"),
         ):
             setup.setup(self.target)
         with (
-            patch("builtins.input", side_effect=["2", REPO, "n", "n"]),
+            patch(
+                "click.termui.visible_prompt_func", side_effect=["2", REPO, "n", "n"]
+            ),
             patch.object(wizard, "hidden", return_value=TOKEN),
             patch.object(setup, "verify_account", return_value=("operator", REPO)),
             patch.object(github_host, "prepare") as prepare,

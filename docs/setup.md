@@ -38,8 +38,12 @@ cd ansi-coworker
 ./ansi-coworker setup
 ```
 
-Press Ctrl-C to pause and repeat `./ansi-coworker setup` from the checkout
-to resume. Keep the checkout in place while the services
+Run `./ansi-coworker setup --help` to see the setup options. Press Ctrl-C
+to pause and repeat `./ansi-coworker setup` from the checkout to resume.
+Use `NO_COLOR=1 ./ansi-coworker setup` for plain output without color or a
+redrawing countdown. Redirected output also uses this format.
+
+Keep the checkout in place while the services
 are running. Use one receiver and one journal per installation. If you
 already use the [systemd deployment](deployment.md), manage it through that guide.
 

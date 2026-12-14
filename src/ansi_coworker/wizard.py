@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
+import click
+
 from . import bootstrap, host, ui
 from .host import require
 from .install import Installation, private_file
@@ -39,42 +41,6 @@ HINTS = {
 }
 SECRETS = ("client_secret", "webhook_secret")
 CALLBACK = "/oauth/callback"
-
-
-def arguments(commands):
-    for name, help_text in (
-        ("setup", "prepare a new Linear installation or resume setup"),
-        ("configure", "change settings for this installation"),
-    ):
-        parser = commands.add_parser(name, help=help_text)
-        group = parser.add_mutually_exclusive_group()
-        group.add_argument(
-            "--check", action="store_true", help="check this host and exit"
-        )
-        group.add_argument(
-            "--config", type=Path, help="preview a TOML file without prompting"
-        )
-        group.add_argument(
-            "--discard-draft",
-            action="store_true",
-            help="forget unfinished answers only",
-        )
-        if name == "configure":
-            group.add_argument("--only", choices=FIELDS, help="prompt for one setting")
-        else:
-            group.add_argument(
-                "--github",
-                action="store_true",
-                help="connect or change GitHub for an existing Linear installation",
-            )
-            group.add_argument(
-                "--prepare-only",
-                action="store_true",
-                help="prepare files for manual startup",
-            )
-        parser.add_argument(
-            "--apply", action="store_true", help="apply --config without prompting"
-        )
 
 
 def key(field):
@@ -238,26 +204,24 @@ def hidden(prompt):
 
 
 def read_answer(field):
-    prompt = ui.prompt(FIELDS[field] + " > ")
-    return hidden(prompt) if field in SECRETS else input(prompt)
+    if field in SECRETS:
+        return hidden(ui.prompt(FIELDS[field] + " > "))
+    return ui.ask(FIELDS[field])
 
 
 def confirm(prompt):
-    return input(ui.prompt(prompt + " [y/N] ")).strip().lower() in ("y", "yes")
+    return click.confirm(
+        ui.prompt(prompt + " [y/N] "), show_default=False, prompt_suffix=""
+    )
 
 
 def choose():
     ui.heading("Which setting would you like to change?")
-    for n, label in enumerate(FIELDS.values(), 1):
-        ui.choice(n, label)
-    while True:
-        choice = input(ui.prompt("Number, or Enter to cancel > ")).strip()
-        if not choice:
-            return []
-        for n, field in enumerate(FIELDS, 1):
-            if choice == str(n):
-                return [field]
-        ui.warn("Choose a number from the list.")
+    fields = {str(n): field for n, field in enumerate(FIELDS, 1)}
+    for number, field in fields.items():
+        ui.choice(number, FIELDS[field])
+    choice = ui.ask("Number, or Enter to cancel", choices=["", *fields])
+    return [fields[choice]] if choice else []
 
 
 def endpoints(redirect):
@@ -267,16 +231,13 @@ def endpoints(redirect):
 
 def app_instructions(redirect):
     ui.heading("In Linear  →  Workspace settings  →  API")
-    ui.note("Create or edit the OAuth app for your agent. Name it ansi.")
-    ui.note("Use assets/ansi.png for its icon.")
-    ui.note("Copy both addresses into the app and enable webhooks.")
+    ui.note("Create or edit the OAuth app named ansi. Use assets/ansi.png as its icon.")
+    ui.note("Enable webhooks and copy these two addresses into the app.")
     print()
     endpoints(redirect)
     ui.heading("Webhook events")
-    ui.note(
-        "Select Agent session events, Issues and Permission changes. "
-        "Keep OAuth app revocation enabled, then save the app."
-    )
+    ui.note("Select Agent session events, Issues and Permission changes.")
+    ui.note("Keep OAuth app revocation enabled and save the app.")
 
 
 def interview(installation, args, current, original, select_endpoint=None):
@@ -358,10 +319,10 @@ def interview(installation, args, current, original, select_endpoint=None):
             print()
             ui.note(HINTS[field])
         while name not in changes:
+            raw = read_answer(field)
+            if not raw and current.get(name):
+                return {}
             try:
-                raw = read_answer(field)
-                if not raw and current.get(name):
-                    return {}
                 answer = validate(field, raw)
                 if field in SECRETS:
                     other = next(f for f in SECRETS if f != field)
@@ -400,10 +361,7 @@ def review(installation, current, changes, *, guided=False):
     ui.section("Review this installation", 3 if guided else None)
     ui.heading("On this computer")
     for title, target, _ in installation.resources():
-        action = (
-            ui.style("Keep  ", "2") if target.exists() else ui.style("Create", "32")
-        )
-        print(f"  {action}  {title}")
+        ui.resource(title, exists=target.exists())
     if changes:
         ui.heading("Linear settings")
         ui.rows(
@@ -547,12 +505,14 @@ def run(args, checkout):
         with locked(installation):
             connect_github(installation)
         return
-    ui.banner("Setup" if args.command == "setup" else "Settings")
     if guided:
-        ui.note("Connect one Linear team, then optionally add GitHub.")
-        ui.note(
-            "Ctrl-C pauses setup. Your answers are saved privately on this computer."
+        ui.banner(
+            "Setup",
+            "Connect one Linear team, then optionally add GitHub.",
+            "Ctrl-C pauses setup. Your answers are saved privately on this computer.",
         )
+    else:
+        ui.banner("Setup" if args.command == "setup" else "Settings")
     ui.section("Host and model" if guided else "Check this host", 1 if guided else None)
     if guided:
         from .prerequisites import prepare_tools

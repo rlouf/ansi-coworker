@@ -9,7 +9,10 @@ description = "An asynchronous AI coworker for Linear and GitHub, powered by ans
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-dependencies = []
+dependencies = [
+  "click>=8.2,<9",
+  "rich>=14,<16",
+]
 
 [project.optional-dependencies]
 # Use the same revision as the host with MCP call hooks in docs/runtime.md.

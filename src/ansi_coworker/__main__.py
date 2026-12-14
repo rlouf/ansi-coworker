@@ -1,247 +1,304 @@
-"""Run from the root of the ansi-coworker checkout."""
+"""Command-line entry point for the ansi-coworker checkout."""
 
-import argparse
 import asyncio
 import json
 import os
-import shutil
 import sqlite3
-import sys
-import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
-from . import wizard
-from .demo import demo
-from .sample import Event, Settings, conversation
+import click
 
-
-def reset(root: Path) -> None:
-    """Replace only the disposable example, keeping previous work for review."""
-    source = root / "examples/packing-list"
-    target = root / "workspace/packing-list"
-    if not source.is_dir() or not target.parent.is_dir():
-        raise ValueError("run reset from the ansi-coworker checkout")
-    if (
-        target.parent.is_symlink()
-        or target.is_symlink()
-        or (root / ".state").is_symlink()
-    ):
-        raise ValueError("refusing to reset through a symlink")
-    if target.exists():
-        (root / ".state").mkdir(exist_ok=True)
-        backup = Path(tempfile.mkdtemp(prefix="previous-", dir=root / ".state"))
-        target.rename(backup / target.name)
-        print(f"Previous copy saved under {backup}")
-    shutil.copytree(
-        source, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
-    )
-    print(f"Ready in {target}")
+from . import ui, wizard
+from .demo import demo, reset
+from .sample import Settings, conversation
 
 
-async def emit(socket: Path, event: Event) -> None:
+@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+def cli():
+    """Connect ansi to Linear and GitHub.
+
+    Run ansi-coworker setup to get started or resume a saved installation.
+    """
+
+
+def exclusive(options, *names, required=False):
+    selected = sum(bool(options.get(name)) for name in names)
+    if selected > 1 or (required and not selected):
+        flags = ", ".join("--" + name.replace("_", "-") for name in names)
+        rule = "exactly one" if required else "at most one"
+        raise click.UsageError(f"Choose {rule} of {flags}.")
+
+
+def setup_options(fn):
+    """Options shared by setup and configure."""
+    fn = click.option(
+        "--apply", is_flag=True, help="Apply --config without prompting."
+    )(fn)
+    fn = click.option(
+        "--config",
+        type=click.Path(path_type=Path),
+        metavar="FILE",
+        help="Preview a TOML file without prompting.",
+    )(fn)
+    fn = click.option(
+        "--discard-draft", is_flag=True, help="Forget unfinished answers only."
+    )(fn)
+    return click.option("--check", is_flag=True, help="Check this host and exit.")(fn)
+
+
+def run_wizard(command, options):
+    modes = ("github", "prepare_only") if command == "setup" else ("only",)
+    exclusive(options, "check", "config", "discard_draft", *modes)
+    try:
+        wizard.run(SimpleNamespace(command=command, **options), Path.cwd())
+    except (KeyboardInterrupt, EOFError, click.Abort):
+        click.echo("\nPaused. Run the same command to resume.")
+        raise SystemExit(130) from None
+    except (ValueError, OSError) as exc:
+        ui.error("Setup stopped", str(exc))
+        raise SystemExit(2) from None
+
+
+@cli.command()
+@click.option(
+    "--github", is_flag=True, help="Connect or change GitHub after connecting Linear."
+)
+@click.option("--prepare-only", is_flag=True, help="Prepare files for manual startup.")
+@setup_options
+def setup(**options):
+    """Install or resume your coworker.
+
+    Run without options for the interactive model, HTTPS and Linear setup.
+    Ctrl-C pauses the wizard. Run setup again to resume.
+    """
+    run_wizard("setup", options)
+
+
+@cli.command()
+@click.option(
+    "--only",
+    type=click.Choice(list(wizard.FIELDS)),
+    help="Prompt for just one setting.",
+)
+@setup_options
+def configure(**options):
+    """Change settings for an existing installation."""
+    run_wizard("configure", options)
+
+
+def manage(command, *, workspace=False):
+    from . import managed
+    from .install import Installation
+
+    target = Installation(Path.cwd())
+    if workspace:
+        raise SystemExit(target.show_workspace_doctor())
+    managed.run(command, target)
+
+
+@cli.command()
+def start():
+    """Start the configured receiver and runtime."""
+    manage("start")
+
+
+@cli.command()
+def stop():
+    """Stop only the processes started by setup."""
+    manage("stop")
+
+
+@cli.command()
+def status():
+    """Show local services, connections and recent activity."""
+    manage("status")
+
+
+@cli.command()
+@click.option(
+    "--workspace",
+    is_flag=True,
+    help="Show private workspace diagnostics, even during setup.",
+)
+def doctor(workspace):
+    """Check the model, public routes and local services."""
+    manage("doctor", workspace=workspace)
+
+
+cli.command()(demo)
+cli.command()(reset)
+
+
+@cli.command()
+@click.argument("step", type=click.Choice(["question", "delegate", "reply"]))
+@click.option(
+    "--run",
+    default="sample",
+    show_default=True,
+    help="Use one name for every step of a run.",
+)
+@click.option(
+    "--socket",
+    type=click.Path(path_type=Path),
+    help="Send to this trusted ansi Unix socket.",
+)
+def event(step, run, socket):
+    """Preview a sample event or send it to local ansi."""
+    item = conversation(Settings.load(Path.cwd()), run)[step]
+    if socket is None:
+        click.echo(json.dumps({"type": item.type, "payload": item.payload}, indent=2))
+    else:
+        asyncio.run(emit(socket, item))
+
+
+async def emit(socket, item):
     from ansi import Runtime
 
     async with Runtime.connect(f"unix://{socket.absolute()}") as runtime:
         if not any(agent["slug"] == "liaison" for agent in await runtime.agents()):
             raise ValueError("the selected runtime does not serve the liaison agent")
         receipt = await runtime.publish(
-            event.type, event.payload, idempotency_key=event.key
+            item.type, item.payload, idempotency_key=item.key
         )
-        print(json.dumps(receipt, indent=2))
+        click.echo(json.dumps(receipt, indent=2))
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="ansi-coworker", description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    wizard.arguments(commands)
-    for name, description in (
-        ("start", "start the configured receiver and runtime"),
-        ("stop", "stop only the processes started by setup"),
-        ("status", "inspect the local installation"),
-    ):
-        commands.add_parser(name, help=description)
-    doctor = commands.add_parser(
-        "doctor", help="check the model, public routes and local services"
-    )
-    doctor.add_argument(
-        "--workspace",
-        action="store_true",
-        help="show local ansi doctor details in a private terminal, even during setup",
-    )
-    commands.add_parser("demo", help="replay the conversation offline")
-    commands.add_parser("reset", help="restore the task and back up the previous copy")
-    request = commands.add_parser(
-        "event", help="preview a sample event or send it to local ansi"
-    )
-    request.add_argument("step", choices=["question", "delegate", "reply"])
-    request.add_argument(
-        "--run", default="sample", help="use one name for all steps of a run"
-    )
-    request.add_argument(
-        "--socket", type=Path, help="publish to this trusted ansi Unix socket"
-    )
+def receiver(command, **options):
+    from .bridge.server import run
 
-    commands.add_parser("authorize", help="print a single-use Linear admin install URL")
-    commands.add_parser(
-        "uninstall",
-        help="stop a guided installation and revoke Linear access, keeping local files",
-    )
-    commands.add_parser("listen", help="run the trusted ansi plugin listener")
-    health = commands.add_parser(
-        "health", help="check the listener, local journal and pending work"
-    )
-    health.add_argument(
-        "--delivery", help="trace one Linear delivery ID or github:DELIVERY_ID"
-    )
-    deliveries = commands.add_parser(
-        "deliveries", help="inspect pending deliveries or recover one held operation"
-    )
-    deliveries.add_argument("id", nargs="?", help="exact outbox operation UUID")
-    recovery = deliveries.add_mutually_exclusive_group()
-    recovery.add_argument(
-        "--retry",
-        action="store_true",
-        help="recheck one held operation, preserving evidence of a possible write",
-    )
-    recovery.add_argument(
-        "--confirm-absent",
-        action="store_true",
-        help="allow resending a missing activity after independently verifying its absence",
-    )
-    board = commands.add_parser(
-        "workflow", help="preview or enable delegated Linear status updates"
-    )
-    action = board.add_mutually_exclusive_group(required=True)
-    action.add_argument(
-        "--dry-run", action="store_true", help="resolve IDs without enabling writes"
-    )
-    action.add_argument(
-        "--apply", action="store_true", help="save the verified mapping"
-    )
-    action.add_argument("--disable", action="store_true", help="turn off board updates")
-    board.add_argument(
-        "--in-progress", default="In Progress", help="started state name or ID"
-    )
-    board.add_argument(
-        "--in-review", default="In Review", help="started state name or ID"
-    )
-    board.add_argument("--needs-input", help="optional label name or ID")
-    board.add_argument(
-        "--work-log",
-        action="store_true",
-        help="maintain a Work log on delegated issues",
-    )
-    board.add_argument(
-        "--create-subissues",
-        action="store_true",
-        help="create proposed sub-issues in the same team (requires --work-log)",
-    )
-    board.add_argument(
-        "--sample-project",
-        help="Linear project UUID for the tested packing-list sample",
-    )
-    board.add_argument(
-        "--sample-repo",
-        help="local ansi-coworker Git checkout (default: current directory)",
-    )
-    board.add_argument(
-        "--sample-base", help="Git revision to pin at setup (default: HEAD)"
-    )
-    board.add_argument(
-        "--draft-pr",
-        action="store_true",
-        help="publish the sample as a draft in ANSI_LINEAR_GITHUB_REPO and wait for CI",
-    )
-    board.add_argument("--ci-check", help="exact required GitHub check run name")
-    board.add_argument(
-        "--ci-app-id", type=int, help="numeric GitHub App ID that runs the check"
-    )
-    receiver = commands.add_parser(
-        "serve", help="serve OAuth and webhooks on loopback behind HTTPS"
-    )
-    receiver.add_argument("--port", type=int, default=8787)
-    receiver.add_argument(
-        "--verbose",
-        action="store_true",
-        help="log local retries, reconciliation and OAuth refresh",
-    )
+    run(SimpleNamespace(command=command, **options))
 
-    args = parser.parse_args()
-    root = Path.cwd()
+
+@cli.command()
+def authorize():
+    """Print a single-use Linear admin install URL."""
+    receiver("authorize")
+
+
+@cli.command()
+def uninstall():
+    """Revoke Linear access and keep local files."""
+    if "ANSI_LINEAR_STATE_DIR" in os.environ:
+        receiver("uninstall")
+    else:
+        manage("uninstall")
+
+
+@cli.command()
+def listen():
+    """Run the trusted ansi plugin listener."""
+    from .bridge.listener import listen as run_listener
+
+    asyncio.run(run_listener())
+
+
+@cli.command()
+@click.option("--delivery", help="Trace a Linear delivery ID or github:DELIVERY_ID.")
+def health(delivery):
+    """Check the listener, local journal and pending work."""
+    from .bridge.health import run
+
+    run(SimpleNamespace(delivery=delivery))
+
+
+@cli.command()
+@click.argument("id", required=False)
+@click.option(
+    "--retry",
+    is_flag=True,
+    help="Recheck a held operation, preserving evidence of a write.",
+)
+@click.option(
+    "--confirm-absent",
+    is_flag=True,
+    help="Resend only after verifying the activity is absent.",
+)
+def deliveries(**options):
+    """Inspect deliveries or recover one by operation ID."""
+    exclusive(options, "retry", "confirm_absent")
+    from .bridge.recovery import run
+
+    run(SimpleNamespace(**options))
+
+
+@cli.command()
+@click.option("--dry-run", is_flag=True, help="Resolve IDs without enabling writes.")
+@click.option("--apply", is_flag=True, help="Save the verified mapping.")
+@click.option("--disable", is_flag=True, help="Turn off board updates.")
+@click.option(
+    "--in-progress",
+    default="In Progress",
+    show_default=True,
+    help="Started state name or ID.",
+)
+@click.option(
+    "--in-review",
+    default="In Review",
+    show_default=True,
+    help="Review state name or ID.",
+)
+@click.option("--needs-input", help="Label name or ID.")
+@click.option(
+    "--work-log", is_flag=True, help="Maintain a Work log on delegated issues."
+)
+@click.option(
+    "--create-subissues",
+    is_flag=True,
+    help="Create proposed sub-issues with --work-log.",
+)
+@click.option(
+    "--sample-project", help="Linear project UUID for the packing-list sample."
+)
+@click.option(
+    "--sample-repo", help="Local Git checkout. Defaults to the current directory."
+)
+@click.option("--sample-base", help="Git revision to pin. Defaults to HEAD.")
+@click.option(
+    "--draft-pr",
+    is_flag=True,
+    help="Publish the sample to ANSI_LINEAR_GITHUB_REPO and wait for CI.",
+)
+@click.option("--ci-check", help="Exact required GitHub check run name.")
+@click.option("--ci-app-id", type=int, help="GitHub App ID that runs the check.")
+def workflow(**options):
+    """Preview or enable delegated Linear status updates."""
+    exclusive(options, "dry_run", "apply", "disable", required=True)
+    receiver("workflow", **options)
+
+
+@cli.command()
+@click.option("--port", type=click.IntRange(0, 65535), default=8787, show_default=True)
+@click.option(
+    "--verbose",
+    is_flag=True,
+    help="Log local retries, reconciliation and OAuth refresh.",
+)
+def serve(**options):
+    """Serve OAuth and webhooks on loopback behind HTTPS."""
+    receiver("serve", **options)
+
+
+def main():
+    """Return normally on success, including when invoked from Python."""
     try:
-        if args.command in ("start", "stop", "status", "doctor") or (
-            args.command == "uninstall" and "ANSI_LINEAR_STATE_DIR" not in os.environ
-        ):
-            from . import managed
-            from .install import Installation
-
-            target = Installation(root)
-            if args.command == "doctor" and args.workspace:
-                raise SystemExit(target.show_workspace_doctor())
-            managed.run(args.command, target)
-            return
-        if args.command in ("setup", "configure"):
-            try:
-                wizard.run(args, root)
-            except (KeyboardInterrupt, EOFError):
-                print("\nPaused. Run the same command to resume.")
-                raise SystemExit(130) from None
-            return
-        if args.command == "health":
-            from .bridge.health import run
-
-            run(args)
-            return
-        if args.command == "deliveries":
-            from .bridge.recovery import run
-
-            run(args)
-            return
-        if args.command in ("serve", "authorize", "uninstall", "workflow"):
-            from .bridge.server import run
-
-            run(args)
-            return
-        if args.command == "listen":
-            from .bridge.listener import listen
-
-            asyncio.run(listen())
-            return
-        if args.command == "reset":
-            reset(root)
-            return
-        settings = Settings.load(root)
-        if args.command == "demo":
-            demo(settings)
-            return
-        event = conversation(settings, args.run)[args.step]
-        if args.socket is None:
-            print(json.dumps({"type": event.type, "payload": event.payload}, indent=2))
-        else:
-            asyncio.run(emit(args.socket, event))
-    except ModuleNotFoundError as error:
-        if error.name == "aiohttp":
-            parser.error(
-                "install the receiver with uv sync --locked --extra live --extra runtime"
-            )
-        if error.name != "ansi":
+        cli.main(prog_name="ansi-coworker", standalone_mode=False)
+        return
+    except click.ClickException as exc:
+        exc.show()
+        raise SystemExit(exc.exit_code) from None
+    except click.Abort:
+        raise SystemExit(130) from None
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("aiohttp", "ansi"):
             raise
-        parser.error("install the pinned SDK with uv sync --locked --extra runtime")
+        message = "Install the receiver and SDK with uv sync --locked --extra live --extra runtime."
     except sqlite3.Error:
-        parser.error(
-            "Cannot read the receiver store. Check ./ansi-coworker status and the private state directory."
-        )
-    except (ValueError, OSError) as error:
-        if args.command in ("setup", "configure"):
-            from . import ui
-
-            print(
-                ui.style("\n  Setup stopped", "1;31", stream=sys.stderr),
-                file=sys.stderr,
-            )
-            print(f"  {error}", file=sys.stderr)
-            raise SystemExit(2) from None
-        parser.error(str(error))
+        message = "Cannot read the receiver store. Check ./ansi-coworker status and the private state directory."
+    except (ValueError, OSError) as exc:
+        message = str(exc)
+    ui.error("Command failed", message)
+    raise SystemExit(2)
 
 
 if __name__ == "__main__":
