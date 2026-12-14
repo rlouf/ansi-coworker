@@ -1,12 +1,13 @@
 #!/bin/sh
-# Bootstrap the locked checkout and use its installed console command.
+# Use the locked checkout and bootstrap uv on a fresh Linux host.
 set -eu
+umask 077
 cd "$(dirname "$0")"
-if ! command -v uv >/dev/null; then
-    echo "Install uv from https://docs.astral.sh/uv/ or run make demo offline." >&2
-    exit 1
-fi
 if ! command -v ansi >/dev/null; then
     export PATH="$HOME/.local/opt/ansi-0.10.0/bin:$PATH"
+fi
+if ! command -v uv >/dev/null; then
+    command -v python3 >/dev/null || { echo "Install Python 3 or uv to begin." >&2; exit 1; }
+    exec python3 -I src/ansi_linear/bootstrap.py "$@"
 fi
 exec uv run --locked --extra live --extra runtime python -I -m ansi_linear "$@"

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import random
 import sqlite3
 import time
@@ -250,9 +251,12 @@ def run(args):
             if args.verbose:
                 logging.basicConfig(level=logging.WARNING)
                 logging.getLogger("ansi_linear.bridge").setLevel(logging.INFO)
-            web.run_app(
-                application(root, db, config),
-                host="127.0.0.1",
-                port=args.port,
-                access_log=None,
+            # A temporary tunnel has a dedicated socket in private state.
+            # A dead receiver must never expose another process on port 8787.
+            socket = os.environ.get("ANSI_LINEAR_TUNNEL_SOCKET")
+            if socket and socket != str(root / "public.sock"):
+                raise ValueError("Invalid tunnel socket.")
+            address = (
+                {"path": socket} if socket else {"host": "127.0.0.1", "port": args.port}
             )
+            web.run_app(application(root, db, config), **address, access_log=None)

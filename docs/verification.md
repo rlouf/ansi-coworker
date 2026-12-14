@@ -68,7 +68,13 @@ each prompt and installation step, compare interactive and unattended
 results and check private file modes, redaction and recovery. The
 [guest test](../tests/live/vm.py) runs the unattended installer twice
 and uses its workspace, listener and boot files for a real VM restart.
-Linear and the model use local fixtures throughout.
+The [terminal test](../tests/live/first_run.py) runs `./ansi-linear setup`
+in a fresh copy under a pseudo-terminal on that KVM runner. It uses
+Caddy with a disposable CA and redirects only the test copy's provider
+URLs to loopback. It exercises OAuth, replays both signed deliveries,
+checks the original thread's two responses and runs start, status and
+stop. The [route tests](../tests/live/test_guided.py) simulate a temporary
+tunnel and its metadata endpoint. No public tunnel opens in CI.
 
 The guest job checks the [HTTPS allowlist](../deploy/Caddyfile) with a
 disposable local CA. On a GitHub-hosted runner with KVM it also installs

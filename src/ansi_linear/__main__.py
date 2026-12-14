@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import shutil
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -51,6 +52,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="ansi-linear", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     wizard.arguments(commands)
+    for name, description in (
+        ("start", "start the configured receiver and runtime"),
+        ("stop", "stop only the processes started by setup"),
+        ("status", "inspect the local installation"),
+        ("doctor", "check the model, public routes and local services"),
+    ):
+        commands.add_parser(name, help=description)
     commands.add_parser("demo", help="replay the conversation offline")
     commands.add_parser("reset", help="restore the task and back up the previous copy")
     request = commands.add_parser(
@@ -151,6 +159,12 @@ def main() -> None:
     args = parser.parse_args()
     root = Path.cwd()
     try:
+        if args.command in ("start", "stop", "status", "doctor"):
+            from . import managed
+            from .install import Installation
+
+            managed.run(args.command, Installation(root))
+            return
         if args.command in ("setup", "configure"):
             try:
                 wizard.run(args, root)
@@ -198,6 +212,10 @@ def main() -> None:
         if error.name != "ansi":
             raise
         parser.error("install the pinned SDK with uv sync --locked --extra runtime")
+    except sqlite3.Error:
+        parser.error(
+            "Cannot read the receiver store. Check ./ansi-linear status and the private state directory."
+        )
     except (ValueError, OSError) as error:
         parser.error(str(error))
 

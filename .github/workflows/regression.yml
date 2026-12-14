@@ -105,6 +105,7 @@ jobs:
           fi
           if [ -c /dev/kvm ] && sg kvm -c '.venv/bin/python -I tests/live/profiles.py vm-capable'; then
             sg kvm -c 'make test-vm'
+            sg kvm -c '.venv/bin/python tests/live/first_run.py'
             echo "ran=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::Skipped guest execution. QEMU and usable KVM are required."

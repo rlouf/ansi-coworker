@@ -1,0 +1,270 @@
+"""Select the public origin and prove that only the two Linear routes work."""
+
+import asyncio
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import socket
+import ssl
+import time
+from http.client import HTTPConnection, HTTPException
+
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
+
+from . import bootstrap, wizard
+from .host import require
+from .managed import until
+
+WEBHOOK = "/webhooks/linear"
+CALLBACK = wizard.CALLBACK
+DOMAIN = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+
+
+def temporary(redirect):
+    return bool(DOMAIN.fullmatch(redirect.removesuffix(CALLBACK)))
+
+
+def current(services):
+    if services.running("tunnel"):
+        return json.loads(services.record("tunnel").read_text()).get("redirect")
+    return None
+
+
+def tunnel(services):
+    target = services.target
+    tool = bootstrap.install("cloudflared")
+    config = target.state / "quick.yml"
+    service = json.dumps("unix:" + str(target.state / "public.sock"))
+    wizard.save(
+        config,
+        f"""ingress:
+  - path: ^/(oauth/callback|webhooks/linear)$
+    service: {service}
+  - service: http_status:404
+""",
+    )
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    # --url selects Quick Tunnel mode. The two explicit ingress rules take
+    # precedence. Fall back to a closed port, never the default HTTP server.
+    services.launch(
+        "tunnel",
+        [
+            tool,
+            "tunnel",
+            "--config",
+            config,
+            "--no-autoupdate",
+            "--metrics",
+            f"127.0.0.1:{port}",
+            "--management-diagnostics=false",
+            "--url",
+            "http://127.0.0.1:1",
+        ],
+        {"HOME": str(target.state), "PATH": "/usr/bin:/bin"},
+        target.state,
+    )
+
+    def address():
+        require(
+            services.running("tunnel"),
+            "Cloudflare tunnel exited. Check outbound access or use a stable hostname.",
+        )
+        connection = HTTPConnection("127.0.0.1", port, timeout=1)
+        try:
+            connection.request("GET", "/quicktunnel")
+            response = connection.getresponse()
+            name = json.loads(response.read(1024)).get("hostname")
+            if response.status == 200 and isinstance(name, str):
+                origin = "https://" + name.removeprefix("https://")
+                if DOMAIN.fullmatch(origin):
+                    return origin + CALLBACK
+        except (OSError, ValueError, AttributeError, HTTPException):
+            return None
+        finally:
+            connection.close()
+
+    redirect = until(
+        address,
+        45,
+        "No temporary URL yet. Check Cloudflare connectivity or use a stable hostname.",
+    )
+    record = services.record("tunnel")
+    wizard.save(
+        record, json.dumps({**json.loads(record.read_text()), "redirect": redirect})
+    )
+    return redirect
+
+
+def probe_app(token, body, signature):
+    async def probe(request):
+        if request.method == "POST" and (
+            request.headers.get("Linear-Signature") != signature
+            or request.headers.get("Linear-Delivery") != "setup"
+            or await request.read() != body
+        ):
+            raise web.HTTPUnauthorized()
+        return web.Response(
+            headers={"X-Setup-Receipt": token, "Cache-Control": "no-store"}
+        )
+
+    app = web.Application(client_max_size=4096, handler_args={"auto_decompress": False})
+    app.router.add_get(CALLBACK, probe, allow_head=False)
+    app.router.add_post(WEBHOOK, probe)
+    return app
+
+
+async def check_routes(http, origin, token, body, signature):
+    for method, path, status in (
+        ("GET", CALLBACK, 400),
+        ("POST", WEBHOOK, 401),
+        ("GET", "/health", 404),
+        ("GET", "/admin", 404),
+        ("GET", "/9p", 404),
+        ("GET", WEBHOOK, 404),
+        ("POST", CALLBACK, 404),
+    ):
+        options = {}
+        if method == "POST" and path == WEBHOOK:
+            options = {
+                "data": body,
+                "headers": {"Linear-Signature": signature, "Linear-Delivery": "setup"},
+            }
+        async with http.request(
+            method, origin + path, allow_redirects=False, **options
+        ) as response:
+            if status == 404:
+                require(
+                    response.status in (404, 405),
+                    f"Block {method} {path}. Publish only the two Linear routes.",
+                )
+            elif token:
+                require(
+                    response.status == 200
+                    and response.headers.get("X-Setup-Receipt") == token,
+                    f"Check {method} {path}. Preserve the path, signed bytes, delivery and signature headers.",
+                )
+            else:
+                require(
+                    response.status == status,
+                    f"Check {method} {path} and the running receiver.",
+                )
+
+
+async def probe(target, redirect, active):
+    token = None if active else secrets.token_hex(16)
+    body = json.dumps({"probe": secrets.token_hex(16)}).encode()
+    signature = hmac.digest(secrets.token_bytes(32), body, hashlib.sha256).hex()
+    runner = None
+    try:
+        if not active:
+            runner = web.AppRunner(probe_app(token, body, signature), access_log=None)
+            await runner.setup()
+            if temporary(redirect):
+                site = web.UnixSite(runner, str(target.state / "public.sock"))
+            else:
+                site = web.TCPSite(runner, "127.0.0.1", 8787)
+            try:
+                await site.start()
+            except OSError:
+                raise ValueError(
+                    "Cannot bind the probe. Check the private socket or free 127.0.0.1:8787."
+                ) from None
+        async with ClientSession(
+            timeout=ClientTimeout(total=5), auto_decompress=False
+        ) as http:
+            deadline = time.monotonic() + (
+                30 if temporary(redirect) and not active else 0
+            )
+            while True:
+                try:
+                    await check_routes(
+                        http, redirect.removesuffix(CALLBACK), token, body, signature
+                    )
+                    return
+                except (ssl.SSLError, ClientError, TimeoutError, ValueError) as error:
+                    if time.monotonic() < deadline:
+                        await asyncio.sleep(1)
+                        continue
+                    if isinstance(error, ValueError):
+                        raise
+                    raise ValueError(
+                        "HTTPS verification failed. Check DNS, TLS certificates and port 443."
+                    ) from None
+    finally:
+        if runner:
+            await runner.cleanup()
+
+
+def verify(target, redirect, *, active=False):
+    require(
+        wizard.validate("endpoint", redirect.removesuffix(CALLBACK)) == redirect,
+        "Check the HTTPS hostname in ./ansi-linear configure.",
+    )
+    print(
+        "  Checking public HTTPS, callback, signed body and private routes…", flush=True
+    )
+    asyncio.run(probe(target, redirect, active))
+    print("  [ok] Both Linear routes verified.")
+
+
+def choose(services, previous):
+    active = services.running("receiver")
+    redirect = previous
+    if not previous or (temporary(previous) and current(services) != previous):
+        if previous:
+            print(
+                "  The temporary URL expired. Update BOTH URLs in your Linear app after this step."
+            )
+            require(not active, "Run ./ansi-linear stop before renewing the tunnel.")
+        print(
+            "\n  1  Temporary Cloudflare Quick Tunnel for testing, no domain required"
+        )
+        print("  2  My own permanent HTTPS hostname")
+        while (choice := input("Public endpoint [1/2] > ").strip()) not in ("1", "2"):
+            print("  Choose 1 or 2.")
+        if choice == "1":
+            print(
+                "  Cloudflare terminates HTTPS and can see OAuth callbacks and webhook content."
+            )
+            print(
+                "  The public URL lasts only while this tunnel runs and changes on restart."
+            )
+            print("  Use test data. Terms at https://www.cloudflare.com/website-terms/")
+            require(
+                wizard.confirm(
+                    "Install cloudflared privately and open this public tunnel?"
+                ),
+                "No tunnel opened.",
+            )
+            redirect = tunnel(services)
+        else:
+            while True:
+                try:
+                    redirect = wizard.validate(
+                        "endpoint", wizard.read_answer("endpoint")
+                    )
+                    require(not temporary(redirect), "Choose a permanent hostname.")
+                    break
+                except ValueError as exc:
+                    print(f"  {exc}")
+            proxy = services.target.state / "Caddyfile"
+            template = (services.target.checkout / "deploy/Caddyfile").read_text()
+            hostname = redirect.removesuffix(CALLBACK).removeprefix("https://")
+            wizard.save(proxy, template.replace("ansi.example.org", hostname))
+            print(f"  Use {proxy} as a Caddy template or keep your existing proxy.")
+            print(
+                "  Route only GET /oauth/callback and POST /webhooks/linear to 127.0.0.1:8787."
+            )
+            input("Press Enter when DNS and HTTPS are ready > ")
+    while True:
+        try:
+            verify(services.target, redirect, active=active)
+            return redirect
+        except ValueError as exc:
+            print(f"  {exc}")
+            if not wizard.confirm("Retry the public route check?"):
+                raise

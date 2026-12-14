@@ -114,11 +114,13 @@ class Setup(unittest.TestCase):
         journal.parent.mkdir()
         journal.write_bytes(b"private journal")
         for answer in ANSWERS:
-            output = self.cli("setup", answers=[answer, None], status=130)
+            output = self.cli(
+                "setup", "--prepare-only", answers=[answer, None], status=130
+            )
             self.assertIn("Paused", output)
             self.assertFalse(self.target.receiver.exists())
             self.assertEqual(self.target.draft.stat().st_mode & 0o777, 0o600)
-        self.cli("setup", answers=["y"])
+        self.cli("setup", "--prepare-only", answers=["y"])
         self.assertFalse(self.target.draft.exists())
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
         active = self.target.receiver
@@ -141,7 +143,9 @@ class Setup(unittest.TestCase):
         changed = self.target.workspace / "agents/liaison.md"
         changed.write_text("customized")
         inode = active.stat().st_ino
-        self.assertIn("Nothing changed", self.cli("setup", answers=[]))
+        self.assertIn(
+            "Nothing changed", self.cli("setup", "--prepare-only", answers=[])
+        )
         self.assertIn("Nothing changed", self.cli("setup", *self.args, "--apply"))
         self.assertEqual(active.stat().st_ino, inode)
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
@@ -168,9 +172,11 @@ class Setup(unittest.TestCase):
                 raise KeyboardInterrupt
 
         with patch("os.replace", committed):
-            self.cli("setup", answers=[*ANSWERS, "yes"], status=130)
+            self.cli("setup", "--prepare-only", answers=[*ANSWERS, "yes"], status=130)
         self.assertTrue(self.target.draft.exists())
-        self.assertIn("Nothing changed", self.cli("setup", answers=[]))
+        self.assertIn(
+            "Nothing changed", self.cli("setup", "--prepare-only", answers=[])
+        )
         self.assertFalse(self.target.draft.exists())
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
 
@@ -188,12 +194,12 @@ class Setup(unittest.TestCase):
     def test_preview_cancel_and_equivalent_front_ends(self):
         self.assertIn("Preview only", self.cli("setup", *self.args))
         self.assertFalse(self.target.state.exists())
-        self.cli("setup", answers=["invalid", *ANSWERS, "n"])
+        self.cli("setup", "--prepare-only", answers=["invalid", *ANSWERS, "n"])
         self.assertEqual(self.hidden, 2)
         self.assertFalse(self.target.draft.exists())
         self.assertFalse(self.target.receiver.exists())
         self.assertFalse(self.calls)
-        self.cli("setup", answers=[*ANSWERS, "yes"])
+        self.cli("setup", "--prepare-only", answers=[*ANSWERS, "yes"])
         original = self.target.receiver.read_text()
         self.target.receiver.unlink()
         self.cli("setup", *self.args, "--apply")
@@ -283,7 +289,7 @@ class Setup(unittest.TestCase):
     def test_missing_prerequisites_before_prompts_and_offline_option(self):
         self.version = b"ansi 0.9.9"
         self.kvm.side_effect = ValueError("Check /dev/kvm")
-        output = self.cli("setup", answers=["y"], status=1)
+        output = self.cli("setup", "--prepare-only", answers=["y"], status=1)
         self.assertIn("install the paired ansi v0.10.0", output)
         self.assertIn("/dev/kvm", output)
         self.assertIn("Waiting for input", output)

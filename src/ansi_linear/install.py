@@ -8,7 +8,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from . import host
+from . import bootstrap, host
 from .host import require
 
 LISTENER = "liaison-listener"
@@ -47,10 +47,12 @@ class Installation:
         self.boot = self.data / "boot-v0.10.0"
         self.plugin = self.home / ".ansi/plugins" / LISTENER
         self.receiver = self.state / "receiver.env"
+        self.runtime = self.state / "runtime.env"
+        self.profile = self.home / ".ansi/models.toml"
         self.draft = self.state / "setup.pending"
         self.source = self.checkout / "plugins" / LISTENER
 
-    def paths(self):
+    def paths(self, *, stopping=False):
         require(os.getuid() != 0, "Run setup as a dedicated non-root user.")
         for key, path in (
             ("ANSI_LINEAR_STATE_DIR", self.state),
@@ -80,12 +82,14 @@ class Installation:
                     )
                 if parent == self.home:
                     break
+        if stopping:
+            return
         for directory in (self.state, self.data):
             if directory.exists():
                 host.storage(directory)
             else:
                 host.space(next(p for p in directory.parents if p.exists()))
-        for path in (self.receiver, self.draft, self.home / ".ansi/models.toml"):
+        for path in (self.receiver, self.draft, self.profile, self.runtime):
             private_file(path)
         require(
             not (self.state / "RESTORE_PENDING").exists(),
@@ -159,24 +163,76 @@ class Installation:
                 "Review the existing liaison-listener. Its manifest differs from this checkout.",
             )
 
+    def runtime_env(self):
+        from .wizard import existing
+
+        env = child_env()
+        if self.runtime.exists():
+            private_file(self.runtime)
+            settings = existing(self.runtime.read_text())
+            require(
+                settings.keys() <= {"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
+                "Only store model credentials in the wizard's runtime.env.",
+            )
+            env.update(settings)
+        # Never pass the calling shell's unrelated credentials to a daemon.
+        allowed = {
+            "HOME",
+            "PATH",
+            "LANG",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+        }
+        if self.profile.is_file():
+            private_file(self.profile)
+            try:
+                models = tomllib.loads(self.profile.read_text()).get("models", [])
+                for model in models:
+                    name = model.get("api_key_env")
+                    if name and name.endswith(("_KEY", "_TOKEN")):
+                        allowed.add(name)
+            except (ValueError, AttributeError, TypeError):
+                raise ValueError("Check ~/.ansi/models.toml syntax.") from None
+        runtime = {k: v for k, v in env.items() if k in allowed}
+        runtime.update(
+            ANSI_LINEAR_STATE_DIR=str(self.state),
+            ANSI_LINEAR_WORKSPACE=str(self.workspace),
+            ANSI_SHELL_WORKSPACE_ROOT=str(self.workspace.parent),
+            MINIMAL_VM_KERNEL=str(self.boot / "vmlinuz"),
+            MINIMAL_VM_INITRD=str(self.boot / "initramfs.cpio.gz"),
+        )
+        return runtime
+
     def ansi(self, *args, **kwargs):
-        return host.command(*args, cwd=self.checkout, env=child_env(), **kwargs)
+        return host.command(*args, cwd=self.checkout, env=self.runtime_env(), **kwargs)
 
     def binaries(self):
+        tool = bootstrap.path("ansi")
+        if tool.is_file() and shutil.which("ansi") != str(tool):
+            os.environ["PATH"] = str(tool.parent) + os.pathsep + os.environ["PATH"]
         host.version(self.ansi)
         require(
             all(shutil.which(n) for n in ("ansi-runtime", "ansi-shell-guest")),
             "Install ansi-runtime and ansi-shell-guest alongside ansi v0.10.0.",
         )
 
-    def check(self):
+    def check(self, *, model=True):
         checks = (
             ("Private storage", self.paths),
             ("Workspace and plugins", self.inspect),
             ("ansi 0.10.0", self.binaries),
             ("QEMU and KVM", host.virtualization),
-            ("Default model", lambda: host.model(False, self.ansi)),
         )
+        if model:
+            checks += (("Default model", lambda: host.model(False, self.ansi)),)
         ok = True
         for title, check in checks:
             try:
@@ -282,19 +338,11 @@ class Installation:
                     "Installation changed during setup. Review and retry.",
                 )
                 ready.rename(target)
-        runtime = child_env()
-        runtime.update(
-            ANSI_LINEAR_STATE_DIR=str(self.state),
-            ANSI_LINEAR_WORKSPACE=str(self.workspace),
-            ANSI_SHELL_WORKSPACE_ROOT=str(self.workspace.parent),
-            MINIMAL_VM_KERNEL=str(self.boot / "vmlinuz"),
-            MINIMAL_VM_INITRD=str(self.boot / "initramfs.cpio.gz"),
-        )
         host.command(
             "ansi",
             "doctor",
             cwd=self.workspace,
-            env=runtime,
+            env=self.runtime_env(),
             raw=True,
             error="Run ansi doctor privately in the live workspace, then retry setup.",
         )

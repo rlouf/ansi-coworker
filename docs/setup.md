@@ -1,122 +1,135 @@
 # Set up ansi-linear
 
-From a clean checkout on the Linux host, run one command as the user
-who will run ansi.
+Start with a dedicated, non-root account on x86-64 Ubuntu 24.04 with
+working KVM, Git, Python 3 and outbound internet access. Check that the
+host exposes `/dev/kvm` before renting a VM. Some providers disable
+nested virtualization. You need a Linear workspace admin, a test team
+and a model account. SSH works. You can approve Linear in a browser on
+another computer.
 
 ```sh
+git clone https://github.com/rlouf/ansi-linear.git
+cd ansi-linear
 ./ansi-linear setup
 ```
 
-The [launcher](../ansi-linear) uses [uv](https://docs.astral.sh/uv/)
-and the lockfile. With the checkout's virtual environment active you can
-use `ansi-linear setup` and `ansi-linear configure` directly. Use a private
-terminal. The wizard asks for the two app secrets with echo off.
-
-Setup prepares one user’s [foreground installation](quickstart.md#connect-a-test-team).
-Have a public HTTPS hostname and permission to create an agent app in
-a test workspace. You'll authorize the app and start the processes
-[after setup](#connect-the-prepared-host). If you already run the
-[systemd deployment](deployment.md), manage it as the existing service
-account using that guide. Keep one receiver and one journal per installation.
+Run the wizard in a private terminal. Press Ctrl-C to pause and repeat
+the last command to resume. Keep the checkout in place while the services
+are running. Use one receiver and one journal per installation. If you
+already use the [systemd deployment](deployment.md), manage it through that guide.
 
 ## Check the host
 
-Run `./ansi-linear setup --check` at any time. It checks local
-prerequisites before asking for app credentials. It makes no model
-request and starts no services.
+1. **Tools.** With your approval, the [launcher](../ansi-linear) can install
+   uv 0.13.9 and ansi 0.10.0, including the runtime and shell guest, under
+   `~/.local/opt/ansi-linear`. It checks [pinned SHA-256 digests](../src/ansi_linear/bootstrap.py).
+   uv installs the locked Python dependencies in `.venv`. The wizard
+   offers to install missing QEMU and curl packages on apt-based systems
+   and grant the current user KVM access. Only the system changes need sudo.
+2. **Model.** Keep an existing ansi default or choose Anthropic Messages
+   or OpenAI Chat Completions. Supply a model ID available to your account
+   and a key at the hidden prompt. You can check the model with a small
+   billable request. The runtime can also contact the model during startup.
+   It sees authorized issue content. See [other providers](adapt.md#change-the-model)
+   to use a custom profile.
+3. **Storage.** Keep at least 1 GiB free and allow room for guest images,
+   the journal and backups. Use private directories you own with mode
+   `0700`, private files with mode `0600` and no symlinks. Keep only the
+   installed `live/` project under the guest mount `work/`.
 
-| If the check fails | What to do |
+`./ansi-linear setup --check` inspects prerequisites without installing
+host tools, asking for app secrets or making model requests. Run it with
+uv available. If the machine cannot run a guest, try `make demo`. The
+offline example uses Make and Python 3.11+.
+
+## Choose a public endpoint
+
+| Choice | How it works |
 | --- | --- |
-| Private storage | Use a dedicated non-root Linux user with at least 1 GiB free. Keep the checkout separate from `~/.local/state/ansi-linear` and `~/.local/share/ansi-linear`. Use real directories owned by that user with mode `0700` and private files with mode `0600`. Keep other files outside the guest's `work/` parent. |
-| Workspace or plugin conflict | Inspect any existing installation. [Retire old plugin names](linear.md#upgrade-an-existing-installation) and keep just one global `liaison-listener`. Back up the journal and store together before repairing a partial installation. |
-| Missing or incompatible ansi | [Install the pinned tools](quickstart.md#install-the-local-tools). Keep `ansi`, `ansi-runtime` and `ansi-shell-guest` from v0.10.0 together on `PATH`. Install curl for the verified boot download. |
-| QEMU or KVM | Use x86-64 Linux with virtualization enabled. Install `qemu-system-x86`. Have the administrator grant this account KVM group access and sign in again. |
-| Default model | [Configure one default model](adapt.md#change-the-model) in `~/.ansi/models.toml`. Supply its provider credential to setup and the runtime through your secret manager. Keep that key out of the receiver. |
+| Temporary Cloudflare Quick Tunnel | For test data. After explicit consent the wizard installs the pinned cloudflared client and opens a public `trycloudflare.com` URL. Cloudflare terminates TLS and can see the authorization callback and webhook contents. No domain is needed. The URL lasts only as long as that tunnel. [Cloudflare terms](https://www.cloudflare.com/website-terms/) apply. |
+| Permanent HTTPS hostname | Enter an existing origin such as `https://ansi.example.org`. Use the default HTTPS port without a path. Point your reverse proxy at `127.0.0.1:8787` using the generated `~/.local/state/ansi-linear/Caddyfile` as a template. The wizard leaves your DNS, certificates and running proxy under your control. See [HTTPS deployment](deployment.md#configure-https-and-authorize). |
 
-On an unsupported host, choose the offline example when prompted or
-run `make demo`. Setup exits with a nonzero status until the host is ready.
+Publish only GET `/oauth/callback` and POST `/webhooks/linear`. Keep the
+port and runtime private. For a tunnel, the target is a private Unix
+socket. Setup checks the TLS certificate, callback, signed request
+bytes, delivery headers and blocked paths before collecting app secrets.
+If verification fails, correct the proxy and retry the check. For a
+temporary URL, check outbound Cloudflare access or switch to your own host.
 
-## Answer the prompts
+## Connect Linear
 
-1. Enter your **public HTTPS origin**, for example `https://ansi.example.org`.
-   Use the default HTTPS port and omit paths. Copy the exact redirect and
-   webhook URLs into [your Linear agent app](quickstart.md#register-the-app).
-   Follow the event checklist there and optionally upload [the icon](../assets/ansi.png).
+1. In workspace API settings, create or edit an [agent OAuth app](https://linear.app/developers/agents).
+   Name it **ansi** and optionally upload [the icon](../assets/ansi.png).
+   Copy both URLs shown in the terminal. Enable Agent session events,
+   Issues and Permission changes. Keep OAuth app revocation enabled.
+   See the [event checklist](quickstart.md#register-the-app).
 2. Enter the OAuth client ID. Use **Copy ID** for the test team and
-   for each allowed human, starting with yourself. Separate multiple user
-   UUIDs with commas. Only include people allowed to share content with
-   this model and thread.
-3. Enter the OAuth client secret and the separate webhook signing secret.
-   Review the proposed changes. On a new installation, confirming downloads
-   the [verified boot bundle](runtime.md#linux-guest-boot-on-ansi-v0100),
-   prepares the live sample, installs the [trusted listener](../plugins/liaison-listener/plugin.yaml)
-   and runs `ansi doctor`. Review [the host command](../src/ansi_linear/bridge/listener.py)
-   first. The listener shares the receiver's private store, including tokens.
-4. The last step activates `~/.local/state/ansi-linear/receiver.env`.
-   New installations leave project creation, board changes, MCP reads
-   and GitHub publishing off. Existing settings remain in place.
+   each allowed human, starting with yourself. Separate multiple UUIDs
+   with commas. Enter the client secret and the separate webhook signing
+   secret with echo disabled.
+3. Review the proposed changes. Applying prepares the [verified boot files](runtime.md#linux-guest-boot-on-ansi-v0100),
+   a private copy of the live sample and the trusted [listener](../plugins/liaison-listener/plugin.yaml).
+   Review [its host command](../src/ansi_linear/bridge/listener.py) first.
+   It shares the receiver's SQLite store, including tokens. Setup runs
+   `ansi doctor` before activating the receiver settings.
+4. Approve background startup. Open the private one-use browser link
+   within ten minutes. Authorize the app for the selected team. Linear
+   requests `read,write,app:assignable,app:mentionable` for app identity,
+   activities, mentions and delegation. Press Enter after the browser
+   confirms installation. An expired link can be regenerated in place.
+   The receiver checks the app and team before starting the runtime.
+5. Choose the optional conversation check. In a test issue, mention
+   **@ansi** using the picker and include the exact question and code.
+   Reply with the second prompt in the same thread. The wizard waits
+   up to two minutes per step for signed delivery, a completed turn and
+   a response receipt. It reads local state and never polls Linear.
+   Check the answer yourself. The sample prints nothing, including no newline.
+   If a check times out, inspect status and repeat setup to try again.
 
-**Pause and resume.** Press Ctrl-C and repeat the same command. Completed
-answers, including any secrets entered so far, are kept in a mode `0600`
-file named `setup.pending` beside `receiver.env`. Declining at review or
-running `./ansi-linear setup --discard-draft` removes the unfinished answers.
-If an install step fails, correct the problem and retry. Setup reuses
-completed directories and leaves the previous receiver file active until
-the new one is ready. It never resets an existing workspace or journal.
+The default answers questions about the packing-list sample. Board
+changes, project creation, extra MCP reads and GitHub publishing are
+optional. See [adapt the agent](adapt.md).
 
-## Connect the prepared host
+## Manage the installation
 
-[Configure HTTPS](deployment.md#configure-https-and-authorize) for the
-foreground receiver. Forward only the callback and signed webhook to
-`127.0.0.1:8787`. Open two private shells at the checkout root and
-run this block in **both**.
+Run commands from the same checkout as the same user.
 
-```sh
-umask 077
-export PATH="$PWD/.venv/bin:$HOME/.local/opt/ansi-0.10.0/bin:$PATH"
-export ANSI_LINEAR_STATE_DIR="$HOME/.local/state/ansi-linear"
-export ANSI_LINEAR_WORKSPACE="$HOME/.local/share/ansi-linear/work/live"
-```
+| Command | Effect |
+| --- | --- |
+| `./ansi-linear status` | Inspect local process ownership, access, listener health and the latest request and reply times. |
+| `./ansi-linear doctor` | Probe the model, public routes and local health. The model check can incur a charge. |
+| `./ansi-linear stop` | Stop only the tunnel, receiver and runtime launched by this installation. Keep credentials, authorization, workspace and journal. |
+| `./ansi-linear start` | Start an authorized installation with a valid endpoint. Repeated starts reuse the processes. |
+| `./ansi-linear setup` | Resume setup or reconnect after a tunnel expires. Update **both** URLs in Linear when the hostname changes. |
+| `./ansi-linear configure` | Edit one setting. For example, use `./ansi-linear configure --only actor_ids` to replace the entire list of permitted people. Enter keeps the old value. Stop and restart to apply changes. |
 
-**Receiver shell.** With no model key in this shell, use
-[Authorize and start](quickstart.md#authorize-and-start) through the
-browser confirmation. On subsequent starts with an active grant, load
-the receiver file and run `ansi-linear serve --port 8787`. Skip generating
-a new link.
+The background processes are independent of the terminal. Reboot or
+a host policy that kills user processes at logout can stop them.
+For automatic restart and supervised operation choose the
+[systemd deployment](deployment.md) with permanent HTTPS.
 
-**Runtime shell.** Supply the provider credential here. The wizard has
-already prepared the model's workspace and boot files. Keep the receiver
-environment out of this shell.
+### Files and recovery
 
-```sh
-export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-linear/boot-v0.10.0/vmlinuz"
-export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-linear/boot-v0.10.0/initramfs.cpio.gz"
-cd "$ANSI_LINEAR_WORKSPACE"
-export ANSI_SHELL_WORKSPACE_ROOT="$(dirname "$PWD")"
-ansi doctor && ansi runtime serve
-```
+The wizard keeps unfinished answers, including any secrets entered so
+far, in `~/.local/state/ansi-linear/setup.pending`. Declining at review or
+running `./ansi-linear setup --discard-draft` removes the draft. Setup
+reuses completed directories and preserves existing workspace edits.
+Cancelling before startup completes stops processes created by that run.
+A temporary URL can change when you resume.
 
-[Ask the first question](quickstart.md#ask-without-changing-the-issue).
-Check delivery in the original thread. See [diagnostics and removal](quickstart.md#stop-or-investigate)
-if a reply is missing or you're done testing.
+The receiver reads `receiver.env` and the model key goes in `runtime.env`
+in that same private directory. The model profile is `~/.ansi/models.toml`.
+If you manage an existing model key externally, provide it again when
+starting the runtime. Never put secrets in issues, shell history, the
+checkout or the guest. The wizard accepts literal `KEY=value` assignments
+and preserves comments. Keep custom shell expressions in a
+[manual installation](quickstart.md#connect-a-test-team).
 
-## Revisit one setting
-
-Run `./ansi-linear configure` to choose a setting, or go straight to it.
-
-```sh
-./ansi-linear configure --only actor_ids
-```
-
-Enter the complete replacement list or press Enter to keep it. For
-`endpoint` changes, also update the proxy, redirect and webhook in Linear.
-Restart the receiver with the updated environment. Keep the same team
-and OAuth client once the grant is bound. Changing the allowlist cannot
-recall a delivered activity.
-
-The wizard reads literal `KEY=value` lines without executing the file.
-It preserves comments and untouched assignments. If you have custom shell
-expressions, keep using the [manual setup](quickstart.md#connect-a-test-team).
+For a wrong client or secret, stop the managed processes, correct the
+setting with `./ansi-linear configure` and rerun setup. Keep the same
+team and client after authorization. Stopping services leaves the grant
+active. See [diagnostics and revocation](quickstart.md#stop-or-investigate)
+before retiring a host.
 
 ## Unattended setup
 
@@ -129,18 +142,25 @@ Never put secrets in TOML or command arguments.
 test -e "$HOME/ansi-linear.toml" || install -m 0600 config/setup.toml.example "$HOME/ansi-linear.toml"
 ```
 
-After editing, preview the plan. The second command applies it. Neither
-command reads terminal input.
+Install the [pinned tools](quickstart.md#install-the-local-tools) and
+configure your model first. Preview or apply without prompting.
 
 ```sh
 ./ansi-linear setup --config "$HOME/ansi-linear.toml"
 ./ansi-linear setup --config "$HOME/ansi-linear.toml" --apply
 ```
 
-Repeat the apply command to resume. For later changes use
-`./ansi-linear configure --config "$HOME/ansi-linear.toml" --apply`.
-Include only the settings to change. Existing secrets are reused even
-if the environment contains different values. To replace both, explicitly
-set `rotate_secrets = true` in the file and supply both new secrets.
-Remove that setting after rotation. Authorization and the live check
-remain pending until you [connect the prepared host](#connect-the-prepared-host).
+Repeat apply to resume. Use `./ansi-linear configure --config FILE --apply`
+for edits. Include only settings to change. To rotate both secrets, set
+`rotate_secrets = true` and supply both new secrets. Remove the flag
+after rotation. Unattended apply prepares files and leaves network
+exposure, OAuth and startup pending. Interactive `setup --prepare-only`
+has the same stopping point.
+
+## Connect the prepared host
+
+Run `./ansi-linear setup` to finish authorization and startup interactively.
+For separate foreground processes, follow the [manual quickstart](quickstart.md#prepare-the-host).
+Use the shared path exports and skip the file and plugin installation
+steps. Use [Authorize and start](quickstart.md#authorize-and-start) with
+your existing receiver file, boot files and model profile.

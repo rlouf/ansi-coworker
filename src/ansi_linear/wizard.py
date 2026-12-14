@@ -51,6 +51,12 @@ def arguments(commands):
         )
         if name == "configure":
             group.add_argument("--only", choices=FIELDS, help="prompt for one setting")
+        else:
+            group.add_argument(
+                "--prepare-only",
+                action="store_true",
+                help="prepare files for manual startup",
+            )
         parser.add_argument(
             "--apply", action="store_true", help="apply --config without prompting"
         )
@@ -204,18 +210,20 @@ def locked(installation):
             os.close(fd)
 
 
+def hidden(prompt):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt)
+        except getpass.GetPassWarning:
+            raise ValueError(
+                "Use a private terminal with hidden input or --config."
+            ) from None
+
+
 def read_answer(field):
     prompt = FIELDS[field] + " > "
-    if field in SECRETS:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            try:
-                return getpass.getpass(prompt)
-            except getpass.GetPassWarning:
-                raise ValueError(
-                    "Use a private terminal with hidden input or --config."
-                ) from None
-    return input(prompt)
+    return hidden(prompt) if field in SECRETS else input(prompt)
 
 
 def confirm(prompt):
@@ -241,7 +249,7 @@ def endpoints(redirect):
     print(f"  Webhook URL    {redirect.removesuffix(CALLBACK)}/webhooks/linear")
 
 
-def interview(installation, args, current, original):
+def interview(installation, args, current, original, select_endpoint=None):
     draft = installation.draft
     base = hashlib.sha256(original.encode()).hexdigest()
     changes = {}
@@ -281,6 +289,28 @@ def interview(installation, args, current, original):
     else:
         fields = [field for field in FIELDS if not current.get(key(field))]
 
+    def checkpoint():
+        save(
+            draft,
+            json.dumps(
+                {
+                    "command": args.command,
+                    "base": base,
+                    "fields": fields,
+                    "changes": changes,
+                }
+            ),
+        )
+
+    if select_endpoint:
+        name = key("endpoint")
+        previous = changes.get(name, current.get(name))
+        redirect = select_endpoint(previous)
+        if redirect != previous:
+            if "endpoint" not in fields:
+                fields.insert(0, "endpoint")
+            changes[name] = redirect
+            checkpoint()
     if not fields:
         return {}
     print("  Ctrl-C pauses here. Completed answers are saved privately on this host.")
@@ -309,20 +339,23 @@ def interview(installation, args, current, original):
             except ValueError as exc:
                 print(f"  {exc}")
                 continue
-            save(
-                draft,
-                json.dumps(
-                    {
-                        "command": args.command,
-                        "base": base,
-                        "fields": fields,
-                        "changes": changes,
-                    }
-                ),
-            )
+            checkpoint()
         if field == "endpoint":
             endpoints(changes[name])
-            print("  Enable Agent session events, Issues and Permission changes.")
+            print(
+                "  Enable Agent session events, Issues, Permission changes and OAuth app revocation."
+            )
+            if select_endpoint:
+                print(
+                    "  In Linear workspace settings → API, create or edit an OAuth app for an agent."
+                )
+                print(
+                    "  Name it ansi, upload assets/ansi.png and copy the two URLs above."
+                )
+                print(
+                    "  Use Copy ID for the team and each person who may ask questions."
+                )
+                print("  Guide at https://linear.app/developers/agents")
     return changes
 
 
@@ -356,7 +389,7 @@ def review(installation, current, changes):
     print("  Keep the model profile, journal, existing grants and board settings.")
 
 
-def configure(installation, args, config):
+def configure(installation, args, config, select_endpoint=None):
     from .bridge.linear import Config
 
     installation.paths()
@@ -375,13 +408,17 @@ def configure(installation, args, config):
         )
         updates = unattended(current, config)
     else:
-        updates = interview(installation, args, current, original)
+        updates = interview(installation, args, current, original, select_endpoint)
         if args.command == "configure" and not updates:
             return
     changes = {k: v for k, v in updates.items() if current.get(k) != v}
     if args.command == "setup":
         require(
-            not any(current.get(name) for name in changes),
+            not any(
+                current.get(name)
+                for name in changes
+                if not (select_endpoint and name == key("endpoint"))
+            ),
             "Settings already exist. Use ansi-linear configure to change them.",
         )
     values = current | changes
@@ -433,7 +470,10 @@ def configure(installation, args, config):
             )
             save(installation.receiver, render(original, changes))
         installation.draft.unlink(missing_ok=True)
-        print("  Host prepared. Restart any running receiver to load changes.")
+        if not select_endpoint:
+            print("  Host prepared. Restart any running receiver to load changes.")
+    if select_endpoint:
+        return checked
     print("\n4  Connect Linear")
     endpoints(checked.redirect)
     print("  Follow docs/setup.md to authorize the app and start the two processes.")
@@ -459,7 +499,19 @@ def run(args, checkout):
         return
     print("ansi-linear   /   " + args.command)
     print("\n1  Check this host")
-    if not installation.check():
+    guided = (
+        args.command == "setup"
+        and config is None
+        and not args.check
+        and not args.prepare_only
+        and sys.stdin.isatty()
+    )
+    if guided:
+        from .prerequisites import prepare_tools
+
+        installation.paths()
+        prepare_tools(installation)
+    if not installation.check(model=not guided):
         print("  See docs/setup.md for fixes. Run make demo for the offline example.")
         if (
             config is None
@@ -482,4 +534,9 @@ def run(args, checkout):
         "Use a terminal or supply --config FILE for unattended setup.",
     )
     with locked(installation):
-        configure(installation, args, config)
+        if guided:
+            from .guided import setup
+
+            setup(installation, args)
+        else:
+            configure(installation, args, config)

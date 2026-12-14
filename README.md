@@ -7,6 +7,21 @@ over a task, open **Assignee** and pick **ansi** as the delegate. You stay
 the assignee. If ansi asks a question, reply in that thread when you're
 ready, even after a restart. You decide when to close the issue.
 
+On a dedicated x86-64 Ubuntu 24.04 host with KVM, Git and Python 3, run
+these commands as a regular user.
+
+```sh
+git clone https://github.com/rlouf/ansi-linear.git
+cd ansi-linear
+./ansi-linear setup
+```
+
+Bring a model API key and Linear workspace admin access. The
+[wizard](docs/setup.md) offers a temporary Cloudflare tunnel for testing
+or your existing HTTPS hostname. It guides app registration, starts the
+agent and checks your first conversation. See [the offline demo](#try-it-offline)
+for a walkthrough without accounts or KVM.
+
 Here’s a shortened conversation from the local packing-list example.
 Names, links and IDs are omitted.
 
@@ -47,23 +62,17 @@ issues. Only the receiver writes to Linear.
 | --- | --- | --- |
 | [Replay the conversation](#try-it-offline) | Git, Make, Python 3.11+ | Scripted events and replies. No accounts, network after cloning or API fees. |
 | [Run real ansi locally](#verify-a-change-locally) | Linux, uv, ansi v0.10.0, Git and Bubblewrap | A real restart, tests and a reviewable diff with a scripted model and local APIs. No keys or provider charges. |
-| [Connect a Linear test team](#set-up-the-host) | A Linear admin, an OAuth app, public HTTPS, a model and a persistent Linux host with QEMU/KVM | Real replies and optional private patches. Budget for hosting, model usage and your Linear plan. No GitHub integration required. |
+| [Connect a Linear test team](#set-up-the-host) | Linear admin access, a model and a persistent Linux host with KVM | Real replies and optional private patches. Budget for hosting, model usage and your Linear plan. No GitHub integration required. |
 | [Publish a draft PR](docs/draft-pr.md) | The connected installation, a disposable GitHub repository, publishing credential and signed check webhook | Creates branches and draft PRs. GitHub Actions minutes and storage may cost extra. Merging stays with you. |
 
 ## Set up the host
 
-On a dedicated x86-64 Linux host with uv, KVM, a configured ansi v0.10.0
-model and an HTTPS hostname, run this from the checkout.
-
-```sh
-./ansi-linear setup
-```
-
-The [installation wizard](docs/setup.md) checks the host, asks for the
-Linear settings and shows what will change. Press Ctrl-C to pause and
-rerun the command to resume. Use `./ansi-linear configure` to revisit one
-choice. You can also [apply a TOML file](docs/setup.md#unattended-setup).
-Finish by [connecting the prepared host](docs/setup.md#connect-the-prepared-host).
+Run `./ansi-linear setup` again to resume. Use `./ansi-linear status`
+to check the receiver and listener, `./ansi-linear configure` to edit
+one setting and `./ansi-linear stop` to stop the processes the wizard
+started. Stopping a temporary tunnel expires its URL. See the
+[setup guide](docs/setup.md) for restart instructions, unattended TOML
+configuration and the [systemd deployment](docs/deployment.md) for reboot recovery.
 
 ## Try it offline
 

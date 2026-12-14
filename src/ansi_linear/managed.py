@@ -1,0 +1,306 @@
+"""Start only this user's quickstart processes. No machine-wide service changes."""
+
+import asyncio
+import hashlib
+import json
+import os
+import secrets
+import select
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from . import host, wizard
+from .bridge import health
+from .bridge.linear import Config
+from .host import require
+from .install import private_file
+
+ROLES = ("tunnel", "receiver", "runtime")
+
+
+def local_env(target):
+    return {
+        "HOME": str(target.home),
+        "PATH": os.environ["PATH"],
+        "ANSI_LINEAR_STATE_DIR": str(target.state),
+        "ANSI_LINEAR_WORKSPACE": str(target.workspace),
+    }
+
+
+def settings(target):
+    private_file(target.receiver)
+    require(target.receiver.exists(), "Run ./ansi-linear setup first.")
+    values = wizard.existing(target.receiver.read_text())
+    config = Config.load(values)
+    host.binding(target.state, config, values)
+    return values, config
+
+
+def database(target):
+    path = target.state / "bridge.sqlite"
+    require(path.is_file() and not path.is_symlink(), "Run ./ansi-linear setup first.")
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+    db.row_factory = sqlite3.Row
+    return closing(db)
+
+
+def authorized(db):
+    return bool(
+        db.execute("SELECT 1 FROM installation WHERE access IS NOT NULL").fetchone()
+    )
+
+
+def until(test, seconds, message):
+    deadline = time.monotonic() + seconds
+    while True:
+        result = test()
+        if result:
+            return result
+        require(time.monotonic() < deadline, message)
+        time.sleep(0.25)
+
+
+class Services:
+    def __init__(self, target):
+        self.target = target
+        self.started = []
+        self.children = {}
+
+    def record(self, role):
+        return self.target.state / (role + ".process")
+
+    @contextmanager
+    def owned(self, role):
+        # Pin the process before testing its launch nonce. Never signal a
+        # reused PID, another checkout's server, or a systemd installation.
+        record = self.record(role)
+        private_file(record)
+        fd = None
+        try:
+            if record.exists():
+                try:
+                    data = json.loads(record.read_text())
+                    pid = int(data["pid"])
+                    fd = os.pidfd_open(pid)
+                    marker = ("ANSI_LINEAR_INSTANCE=" + data["instance"]).encode()
+                    if marker not in Path(f"/proc/{pid}/environ").read_bytes().split(
+                        b"\0"
+                    ):
+                        os.close(fd)
+                        fd = None
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    raise ValueError(
+                        f"Inspect the invalid {record.name} in private host state."
+                    ) from None
+                except (FileNotFoundError, ProcessLookupError, PermissionError):
+                    if fd is not None:
+                        os.close(fd)
+                    fd = None
+            yield fd
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    def running(self, role):
+        with self.owned(role) as fd:
+            return fd is not None
+
+    def stop(self, role):
+        with self.owned(role) as fd:
+            if fd is not None:
+                try:
+                    signal.pidfd_send_signal(fd, signal.SIGINT)
+                except ProcessLookupError:
+                    pass
+                poller = select.poll()
+                poller.register(fd, select.POLLIN)
+                require(
+                    poller.poll(30000),
+                    f"Timed out stopping {role}. Check ./ansi-linear status.",
+                )
+                print(f"  Stopped {role}.")
+        self.record(role).unlink(missing_ok=True)
+        if child := self.children.pop(role, None):
+            child.wait(timeout=3)
+
+    def launch(self, role, args, env, cwd):
+        require(not self.running(role), f"{role} already running.")
+        marker = secrets.token_hex(16)
+        process = subprocess.Popen(
+            args,
+            cwd=cwd,
+            env={**env, "ANSI_LINEAR_INSTANCE": marker},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            umask=0o077,
+        )
+        try:
+            data = {"pid": process.pid, "instance": marker}
+            if role == "receiver":
+                data["config"] = hashlib.sha256(
+                    self.target.receiver.read_bytes()
+                ).hexdigest()
+            wizard.save(self.record(role), json.dumps(data))
+            self.started.append(role)
+            self.children[role] = process
+        except BaseException:
+            process.terminate()
+            process.wait()
+            raise
+
+    def rollback(self):
+        for role in reversed(self.started):
+            self.stop(role)
+
+    def receiver(self, tunnel=False):
+        target = self.target
+        if self.running("receiver"):
+            record = json.loads(self.record("receiver").read_text())
+            require(
+                record["config"]
+                == hashlib.sha256(target.receiver.read_bytes()).hexdigest(),
+                "The running receiver has older settings. Run ./ansi-linear stop, then setup.",
+            )
+        else:
+            require(
+                not health.running(target.state, "writer"),
+                "A separate receiver owns this store. Stop it before using guided setup.",
+            )
+            values, _ = settings(target)
+            env = local_env(target)
+            env.update(
+                {
+                    k: v
+                    for k, v in values.items()
+                    if k.startswith(("LINEAR_", "GITHUB_"))
+                    or k in ("ANSI_LINEAR_GITHUB_REPO", "ANSI_LINEAR_PUBLISH_TOKEN")
+                }
+            )
+            if tunnel:
+                env["ANSI_LINEAR_TUNNEL_SOCKET"] = str(target.state / "public.sock")
+            self.launch(
+                "receiver",
+                [sys.executable, "-I", "-m", "ansi_linear", "serve"],
+                env,
+                target.checkout,
+            )
+
+        def ready():
+            require(
+                self.running("receiver"),
+                "Receiver exited. Check port 8787 and the app settings, then rerun setup.",
+            )
+            return health.running(target.state, "writer")
+
+        until(ready, 20, "Receiver startup timed out. Check ./ansi-linear status.")
+        print("  [ok] Receiver running.")
+
+    def runtime(self):
+        target = self.target
+        with database(target) as db:
+            require(
+                authorized(db), "Authorize this app with ./ansi-linear setup first."
+            )
+            if not self.running("runtime"):
+                require(
+                    not health.running(target.state, "listener"),
+                    "A separate listener already owns the store. Stop it before starting.",
+                )
+                print(
+                    "  Starting the runtime and listener. The first VM image may take several minutes…",
+                    flush=True,
+                )
+                self.launch(
+                    "runtime",
+                    ["ansi", "runtime", "serve"],
+                    target.runtime_env(),
+                    target.workspace,
+                )
+
+            def ready():
+                require(
+                    self.running("runtime"),
+                    "Runtime exited. Check the model and KVM with ./ansi-linear setup --check.",
+                )
+                if health.running(target.state, "listener"):
+                    row = db.execute("SELECT phase FROM listener_state").fetchone()
+                    return row and row[0] == "connected"
+                return False
+
+            until(
+                ready,
+                600,
+                "Listener did not connect. Check ./ansi-linear status and retry setup.",
+            )
+        print("  [ok] Runtime and listener connected.")
+
+
+def status(target):
+    services = Services(target)
+    for role in ROLES:
+        if role != "tunnel" or services.record(role).exists():
+            print(f"  {role}   {'running' if services.running(role) else 'stopped'}")
+    with database(target) as db:
+        info = asyncio.run(health.snapshot(db, target.state))
+        print(
+            f"  Linear access   {info['access']}\n  Listener   {info['listener']['status']}"
+        )
+        for label, sql in (
+            ("Last request", "SELECT max(received) FROM inbox"),
+            (
+                "Last reply",
+                "SELECT max(sent) FROM outbox WHERE kind='response' AND remote IS NOT NULL",
+            ),
+        ):
+            stamp = db.execute(sql).fetchone()[0]
+            print(
+                f"  {label}   "
+                + (
+                    time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(stamp))
+                    if stamp
+                    else "none yet"
+                )
+            )
+    if info["alerts"]:
+        print("  " + ", ".join(info["alerts"]))
+        print("  Run ./ansi-linear setup to reconnect.")
+        raise SystemExit(1)
+
+
+def run(command, target):
+    target.paths(stopping=command == "stop")
+    if command == "status":
+        return status(target)
+    with wizard.locked(target):
+        services = Services(target)
+        if command == "stop":
+            for role in ROLES:
+                services.stop(role)
+            print("  Credentials, workspace and journal retained.")
+            return
+        from . import routing
+
+        _, config = settings(target)
+        quick = routing.temporary(config.redirect)
+        require(
+            not quick or routing.current(services) == config.redirect,
+            "The temporary URL has expired. Use ./ansi-linear setup to renew it.",
+        )
+        require(target.check(), "Fix the host checks above, then retry.")
+        if command == "doctor":
+            host.model(True, target.ansi)
+            routing.verify(target, config.redirect, active=True)
+            return status(target)
+        try:
+            services.receiver(tunnel=quick)
+            services.runtime()
+        except BaseException:
+            services.rollback()
+            raise

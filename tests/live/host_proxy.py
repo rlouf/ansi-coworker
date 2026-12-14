@@ -11,7 +11,7 @@ from aiohttp.test_utils import unused_port
 from fixture import Example, event
 
 
-async def proxy(test, upstream):
+async def proxy(test, upstream, *, trust=None):
     home = Path(test.enterContext(tempfile.TemporaryDirectory()))
     port = unused_port()
     name = f"127.0.0.1:{port}"
@@ -42,6 +42,8 @@ async def proxy(test, upstream):
             test.assertIsNone(caddy.returncode)
             await asyncio.sleep(0.05)
         context = ssl.create_default_context(cafile=str(ca))
+        if trust is not None:
+            trust.write_bytes(ca.read_bytes())
         client = ClientSession(
             base_url="https://" + name, connector=TCPConnector(ssl=context)
         )
