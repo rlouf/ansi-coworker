@@ -2,7 +2,7 @@
 
 ## Recorded local run
 
-All 94 tests in `make test-live` passed in three groups on Linux with
+All 107 tests in `make test-live` passed in groups on Linux with
 Python 3.12 and the [pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
 The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
@@ -10,7 +10,7 @@ shortened event bodies based on the [webhook schema](https://github.com/linear/l
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **6 ms**. The first `thought` reached the stand-in for
+to HTTP 200 was **7 ms**. The first `thought` reached the stand-in for
 Linear in **7 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
@@ -182,8 +182,43 @@ a queued response. Revocation during OAuth prevents an old callback from
 reinstalling the app. A [project test](../tests/live/test_projects.py)
 loses the reply to a project creation already accepted when Stop arrives.
 The confirmation flags the uncertain outcome and restart sends no retry.
-GitHub access in this example is read-only. There is no PR creation job
-or external worker to cancel yet.
+GitHub access in this example is read-only. The sample worker has a
+dedicated session and a separate sandbox for running tests.
+
+## Tested packing-list patches
+
+The [patch tests](../tests/live/test_patch.py) use a fresh Git repository
+with the three unmodified sample files. A scripted liaison asks about
+empty input and stages the native wait. The test restarts the receiver
+and runtime, then replies with the empty-array decision and a Unicode
+requirement. A scripted specialist returns source and tests over the
+installed listener. The host checks out only the approved inputs. A
+local edit to the source stays untouched.
+
+The checks run with system Python 3.13 inside Bubblewrap 0.12.0. The host
+runs the original tests independently, runs discovery with the proposed
+tests, then invokes the CLI with and without `--json`. It checks empty
+output, `café`, `帽子`, a space-containing item, order and duplicates.
+The tests also exercise the zero-byte decision, broken output, read-only
+mounts, hidden host files and environment, and oversized process output.
+
+The loopback file service accepts a signed PUT without an OAuth header.
+The reviewer test follows the private link in the Linear response,
+checks the digest and runs `git apply --check`. A follow-up receives the
+previous implementation. The test applies that revision directly to the
+original base and compares both files and the untouched text tests.
+Another issue completes while the first specialist is blocked. A mention
+cannot launch a worker. Stop cancels a specialist or a running sandbox.
+The host establishes a separate process group before Bubblewrap forks.
+The startup test exercises Stop at several points during launch.
+Removing the project after upload preparation prevents the PUT. A failed
+check or upload leaves the issue In Progress.
+
+The delegation query, project lookup and private upload mutation validate
+against Linear's [GraphQL schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
+The local model provides fixed answers and never runs a guest shell.
+These tests exercise the host sandbox, journal, routing and HTTP delivery.
+Real model behavior and Linear storage permissions still need a live check.
 
 ## Live verification still needed
 
@@ -284,3 +319,18 @@ thread shows a free-text question, and the reply resumes it exactly once.
    team, verify each child’s parent, team and link. Change one child’s
    state and check the parent refreshes without a new turn. Redeliver
    the signed event and confirm there are no duplicate children or posts.
+
+### Verify the patch with a test team
+
+Follow [Deliver a tested patch](linear.md#deliver-a-tested-patch) from a
+fresh sample. Check that the real model asks and waits, then supplies a
+working change. Verify the app can prepare a private upload and that its
+storage host and required PUT headers match the configured allowlist.
+Avoid logging the signed URL. Open the link as a second authorized team
+member and verify that a signed-out browser cannot read it.
+
+Compare the digest, inspect the diff and apply it in a disposable checkout
+at the reported commit. Repeat the commands in the reply after review.
+Request a revision in the same thread. Check the original patch stays
+available and its replacement applies to the original base. Verify the
+human assignee is unchanged and no GitHub credentials were needed.

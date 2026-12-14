@@ -1,10 +1,11 @@
 """Resolve a team's workflow and authorize narrow board writes on the host."""
 
+import json
 import logging
 import time
 from datetime import datetime
 
-from . import state
+from . import packing, state
 from .linear import Failure
 
 LOG = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ CURRENT = """query Delegation($thread: String!, $log: Boolean! = false, $childre
     appUser { id } creator { id app } url @include(if: $log)
     comment { user { id } url @include(if: $log) }
     issue {
-      id team { id } delegate { id } state { id type } labelIds
+      id team { id } project { id } delegate { id } state { id type } labelIds
       description @include(if: $log)
       children(first: 250, filter: {id: {in: $children}}) @include(if: $log) {
         nodes { id identifier url state { name } team { id } }
@@ -45,6 +46,17 @@ UPDATE = """mutation BoardUpdate($id: String!, $input: IssueUpdateInput!) {
   issueUpdate(id: $id, input: $input) { success issue { id } }
 }"""
 
+PROJECT = """query SampleProject($id: String!) {
+  project(id: $id) { id teams(first: 250) { nodes { id } } }
+}"""
+
+
+def retire_samples(db):
+    for row in db.execute(
+        "SELECT thread FROM sample_threads JOIN threads USING(thread) WHERE stopped=0"
+    ).fetchall():
+        state.retire(db, row["thread"])
+
 
 def resolve(items, selector, option):
     matches = [it for it in items if selector in (it["id"], it["name"])]
@@ -59,10 +71,35 @@ async def configure(linear, args):
     if args.create_subissues and not args.work_log:
         raise ValueError("--create-subissues requires --work-log")
     if args.disable:
-        linear.db.execute("DELETE FROM workflow")
+        with state.transaction(linear.db):
+            retire_samples(linear.db)
+            linear.db.execute("DELETE FROM workflow")
         print("Delegated board updates disabled.")
         return
     token = await linear.access()
+    profile = None
+    if args.sample_project:
+        project = (await linear.graphql(token, PROJECT, id=args.sample_project))[
+            "project"
+        ]
+        if (
+            not project
+            or project["id"] != args.sample_project
+            or {"id": linear.config.team} not in project["teams"]["nodes"]
+        ):
+            raise ValueError("Choose a project ID in the installed Linear team")
+        repo, base, files = packing.snapshot(
+            args.sample_repo or ".", args.sample_base or "HEAD"
+        )
+        await packing.probe()
+        profile = (1, project["id"], repo, base, packing.PROFILE, json.dumps(files))
+        print(f"Sample project {project['id']} in team {linear.config.team}")
+        print(f"Worker {packing.PROFILE} using {repo} at {base}")
+        print(
+            "Applying this profile permits private Linear patch uploads for verified delegations in this project."
+        )
+    elif args.sample_repo or args.sample_base:
+        raise ValueError("Set --sample-project to enable the sample worker")
     labels, after = [], None
     while True:
         team = (
@@ -102,10 +139,17 @@ async def configure(linear, args):
     )
     if args.apply:
         with state.transaction(linear.db):
+            old = linear.db.execute("SELECT * FROM sample_profile").fetchone()
+            if old and tuple(old) != profile:
+                retire_samples(linear.db)
             linear.db.execute(
                 "INSERT OR REPLACE INTO workflow VALUES (1,?,?,?)",
                 (progress["id"], review["id"], label and label["id"]),
             )
+            if profile:
+                linear.db.execute(
+                    "INSERT INTO sample_profile VALUES(?,?,?,?,?,?)", profile
+                )
             if args.work_log:
                 linear.db.execute(
                     "INSERT INTO work_log_settings VALUES (1,?)",
@@ -154,6 +198,7 @@ def generation(session, row):
     issue = session["issue"]
     if (
         not issue
+        or (row["project"] and issue.get("project") != {"id": row["project"]})
         or issue["id"] != row["issue"]
         or issue["team"]["id"] != row["team"]
         or issue["delegate"] != {"id": row["app"]}
@@ -191,8 +236,8 @@ async def permits_delivery(linear, job):
     """Revalidate a bound handoff even if this result has no board transition."""
     db = linear.db
     row = db.execute(
-        """SELECT i.thread, i.issue, d.actor, d.generation, team, app
-        FROM work_items i JOIN delegations d USING(thread) JOIN installation
+        """SELECT i.thread, i.issue, d.actor, d.generation, team, app, s.project
+        FROM work_items i JOIN delegations d USING(thread) LEFT JOIN sample_threads s USING(thread) JOIN installation
         WHERE i.request=? AND i.stopped=0 AND d.generation IS NOT NULL""",
         (job["request"],),
     ).fetchone()
@@ -253,11 +298,12 @@ def active(linear, request):
     row = linear.db.execute(
         """
         SELECT i.issue, i.thread, i.activity, i.actor, d.generation, d.owned_label,
-               org, team, app, w.progress, w.review, w.needs_input
+               org, team, app, w.progress, w.review, w.needs_input, s.project
         FROM work_items i JOIN delegations d USING(thread,actor)
+        LEFT JOIN sample_threads s USING(thread)
         JOIN installation JOIN workflow w
         WHERE request=? AND i.stopped=0 AND access IS NOT NULL
-        AND i.mode IN ('checking','delegate','log_refresh')
+        AND i.mode IN ('checking','delegate','log_refresh','worker','result')
     """,
         (request,),
     ).fetchone()
@@ -299,19 +345,37 @@ async def execute(linear, job):
     if not checked:
         return False
     row, token, session, grant = checked
+    # A model's ready outcome alone can never put a sample into review.
+    if (
+        row["project"]
+        and action == "board.ready"
+        and not linear.db.execute(
+            """SELECT 1 FROM patch_jobs j JOIN outbox o ON o.request='result:' || j.id
+            WHERE o.request=? AND o.kind='response' AND o.remote IS NOT NULL
+            AND j.thread=? AND j.stage='done' AND j.failure IS NULL
+            AND j.asset IS NOT NULL AND j.patch IS NOT NULL""",
+            (key, row["thread"]),
+        ).fetchone()
+    ):
+        return False
     patch = changes(row, session["issue"], action)
     if patch is None or not active(linear, key):
         return False
     if not row["generation"]:
         if row["activity"] or action != "board.start":
             return False
-        bound = linear.db.execute(
-            """UPDATE OR IGNORE delegations SET generation=?
-            WHERE thread=? AND generation IS NULL""",
-            (grant, row["thread"]),
-        )
-        if not bound.rowcount:
-            return False
+        with state.transaction(linear.db):
+            bound = linear.db.execute(
+                """UPDATE OR IGNORE delegations SET generation=?
+                WHERE thread=? AND generation IS NULL""",
+                (grant, row["thread"]),
+            )
+            if not bound.rowcount:
+                return False
+            linear.db.execute(
+                """INSERT INTO sample_threads SELECT ?, project FROM sample_profile WHERE project=?""",
+                (row["thread"], (session["issue"].get("project") or {}).get("id")),
+            )
     if patch:
         state.begin_write(linear.db, job, "board update")
         result = await linear.graphql(token, UPDATE, id=row["issue"], input=patch)

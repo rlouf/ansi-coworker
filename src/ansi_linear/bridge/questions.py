@@ -35,10 +35,11 @@ def prior_context(db, row, reserved=0):
 def record_turn(db, row, event):
     """The completed attempt commits the wait and its structured output together."""
     result = event.get("payload", {}).get("result", {})
+    output = "packing.proposal" if row["mode"] == "worker" else "liaison.update"
     updates = [
         p["payload"]
         for p in result.get("publish_event_requests", [])
-        if p["event_type"] == "liaison.update" and p["at"] is None
+        if p["event_type"] == output and p["at"] is None
     ]
     # Hold queued replies until the associated activity is in the outbox.
     db.execute(

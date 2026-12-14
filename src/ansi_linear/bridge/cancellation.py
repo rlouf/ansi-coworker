@@ -29,12 +29,30 @@ async def cancel_session(namespace, session, command):
 
 
 async def drain(db, runtime, root):
+    # Specialists have a dedicated session per job. They never share the
+    # liaison's turn or its human wait.
+    for request, finished in db.execute("""
+        SELECT request, finished FROM executions JOIN work_items USING(request)
+        WHERE mode='worker' AND stopped=1
+    """).fetchall():
+        # A finished turn can have a local sandbox still registered.
+        # The listener has already drained that process before this call.
+        if not finished:
+            await cancel_session(
+                runtime.namespace,
+                "agent/packer/packing-" + request.removeprefix("worker:"),
+                {"op": "cancel", "cascade": True},
+            )
+        with state.transaction(db):
+            db.execute("DELETE FROM executions WHERE request=?", (request,))
+            db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
+        state.wake(root, "writer")
     # One issue shares one ansi session. An unrelated running turn must
     # finish before we can retire a parked wait using subtree cancellation.
     rows = db.execute("""
         SELECT e.*, i.issue, 'agent/liaison/linear-' || org || '-' || issue AS session
         FROM executions e JOIN work_items i USING(request) JOIN installation
-        WHERE i.stopped=1
+        WHERE i.stopped=1 AND i.mode!='worker'
     """).fetchall()
     cleared = set()
     for row in rows:
@@ -42,7 +60,7 @@ async def drain(db, runtime, root):
             continue
         sibling = db.execute(
             """SELECT MIN(e.waiting) FROM executions e JOIN work_items i USING(request)
-            WHERE i.issue=? AND i.stopped=0""",
+            WHERE i.issue=? AND i.stopped=0 AND i.mode!='worker'""",
             (row["issue"],),
         ).fetchone()[0]
         if sibling == 0:

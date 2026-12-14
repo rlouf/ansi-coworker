@@ -95,6 +95,17 @@ def main() -> None:
         action="store_true",
         help="create proposed sub-issues in the same team (requires --work-log)",
     )
+    board.add_argument(
+        "--sample-project",
+        help="Linear project UUID for tested packing-list patches and private uploads",
+    )
+    board.add_argument(
+        "--sample-repo",
+        help="local ansi-linear Git checkout (default: current directory)",
+    )
+    board.add_argument(
+        "--sample-base", help="Git revision to pin at setup (default: HEAD)"
+    )
     receiver = commands.add_parser(
         "serve", help="serve OAuth and webhooks on loopback behind HTTPS"
     )

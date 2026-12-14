@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ansi import ProtocolError, Runtime
 
-from . import cancellation, checkpoints, projects, questions, state
+from . import cancellation, checkpoints, patches, projects, questions, state
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,12 @@ SELECT i.*, org, team, EXISTS (
     ) AS check_board
 FROM work_items i JOIN installation
 WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
-AND i.mode IN ('advice','delegate','github')
+AND i.mode IN ('advice','delegate','github','worker','result')
+-- Serialize revisions behind their correlated result, even during a restart.
+AND (i.mode IN ('worker','result') OR (
+    NOT EXISTS (SELECT 1 FROM patch_jobs j WHERE j.thread=i.thread AND j.stage!='done')
+    AND NOT EXISTS (SELECT 1 FROM outbox o JOIN inbox b USING(request)
+        WHERE b.thread=i.thread AND o.kind='work.start' AND o.remote IS NULL)))
 -- A second delegated task cannot replace an unanswered wait in this
 -- shared issue session. Mentions and feedback are still runnable.
 AND NOT (i.mode='delegate' AND EXISTS (
@@ -37,7 +42,7 @@ AND NOT (i.mode='delegate' AND EXISTS (
     AND asker.thread!=i.thread))
 AND NOT EXISTS (
     SELECT 1 FROM inbox busy JOIN threads b USING(thread)
-    WHERE b.issue=i.issue AND busy.finished=0
+    WHERE b.issue=i.issue AND busy.finished=0 AND busy.mode!='worker'
     AND (busy.event IS NOT NULL OR (busy.mode='checking' AND b.stopped=0)))
 AND (activity IS NULL OR EXISTS (
     SELECT 1 FROM inbox original WHERE original.thread=i.thread
@@ -69,12 +74,23 @@ async def publish(db, runtime, row):
         "mode": row["mode"],
         "can_propose_project": bool(row["can_propose_project"]),
     }
-    if row["mode"] == "github":
+    if row["mode"] in ("worker", "result"):
+        kind = "packing.request" if row["mode"] == "worker" else "work.finished"
+        payload = json.loads(row["body"])
+        payload.update(
+            organization_id=row["org"],
+            issue_id=row["issue"],
+            agent_session_id=row["thread"],
+            request_id=row["request"],
+        )
+    elif row["mode"] == "github":
         kind = "github.feedback"
         payload.update(json.loads(row["feedback"]))
     else:
         kind = "linear.reply" if row["activity"] else "linear.request"
         payload["actor_id"] = row["actor"]
+        if phase := patches.phase(db, row):
+            payload["sample_patch"] = phase
         if repo := os.getenv("ANSI_LINEAR_GITHUB_REPO"):
             payload["github_repo"] = repo
         if row["activity"]:
@@ -109,7 +125,10 @@ def collect(db, event):
         if not changed.rowcount:
             return False
         kind = event["type"]
-        update = kind == "liaison.update" and event["source"] == "agent:liaison"
+        proposal = kind == "packing.proposal" and event["source"] == "agent:packer"
+        update = proposal or (
+            kind == "liaison.update" and event["source"] == "agent:liaison"
+        )
         if not update and (
             event["source"] != "ansi"
             or kind
@@ -129,10 +148,11 @@ def collect(db, event):
             f"""SELECT i.*, org, access IS NOT NULL AS enabled
                         FROM work_items i JOIN installation
                         WHERE {parent}
-                        AND 'agent/liaison/linear-' || org || '-' || issue = ?""",
+                        AND CASE WHEN i.mode='worker' THEN 'agent/packer/packing-' || substr(request,8)
+                            ELSE 'agent/liaison/linear-' || org || '-' || issue END = ?""",
             (event.get("caused_by"), event.get("session_id")),
         ).fetchone()
-        if not row:
+        if not row or (update and proposal != (row["mode"] == "worker")):
             return False
         request = row["request"]
         if kind == "runtime.attempt.started":
@@ -161,6 +181,17 @@ def collect(db, event):
             return False
         if kind == "runtime.attempt.completed":
             questions.record_turn(db, row, event)
+            if row["mode"] in ("worker", "result"):
+                if db.execute(
+                    "SELECT finished FROM inbox WHERE request=?", (request,)
+                ).fetchone()[0]:
+                    db.execute("DELETE FROM executions WHERE request=?", (request,))
+                    if row["mode"] == "worker":
+                        patches.proposal(db, row, None)
+                    else:
+                        patches.handoff(db, row, None)
+                    return True
+                return False
             if event.get("payload", {}).get("result", {}).get("wait_requests"):
                 db.execute(
                     "UPDATE executions SET waiting=1 WHERE request=?", (request,)
@@ -174,7 +205,15 @@ def collect(db, event):
             return False
         db.execute("DELETE FROM executions WHERE request=? AND waiting=0", (request,))
         db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
-        if kind == "runtime.attempt.cancelled" or not row["enabled"]:
+        if not row["enabled"]:
+            return False
+        if row["mode"] == "worker":
+            patches.proposal(db, row, event.get("payload") if proposal else None)
+            return True
+        if row["mode"] == "result":
+            patches.handoff(db, row, event.get("payload") if update else None)
+            return True
+        if kind == "runtime.attempt.cancelled":
             return False
         if update:
             data = event["payload"]
@@ -185,6 +224,8 @@ def collect(db, event):
                     {"body", "project"},
                     {"body", "outcome"},
                     {"body", "outcome", "work_log"},
+                    {"body", "outcome", "empty"},
+                    {"body", "outcome", "empty", "work_log"},
                 )
                 or not isinstance(data["body"], str)
                 or not data["body"].strip()
@@ -206,6 +247,15 @@ def collect(db, event):
                         "error",
                         "I couldn’t save my question. Please ask me to retry in this thread.",
                     )
+            elif outcome == "implement":
+                patches.request_change(db, row, data)
+            elif patches.phase(db, row) and outcome == "ready":
+                state.enqueue(
+                    db,
+                    request,
+                    "error",
+                    "A tested patch is required for review in this project. Reply to continue the sample task.",
+                )
             elif row["mode"] == "delegate" and (
                 outcome == "ready" or (outcome == "resumed" and row["matched"])
             ):
@@ -235,9 +285,11 @@ async def bridge(root, db, runtime, sock):
     # Recover an ambiguous publish before replaying its completion. Block the
     # stream during subsequent publishes until we know the durable event ID.
     lock = asyncio.Lock()
+    tests = {}
 
     async def drain():
         async with lock:
+            await patches.schedule(db, root, group, tests)
             await cancellation.drain(db, runtime, root)
             while row := db.execute(NEXT).fetchone():
                 # Only request a transition when this turn is runnable. The
@@ -266,6 +318,7 @@ async def bridge(root, db, runtime, sock):
                     state.wake(root, "writer")
             if event["type"] in (
                 "liaison.update",
+                "packing.proposal",
                 "runtime.wait.matched",
                 "runtime.attempt.completed",
                 "runtime.attempt.cancelled",
@@ -274,8 +327,8 @@ async def bridge(root, db, runtime, sock):
                 await drain()
         raise ConnectionError("ansi journal stream closed")
 
-    await drain()
     async with asyncio.TaskGroup() as group:
+        await drain()
         group.create_task(receive())
         group.create_task(tail())
 

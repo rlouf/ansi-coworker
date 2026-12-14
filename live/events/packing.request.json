@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "organization_id": {"type": "string", "minLength": 1},
+    "issue_id": {"type": "string", "minLength": 1},
+    "agent_session_id": {"type": "string", "minLength": 1},
+    "request_id": {"type": "string", "minLength": 1},
+    "work_id": {"type": "string", "minLength": 1},
+    "empty": {"enum": ["array", "silent"]},
+    "brief": {"type": "string", "minLength": 1},
+    "reply": {"type": "string", "minLength": 1},
+    "source": {"type": "string", "minLength": 1},
+    "regression": {"type": "string", "minLength": 1},
+    "task": {"type": "string", "minLength": 1},
+    "tests": {"type": "string"}
+  },
+  "required": ["organization_id", "issue_id", "agent_session_id", "request_id", "work_id", "empty", "brief", "reply", "source", "regression", "task", "tests"],
+  "additionalProperties": false
+}

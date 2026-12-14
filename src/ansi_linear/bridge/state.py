@@ -32,6 +32,14 @@ CREATE TABLE IF NOT EXISTS work_log_settings (
     singleton INTEGER PRIMARY KEY REFERENCES workflow ON DELETE CASCADE,
     create_subissues INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sample_profile (
+    singleton INTEGER PRIMARY KEY REFERENCES workflow ON DELETE CASCADE,
+    project TEXT NOT NULL, repo TEXT NOT NULL, base TEXT NOT NULL,
+    profile TEXT NOT NULL, files TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sample_threads (
+    thread TEXT PRIMARY KEY REFERENCES threads, project TEXT NOT NULL
+);
 -- An eligible thread has no authority until the writer binds a unique
 -- Linear history record. A second thread cannot claim the same delegation.
 CREATE TABLE IF NOT EXISTS delegations (
@@ -83,6 +91,12 @@ CREATE TABLE IF NOT EXISTS outbox (
 CREATE TABLE IF NOT EXISTS pending_writes (
     id TEXT PRIMARY KEY REFERENCES outbox, effect TEXT NOT NULL, started REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS patch_jobs (
+    id TEXT PRIMARY KEY REFERENCES outbox, thread TEXT NOT NULL REFERENCES threads,
+    decision TEXT NOT NULL, stage TEXT NOT NULL,
+    source TEXT, tests TEXT, patch TEXT, asset TEXT, failure TEXT
+);
+CREATE INDEX IF NOT EXISTS patch_by_thread ON patch_jobs(thread,stage);
 -- Keep only the owned section. The rest of the description belongs to the team.
 CREATE TABLE IF NOT EXISTS work_logs (
     issue TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
@@ -186,6 +200,10 @@ def retire(db, thread, *, actor=None, activity=None):
     ).rowcount:
         return
     db.execute("DELETE FROM github_watches WHERE thread=?", (thread,))
+    db.execute(
+        "UPDATE patch_jobs SET stage='cancelled' WHERE thread=? AND stage!='done'",
+        (thread,),
+    )
     db.execute(
         """UPDATE project_drafts SET status='cancelled'
         WHERE status IN ('eligible','pending','approved')

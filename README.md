@@ -11,6 +11,7 @@ so you can verify the answer yourself.
 | [Connect a test team](docs/linear.md) | Install an app with its own icon and identity. Signed webhooks wake ansi. The agent answers in the original thread with read-only access to the sample. |
 | [Delegate a question](docs/linear.md#enable-delegated-board-updates) | Preview your team's workflow and opt in. Picking ansi as delegate can move work to In Progress and return an answer for review. A separate mention leaves the board alone. |
 | [Answer later](docs/linear.md#answer-a-question-after-a-restart) | Delegate the JSON export brief, let ansi ask about empty output, restart it and reply in the original thread without another mention. |
+| [Review a tested patch](docs/linear.md#deliver-a-tested-patch) | Enable one disposable project. A specialist implements JSON export, the host checks it in isolation and ansi returns a private patch in the same thread. Ask for revisions there. |
 | [Keep a Work log](docs/linear.md#keep-a-work-log) | Track the plan, decisions, evidence and next step in one section. Review proposed sub-issues or let ansi create them and report their status on the parent. |
 | [Stop a thread](docs/linear.md#stop-a-thread-or-revoke-access) | Use Linear’s Stop button to cancel a turn or an unanswered question. Other conversations can continue. Closing the issue stops all its threads. |
 | [Connect Linear reads](docs/linear.md#connect-linear-reads) | Look up issues, comments, projects, teams and documents through this repository’s [read-only plugin](plugins/linear-reads/plugin.yaml) and Linear’s hosted MCP server. |
@@ -25,6 +26,8 @@ routes the conversation and the receiver sends replies as the Linear app.
 Board updates are off by default. When enabled, the receiver verifies
 the delegation before changing a status or a configured blocker label.
 Description edits and sub-issue creation each have their own opt-in.
+The optional patch worker only handles the packing-list sample. It uses
+Linux Bubblewrap and Linear file storage. No GitHub token is needed.
 The human keeps ownership and decides when the issue is done.
 Both [MCP connections](docs/linear.md#choose-data-sources)
 are optional and read-only. Only the receiver can create a project after

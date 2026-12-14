@@ -63,6 +63,9 @@ class Board:
             "needs_input": "Blocked",
             "work_log": False,
             "create_subissues": False,
+            "sample_project": None,
+            "sample_repo": None,
+            "sample_base": None,
             "apply": True,
             "disable": False,
         }

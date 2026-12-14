@@ -103,20 +103,26 @@ def issue_control(db, app, event):
         and old.get("delegateId") == app["app"]
         and issue.get("delegateId") != app["app"]
     )
-    if not (closed or removed) or not new_control(db, event):
+    project_move = "projectId" in old and old["projectId"] != issue.get("projectId")
+    if not (closed or removed or project_move) or not new_control(db, event):
         return
     cutoff = timestamp(issue.get("updatedAt") or event.get("createdAt"))
     # A delayed control for an old handoff must not stop a newer session.
     rows = db.execute(
-        """SELECT t.thread,d.actor,d.generation FROM threads t
+        """SELECT t.thread,d.actor,d.generation,s.project FROM threads t
         LEFT JOIN thread_origins o USING(thread) LEFT JOIN delegations d USING(thread)
+        LEFT JOIN sample_threads s USING(thread)
         WHERE t.issue=? AND (? IS NULL OR o.created IS NULL OR o.created<=?)""",
         (identifier(issue.get("id")), cutoff, cutoff),
     ).fetchall()
     for row in rows:
-        if closed or row["generation"]:
+        if (
+            closed
+            or (removed and row["generation"])
+            or (project_move and row["project"] == old["projectId"] and row["project"])
+        ):
             retire(db, row["thread"])
-        elif row["actor"]:
+        elif removed and row["actor"]:
             # A pending lookup can no longer bind the stale delegation.
             db.execute("DELETE FROM delegations WHERE thread=?", (row["thread"],))
 

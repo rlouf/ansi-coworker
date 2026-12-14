@@ -4,9 +4,11 @@ This guide connects one Linear OAuth app, one test team and one dedicated
 ansi runtime on a Linux host. Linear displays the final `agentActivityCreate`
 response in the session's thread. You can also enable [delegated board
 updates](#enable-delegated-board-updates), a [Work log](#keep-a-work-log),
+[tested packing-list patches](#deliver-a-tested-patch),
 [PR wakeups](#watch-a-pull-request)
 and [project creation](#create-a-linear-project) for selected people.
-The receiver never posts a separate comment or executes a code change.
+The receiver posts to the agent thread. Changes to the sample stay in a
+private patch until a reviewer chooses to apply them.
 
 ## Test before installing
 
@@ -26,7 +28,9 @@ endpoints, the installed listener and a scripted chat-completions server.
 The shell controller rejects all commands. The MCP tests use a temporary
 profile, a loopback Linear endpoint and a GitHub stdio fixture. No live
 credentials, model or VM are needed. The intentional HTTP 503 test logs
-a retry.
+a retry. The optional patch tests run Python in real Linux sandboxes.
+Install Bubblewrap and util-linux to include them. Check for skipped tests
+on hosts without Bubblewrap.
 
 ## Set up the host
 
@@ -364,7 +368,7 @@ uses an app actor, S256 PKCE and a one-use state valid for ten minutes.
 Generating a new link invalidates the previous one. The callback checks
 `viewer.id`, organization and exact team access. The pilot requests
 `read` for identity and access checks, `write` for activities, optional board
-updates, Work logs, sub-issues and approved projects,
+updates, Work logs, sub-issues, private patch uploads and approved projects,
 `app:mentionable` for mentions and `app:assignable` for the delegate
 picker. The write scope is broad. Verify the minimum grant in the test
 workspace before expanding access. Personal API keys cannot post agent
@@ -394,8 +398,8 @@ ansi runtime serve
    remains the assignee and the app becomes the delegate. Start another
    mention on that issue. Both triggers arrive as `AgentSessionEvent.created`.
    By default, both threads receive advice only. After enabling the workflow
-   below, only the verified delegation can change the board. The live agent
-   can answer a delegated question but cannot implement code changes yet.
+   below, only the verified delegation can change the board. To implement
+   the example, enable the [sample worker](#deliver-a-tested-patch) separately.
 4. Choose **Stop** in one running session. Check that you receive one
    confirmation and that the other thread still answers.
 
@@ -462,7 +466,7 @@ Upgrade the receiver, listener, agent and event schemas together.
 | A verified handoff reaches a running listener | Backlog or Todo moves to In Progress. |
 | A decision blocks the answer | Ask in the same thread. Stay In Progress and add the configured label if absent. |
 | A reply clears the last blocker and work continues | Stay In Progress. Remove the label only if this delegation added it. |
-| A complete answer is ready | Move to In Review and remove only a blocker label this handoff added. |
+| A complete answer is ready | Move to In Review and remove only a blocker label this handoff added. A sample project also requires a delivered, tested patch. |
 | The delegating human requests a revision in the same thread | Move from In Review back to In Progress. |
 | A person accepts, closes or cancels | Leave the human's choice in place. |
 
@@ -578,6 +582,7 @@ options to stop editing descriptions. Existing issues stay in Linear.
 ## Answer a question after a restart
 
 After [enabling delegation](#enable-delegated-board-updates) in a test team,
+outside any project configured for patches,
 create a Todo issue with this brief and choose ansi in the assignee picker.
 
 > Prepare an implementation brief for the packing list's JSON export in
@@ -618,6 +623,121 @@ previous replies from the same authorized person and delegated thread.
 If the history would exceed the SDK's message limit, the listener keeps
 the full record locally and marks the excerpt incomplete. The agent
 can ask for a concise restatement of any missing details.
+
+## Deliver a tested patch
+
+Use a **dedicated disposable Linear project** in the installed test team.
+Every new verified delegation there follows the packing-list exercise.
+Mentions, PR feedback and work in other projects cannot start the specialist.
+Only the delegating human can request changes in the original thread.
+This example needs no GitHub connection. It never pushes a commit or merges.
+
+### Configure the project
+
+Use Linux with unprivileged user namespaces, Bubblewrap supporting
+`--disable-userns`, util-linux `prlimit` and system Python 3 at
+`/usr/bin/python3`. The [worker](../src/ansi_linear/bridge/packing.py)
+expects the Debian multiarch library layout. Setup runs a sandbox probe.
+If the probe fails, leave the feature off. There is no host execution fallback.
+
+Stop the receiver. In its terminal, with the receiver environment loaded,
+run the following from the root of a trusted local ansi-linear checkout.
+Replace the project UUID with the ID of your test project. Keep the same
+state and label overrides as in your [workflow](#enable-delegated-board-updates).
+Omit `--work-log` on both commands to keep issue descriptions unchanged.
+
+```sh
+project='REPLACE_WITH_LINEAR_PROJECT_UUID'
+base=$(git rev-parse HEAD)
+ansi-linear workflow --dry-run --work-log --sample-project "$project" \
+  --sample-repo "$PWD" --sample-base "$base"
+```
+
+Check the team, project, two states, repository and commit in the preview.
+Applying this mapping **authorizes private Linear file uploads** for the
+sample and replaces the previous workflow settings.
+
+```sh
+ansi-linear workflow --apply --work-log --sample-project "$project" \
+  --sample-repo "$PWD" --sample-base "$base"
+ansi-linear serve --port 8787
+```
+
+Start the [runtime](#authorize-and-run) in its own terminal. Setup pins
+the committed `packlist.py`, `test_packlist.py` and `TASK.md` under
+[`examples/packing-list`](../examples/packing-list). Local edits and
+branch movement cannot change the inputs. Keep the base commit available
+to reviewers. Reapplying the workflow without `--sample-project`, changing
+the profile or disabling the workflow retires existing sample threads.
+
+### Delegate and review
+
+1. Create a Todo issue in that project. Use **Add JSON export to the
+   packing list** as the title and the following brief. Choose ansi in
+   Linear's assignee picker to delegate it. Keep the human assignee.
+
+   > Add a leading --json option to packlist.py. Preserve the existing
+   > text output, order and duplicates. Ask me about empty input before
+   > making changes. Send a tested patch here for review.
+
+2. Wait for the question. Restart `ansi runtime serve` with the same
+   profile and journal. Reply **Use `[]` and cover Unicode, including
+   café and 帽子** in the agent thread. The liaison records the decision,
+   requests a specialist and releases its turn. For zero bytes on an
+   empty JSON list, explicitly request that behavior instead.
+3. Expect the issue to stay In Progress during checks. Open **Download the
+   patch** from the response as a signed-in Linear user. Inspect the diff,
+   base SHA, test commands, results and flag behavior. The issue moves to
+   In Review only after the receiver delivers the link. The optional Work
+   log links to the same patch.
+4. To revise, reply **Please document the flag in the CLI docstring.**
+   in that thread. The issue returns to In Progress. The specialist gets
+   the last proposal. Each patch is complete against the original base.
+   Apply only the latest accepted patch. The reviewer decides when to close.
+
+To check the download locally, save it as `packing-list.patch` in the
+repository root. Compare the digest with the reply. In a clean checkout
+at the reported base, inspect both files before running any proposed code.
+
+```sh
+sha256sum packing-list.patch
+git apply --stat packing-list.patch
+git apply --check packing-list.patch
+```
+
+### What the host checks
+
+The [listener](../src/ansi_linear/bridge/listener.py) routes
+`packing.request` to a separate [specialist](../live/agents/packer.md)
+session for each job. Its only output is a proposal for `packlist.py`
+and `test_json.py`. The [host](../src/ansi_linear/bridge/patches.py)
+correlates the session, triggering event and completed attempt. It
+chooses the paths, commands, destination and board changes. The worker
+cannot choose a repository, run a host shell or use either MCP.
+
+Two jobs can run checks concurrently. Each gets a disposable directory
+under the private state directory. Only that job's files are mounted
+read-only alongside system Python and its libraries. Bubblewrap runs
+with a cleared environment, private namespaces,
+no network and no repository metadata. Commands have time, memory, process
+and output limits. The host runs `python3 -m unittest discover -v` and
+separately compares text and JSON for empty input and a list with Unicode,
+spaces and duplicates. A passing run covers these cases only. Review the
+code and the added tests before accepting it.
+
+The receiver rechecks the handoff and project before starting work,
+testing and uploading. It prepares a private `fileUpload`, sends the patch
+bytes to the signed destination and retains the Linear asset URL. The
+[upload code](../src/ansi_linear/bridge/artifacts.py) allows HTTPS PUTs to
+`storage.googleapis.com` or `uploads.linear.app` and review links to
+`uploads.linear.app`. A correlated `work.finished` event wakes the liaison
+for the handoff. No polling is involved.
+
+Failed checks or an unconfirmed upload produce an error in the original
+thread. Check Linear before requesting a retry after an interrupted PUT.
+Stop cancels pending work. A project move or loss of delegation retires the
+thread. An upload already sent can still complete. Protect the local state
+and journal as private data containing issue text, source, tests and patches.
 
 ## Create a Linear project
 

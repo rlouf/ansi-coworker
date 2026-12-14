@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from . import checkpoints, github, projects, state, workflow
+from . import checkpoints, github, patches, projects, state, workflow
 from .linear import Config, Failure, Linear, authorize
 from .webhooks import accept, identifier, signed_json, verify
 
@@ -47,6 +47,10 @@ async def dispatch(linear, sock, root):
                     state.wake(root, "listener")
                     continue
                 if not await workflow.permits_delivery(linear, row):
+                    state.wake(root, "listener")
+                    continue
+                if row["kind"].startswith("work."):
+                    await patches.dispatch(linear, row)
                     state.wake(root, "listener")
                     continue
                 if project:
@@ -198,6 +202,7 @@ def run(args):
             with state.channel(root, "writer"):
                 try:
                     asyncio.run(configure_workflow(db, config, args))
+                    state.wake(root, "listener")
                 except Failure:
                     raise ValueError(
                         "Check the installed app and its access to the configured team."

@@ -34,6 +34,7 @@ def authorize(root, caller):
             SELECT request, team, issue, watched_repo
             FROM work_items JOIN installation
             WHERE access IS NOT NULL AND started=1 AND stopped=0
+            AND mode NOT IN ('worker','result')
             AND event IS NOT NULL AND finished=0
             AND 'agent/liaison/linear-' || org || '-' || issue = ?
             LIMIT 2

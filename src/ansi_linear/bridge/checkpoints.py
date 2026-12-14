@@ -31,7 +31,7 @@ def settings(db):
 def queue(db, row, data):
     """Attach the log to a real handoff or question. Never emit a second comment."""
     body, log = data["body"], data.get("work_log")
-    if row["mode"] != "delegate" or not worklog.valid(log):
+    if row["mode"] not in ("delegate", "result") or not worklog.valid(log):
         return body
     if policy := settings(db):
         # Enabling creation later must not promote a queued proposal to a write.
