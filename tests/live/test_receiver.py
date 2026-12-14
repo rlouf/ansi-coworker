@@ -5,6 +5,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import ClientSession
+from evidence import measurements, milliseconds
 from fixture import Example, event
 
 from ansi_linear.bridge import linear, listener, questions, server, state, webhooks
@@ -133,6 +134,10 @@ class ReceiverTest(Example):
         print(
             f"\nLocal receiver HTTP 200 in {response:.3f}s, first thought in {sent - start:.3f}s (ansi stopped)"
         )
+        measurements["runtime_stopped_ms"] = {
+            "webhook_ack": milliseconds(response),
+            "first_thought": milliseconds(sent - start),
+        }
         self.assertLess(response, 5)
         self.assertLess(sent - start, 10)
         await self.deliver(data, "first")

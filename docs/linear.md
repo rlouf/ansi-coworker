@@ -12,11 +12,18 @@ private patch by default. Publishing a GitHub branch requires a separate opt-in.
 
 ## Test before installing
 
-From the checkout, use Python 3.11+, [uv](https://docs.astral.sh/uv/), Make,
-Git and [ansi with MCP call hooks](runtime.md#build-ansi-with-mcp-call-hooks).
-The full suite exercises both optional read plugins. The webhook listener
-and replies still work on [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0)
-when both read plugins are omitted.
+From a Linux checkout, start with Python 3.11+, [uv](https://docs.astral.sh/uv/),
+Make and Git. Only dependency setup needs internet access.
+
+```sh
+make test-setup
+make test-offline
+```
+
+See the [test profiles](verification.md#run-the-regression-suite) to check
+the released ansi listener, the guest skill or the optional draft PR publisher.
+For the full suite including both read plugins, first
+[build ansi with MCP call hooks](runtime.md#build-ansi-with-mcp-call-hooks).
 
 ```sh
 make test-live
@@ -38,6 +45,8 @@ For live use, choose a dedicated account with a KVM-capable host, persistent
 local storage and a configured [default ansi model](https://github.com/rlouf/ansi/blob/v0.10.0/docs/models-and-environment.md).
 Use a model approved to see the issue text and thread context. Only invite
 people who may share context with other readers of the same issue.
+For ansi v0.10.0 on Linux, use the [tested guest boot setup](runtime.md#linux-guest-boot-on-ansi-v0100)
+to avoid a virtio console error before the agent can run its first command.
 
 Run these commands from the repository root in each terminal. Keep the
 same state directory paired with the same ansi journal across restarts.

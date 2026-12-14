@@ -1,0 +1,85 @@
+name: Regression
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      drafts:
+        description: Include draft PR tests with local Git and Bubblewrap
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [release, guest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: false
+      - run: make test-setup
+      - run: make test-offline
+        if: matrix.profile == 'release'
+      - name: Install ansi v0.10.0 and its paired runtime and guest
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o ansi.tgz https://github.com/rlouf/ansi/releases/download/v0.10.0/ansi-0.10.0-x86_64-unknown-linux-gnu.tar.gz
+          echo "940bf6e87b2d0f093b8af3229ad7fc82e9bbcc24dc305dc88dbbc19864d1d2c2  ansi.tgz" | sha256sum -c -
+          mkdir ansi-bin
+          tar -xzf ansi.tgz -C ansi-bin
+          echo "$PWD/ansi-bin" >> "$GITHUB_PATH"
+      - run: make test-runtime
+        if: matrix.profile == 'release'
+      - name: Check the real guest when hardware virtualization is available
+        if: matrix.profile == 'guest'
+        id: guest
+        run: |
+          if [ -c /dev/kvm ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends qemu-system-x86
+            # udev can reset a one-time ACL between image preparation and
+            # guest boot. Keep access with the KVM group on this hosted runner.
+            sudo usermod -aG kvm "$(id -un)"
+            echo 'KERNEL=="kvm", GROUP:="kvm", MODE:="0660"' | sudo tee /etc/udev/rules.d/99-ansi-kvm.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sudo udevadm settle
+          fi
+          if [ -c /dev/kvm ] && sg kvm -c '.venv/bin/python -I tests/live/profiles.py vm-capable'; then
+            sg kvm -c 'make test-vm'
+            echo "ran=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipped guest execution. QEMU and usable KVM are required."
+          fi
+      - name: Check draft publication against local fixtures
+        if: matrix.profile == 'release' && inputs.drafts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap util-linux
+          make test-drafts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && (matrix.profile == 'release' || steps.guest.outputs.ran == 'true') }}
+        with:
+          name: regression-${{ matrix.profile }}
+          include-hidden-files: true
+          path: |
+            .state/test-results/offline.json
+            .state/test-results/runtime.json
+            .state/test-results/vm.json
+            .state/test-results/drafts.json
+          if-no-files-found: error
+          retention-days: 14

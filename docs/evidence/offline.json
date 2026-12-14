@@ -1,0 +1,52 @@
+{
+  "profile": "offline",
+  "started_utc": "2026-12-14T11:49:18.798+00:00",
+  "tests": 87,
+  "elapsed_ms": 11837.99,
+  "receiver_http": {
+    "start_utc": "2026-12-14T11:49:25.556+00:00",
+    "clock": "simulated",
+    "events": [
+      {
+        "at_ms": 0.0,
+        "event": "idle"
+      },
+      {
+        "at_ms": 3600000.0,
+        "event": "webhook"
+      },
+      {
+        "at_ms": 3600000.0,
+        "event": "refresh",
+        "status": 200
+      },
+      {
+        "at_ms": 3600000.0,
+        "event": "send",
+        "status": 429
+      },
+      {
+        "at_ms": 3601000.0,
+        "event": "send",
+        "status": 200
+      },
+      {
+        "at_ms": 3601000.0,
+        "event": "send",
+        "status": 200
+      },
+      {
+        "at_ms": 3601000.0,
+        "event": "idle"
+      },
+      {
+        "at_ms": 7201000.0,
+        "event": "end"
+      }
+    ]
+  },
+  "runtime_stopped_ms": {
+    "webhook_ack": 4.5,
+    "first_thought": 5.38
+  }
+}

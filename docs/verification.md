@@ -1,8 +1,77 @@
 # Verifying a reply
 
+## Run the regression suite
+
+Start from a Linux checkout with Git, Make, Python 3.11+ and
+[uv](https://docs.astral.sh/uv/). Run `make test-setup` once with network
+access to install the locked SDK and receiver dependencies. Then run the
+default suite as often as needed, including on a disconnected machine.
+
+```sh
+make test-offline
+```
+
+The [scripted worker](../tests/live/scripted.py) drives the production
+listener over temporary SQLite state and Unix sockets. Signed webhooks
+go through the HTTP receiver. The tests control publication, journal
+acknowledgements, retry time and failure points. The clock moves forward
+only after the writer reports its next wakeup. OAuth, GraphQL and file
+storage use local fixtures. The tests need neither ansi binaries nor an app.
+The runner clears inherited credentials, uses a temporary home and rejects
+non-loopback Python socket connections.
+
+| Command | What it exercises | Additional requirements |
+| --- | --- | --- |
+| `make test-offline` | Signed delivery, routing, authorization, conflicts, recovery, sample review and the original CLI tests. The sandbox verdict is scripted. Git checks and applies the actual diff in a disposable checkout. | None after setup |
+| `make test-runtime` | Installed listener, SDK, real journal, native waits, restart, resume, cancellations and terminal failures. The model stages waits through the mounted action over 9P. Guest commands are disabled. | [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0) |
+| `make test-vm` | The same delegation and restart scenario with the scripted model calling Bash in a real guest. It must run `linear-turn --wait` and read the matched decision using `linear-turn` after restart. | The release, Linux, QEMU and usable KVM |
+| `make test-drafts` | Draft PRs, signed CI checks, revisions and recovery. Real sandbox tests and local Git clones behind a simulated GitHub API. | The release, Bubblewrap, util-linux and system Python |
+| `make test-live` | Full integration suite including both MCP read plugins. Reports skips when sandbox tools are missing. | [Build with MCP hooks](runtime.md#build-ansi-with-mcp-call-hooks) |
+
+Keep the release's `ansi`, `ansi-runtime` and `ansi-shell-guest` together
+on `PATH`. For [guest setup](https://github.com/rlouf/ansi/blob/v0.10.0/crates/shell/LINUX.md),
+run as a regular user with access to `/dev/kvm`. Install `qemu-system-x86`
+on x86-64 or `qemu-system-arm` on arm64. The temporary profile downloads
+the boot bundle and OCI image. It uses the original v0.10.0 binaries and
+kernel with a [one-line Linux initramfs fix](runtime.md#linux-guest-boot-on-ansi-v0100)
+to open the virtio console once. An explicit VM run fails if the host lacks KVM.
+All these profiles use synthetic provider data and scripted model replies.
+Only the [manual smoke check](#live-verification-still-needed) contacts Linear.
+
+### Reading the evidence
+
+Successful profiles write JSON to `.state/test-results/`. The
+[regression workflow](../.github/workflows/regression.yml) runs the offline
+and checksum-pinned release suites on pull requests and main. It runs the
+guest test when the hosted runner has working KVM and QEMU, and records
+a notice otherwise. Enable **drafts** in a manual workflow run for the
+optional publishing profile. No app, model or publishing secrets are provided.
+Only the named JSON reports are archived for 14 days. Raw journals,
+databases, model inputs, webhook bodies and signed URLs stay out of the reports.
+
+The [offline trace](evidence/offline.json) covers two simulated one-hour
+idle intervals. The [runtime trace](evidence/runtime.json) records real
+elapsed time on loopback and the allowlisted journal events across restart.
+Each trace must show zero receiver HTTP calls at idle, including zero issue
+or comment queries. The only permitted sequence after the webhook is a
+token refresh, a rate-limited thought, the same thought retried and one
+answer. The [draft report](evidence/drafts.json) records sandbox profile
+timing. These profiles overlap, so their counts should be read separately.
+
+In a clean checkout with only loopback networking after setup, 87 offline
+tests passed. As a negative control in a disposable copy, changing the
+inbox insert in `webhooks.record` from `INSERT OR IGNORE` to `INSERT` made
+the suite fail. The [reordered prompt test](../tests/live/test_offline.py)
+received HTTP 503 on the second delivery of the same logical prompt.
+The published runtime passed 44 tests and the draft profile passed 11.
+The local host lacked KVM. On a GitHub-hosted Linux runner, the
+[guest check](evidence/vm.json) launched the mounted skill on both sides
+of the restart. The guest staged the native wait and read the matching
+decision. A real Linear app and a live model still require the manual check.
+
 ## Recorded local run
 
-All 146 tests in `make test-live` passed in groups on Linux with
+All 152 tests in `make test-live` passed in groups on Linux with
 Python 3.12 and the [pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
 The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
@@ -326,6 +395,23 @@ Record whether the first receipt met both limits, whether the response
 appeared exactly once in the right thread, whether a follow-up used that
 thread, whether the human assignee stayed put on delegation and whether
 issue fields and sample files stayed unchanged for a question.
+
+For an opt-in smoke check, use a reviewed checkout on that disposable
+deployment after both replies arrive. As the service user, set
+`ANSI_LINEAR_STATE_DIR` and supply the `Linear-Delivery` header values for
+the mention and a follow-up from the same person in the same thread.
+
+```sh
+LIVE_READBACK=yes MENTION_DELIVERY="$mention_delivery" \
+  REPLY_DELIVERY="$reply_delivery" make smoke-live
+```
+
+The [check](../tests/live/smoke.py) refuses CI. It opens the local database
+read-only, checks the two completed advice turns and uses the installed
+app's unexpired token for two activity lookups. Each remote reply must
+match the recorded author, thread, ID and content. It sends no messages,
+performs no refresh and prints no IDs or bodies. Keep live state and
+credentials away from pull request checkouts.
 
 For live MCP checks, verify the scope of the dedicated [Linear account](linear.md#connect-linear-reads)
 and follow the [GitHub walkthrough](linear.md#connect-github). Confirm the

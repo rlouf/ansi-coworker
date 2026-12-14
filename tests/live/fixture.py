@@ -68,6 +68,8 @@ def event(thread="thread", issue="issue", prompt=None):
 
 
 class Example(unittest.IsolatedAsyncioTestCase):
+    activity_timeout = 8
+
     async def asyncSetUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -249,7 +251,9 @@ class Example(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, expected)
 
     async def activity(self, kind, thread="thread"):
-        post, activity, when = await asyncio.wait_for(self.received.get(), timeout=8)
+        post, activity, when = await asyncio.wait_for(
+            self.received.get(), self.activity_timeout
+        )
         self.assertEqual(post["content"]["type"], kind)
         self.assertEqual(post["agentSessionId"], thread)
         # A visible activity can still be in flight. Normal callers need the

@@ -10,6 +10,28 @@ test:
 	$(PYTHON) -m unittest discover -s tests -v
 	$(PYTHON) -m unittest discover -s examples/packing-list -v
 
+.PHONY: test-setup test-offline test-runtime test-vm test-drafts smoke-live
+test-setup:
+	uv sync --locked --extra live --extra runtime
+
+# No dependency resolution or downloads on the default regression path.
+profile = PATH="$(CURDIR)/.venv/bin:$$PATH" .venv/bin/python -I tests/live/profiles.py
+
+test-offline:
+	$(profile) offline
+
+test-runtime: version prepare-live
+	$(profile) runtime
+
+test-vm: version prepare-live
+	$(profile) vm
+
+test-drafts: version prepare-live
+	$(profile) drafts
+
+smoke-live:
+	.venv/bin/python -I tests/live/smoke.py
+
 reset:
 	$(PYTHON) -m ansi_linear reset
 

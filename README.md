@@ -21,7 +21,7 @@ so you can verify the answer yourself.
 | [Connect GitHub](docs/linear.md#connect-github) | Inspect one repository through [github-reads](plugins/github-reads/plugin.yaml) and GitHub’s official MCP server. Requires a read token. |
 | [Watch a pull request](docs/linear.md#watch-a-pull-request) | Reply `watch PR #42` in a Linear agent thread. The connected GitHub user's comments, inline comments and submitted reviews wake ansi. Summaries go back to that thread. |
 | [Create a Linear project](docs/linear.md#create-a-linear-project) | Ask ansi to draft a project, review the name and overview, then choose **Create project** in the thread. |
-| [Test the integration locally](docs/linear.md#test-before-installing) | Run `make test-live` with the real ansi listener, a scripted model and local stand-ins for Linear and GitHub. |
+| [Run the regression suite](docs/verification.md#run-the-regression-suite) | Run `make test-setup` once, then `make test-offline` without an app or credentials. Add `make test-runtime` or `make test-vm` to exercise ansi v0.10.0. |
 | [Try it offline](#try-it-offline) | Simulate a question, a delegated change and a later reply using just Python and Make. |
 
 Signed webhooks wake ansi. [liaison-listener](plugins/liaison-listener/plugin.yaml)
@@ -38,9 +38,9 @@ are optional and read-only. Only the receiver can create a project after
 the requester approves the draft. The offline exercise runs in a separate
 workspace and never connects to Linear.
 
-For either MCP plugin and the live integration tests, [build the pinned ansi revision](docs/runtime.md#build-ansi-with-mcp-call-hooks).
+For either MCP plugin and the full `make test-live` suite, [build the pinned ansi revision](docs/runtime.md#build-ansi-with-mcp-call-hooks).
 It includes [ansi PR #62](https://github.com/rlouf/ansi/pull/62). The
-published v0.10.0 release works for the offline exercise and routing checks.
+published v0.10.0 release works for routing, runtime, guest and draft PR checks.
 Upgrading an existing checkout? Follow the [plugin rename steps](docs/linear.md#upgrade-an-existing-installation)
 before restarting the runtime.
 

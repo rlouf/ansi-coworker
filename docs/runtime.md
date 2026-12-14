@@ -4,6 +4,8 @@ Use [uv](https://docs.astral.sh/uv/) and run commands from the repository
 root. The offline exercise and routing checks work with
 [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
 The first SDK install needs network access to the public dependencies.
+See the [regression suite](verification.md#run-the-regression-suite) for
+the offline, release, VM and draft PR checks. These work without MCP hooks.
 
 ## Build ansi with MCP call hooks
 
@@ -54,12 +56,46 @@ event ID and that the two sessions contain three turns and one turn.
 It shuts the runtime down and discards its temporary journal. This checks
 routing only. The model and VM steps below are separate.
 
+## Linux guest boot on ansi v0.10.0
+
+The [v0.10.0 Linux boot script](https://github.com/rlouf/ansi/blob/v0.10.0/scripts/build_microvm_boot.sh#L469)
+opens the same virtio console twice. The second open can fail with
+`Resource busy` before the shell starts. The host can report only a
+closed channel. `make test-vm` uses a private copy of that release's boot
+bundle with one change. The guest opens the console for reading and
+writing once, then duplicates that descriptor for standard output.
+
+To use the same workaround on a dedicated Linux host, run the following
+once from a reviewed checkout. Use a fresh directory outside the workspace.
+The [helper](../tests/live/guest_boot.py) requires Python 3.11+ and curl.
+It checks the release archive's SHA-256 for x86-64 or arm64 and requires
+one exact match for the affected line before writing the two files.
+
+```sh
+mkdir -p "$HOME/.local/share/ansi-linear"
+python3 -I tests/live/guest_boot.py "$HOME/.local/share/ansi-linear/boot-v0.10.0"
+```
+
+Set these variables in the runtime environment before starting ansi,
+including on restarts. The helper leaves installed executables and
+cached boot assets untouched.
+
+```sh
+export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-linear/boot-v0.10.0/vmlinuz"
+export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-linear/boot-v0.10.0/initramfs.cpio.gz"
+```
+
+Remove both overrides when upgrading to a release with a corrected boot
+bundle. The CLI normally fetches the latest boot assets independently
+of its own version.
+
 ## Run the task in the VM
 
 Use a regular user on [Linux with QEMU and KVM](https://github.com/rlouf/ansi/blob/v0.10.0/crates/shell/LINUX.md)
 or Apple Silicon macOS with vfkit. Configure a default model with
 `ansi init` if needed. Keep model credentials on the host. A live run can
 incur provider charges and the initial VM setup downloads its image.
+For the tested Linux setup, use the [boot instructions above](#linux-guest-boot-on-ansi-v0100).
 
 In one terminal, prepare a clean copy and start a foreground runtime with
 a dedicated journal outside the guest workspace.

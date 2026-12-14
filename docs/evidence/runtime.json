@@ -1,0 +1,64 @@
+{
+  "profile": "runtime",
+  "started_utc": "2026-12-14T11:49:31.763+00:00",
+  "tests": 44,
+  "elapsed_ms": 92422.36,
+  "restart_journal": [
+    "linear.request",
+    "runtime.attempt.completed",
+    "runtime.wait.created",
+    "liaison.update",
+    "linear.request",
+    "runtime.attempt.completed",
+    "liaison.update",
+    "linear.reply",
+    "runtime.wait.matched",
+    "runtime.attempt.completed",
+    "liaison.update",
+    "linear.reply",
+    "runtime.attempt.completed",
+    "liaison.update"
+  ],
+  "receiver_http": {
+    "start_utc": "2026-12-14T11:50:59.815+00:00",
+    "clock": "monotonic",
+    "events": [
+      {
+        "at_ms": 0.05,
+        "event": "idle"
+      },
+      {
+        "at_ms": 1194.66,
+        "event": "webhook"
+      },
+      {
+        "at_ms": 1202.51,
+        "event": "refresh",
+        "status": 200
+      },
+      {
+        "at_ms": 1210.13,
+        "event": "send",
+        "status": 429
+      },
+      {
+        "at_ms": 1878.24,
+        "event": "send",
+        "status": 200
+      },
+      {
+        "at_ms": 1887.83,
+        "event": "send",
+        "status": 200
+      },
+      {
+        "at_ms": 1892.43,
+        "event": "idle"
+      },
+      {
+        "at_ms": 3035.34,
+        "event": "end"
+      }
+    ]
+  }
+}

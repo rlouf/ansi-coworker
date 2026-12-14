@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from aiohttp import web
 from ansi import Runtime
+from evidence import observe
 from fixture import Example, event
 from test_runtime import RuntimeExample
 from test_work_log import PLAN, LogBoard
@@ -539,35 +540,21 @@ main()
         self.assertEqual(recovery.inspect(self.db), [])
 
     async def test_idle_traffic_and_local_timer(self):
-        # The routes already hold bound methods. Trace the host HTTP client.
-        traffic = []
-        post = linear.Linear.post
-
-        async def traced(client, path, **options):
-            traffic.append(
-                options["json"]["query"].split("(")[0] if path == "/graphql" else path
-            )
-            return await post(client, path, **options)
-
         with (
-            patch.object(linear.Linear, "post", traced),
+            observe(self) as mark,
             self.assertLogs("ansi_linear.bridge", level="INFO") as logs,
         ):
             async with self.runtime():
                 self.db.execute("UPDATE installation SET expires=0")
                 state.wake(self.root, "writer")
                 await asyncio.sleep(1.1)
-                self.assertEqual(traffic, [])
+                mark("webhook")
                 self.fail_once = True
                 await self.deliver(event())
                 await self.activity("thought")
                 await self.activity("response")
-                self.assertEqual(
-                    traffic,
-                    ["/oauth/token", "mutation Send", "mutation Send", "mutation Send"],
-                )
+                mark("idle")
                 await asyncio.sleep(1.1)
-                self.assertEqual(len(traffic), 4)
             self.assertEqual(len(self.tokens), 2)
         self.assertTrue(any("Refreshing Linear token" in line for line in logs.output))
         self.assertTrue(any("Local retry timer" in line for line in logs.output))

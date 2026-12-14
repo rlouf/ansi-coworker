@@ -50,8 +50,7 @@ IMPLEMENT = {
 }
 
 
-@unittest.skipUnless(shutil.which("bwrap"), "Requires Linux and Bubblewrap")
-class PatchExample(LogBoard, RuntimeExample):
+class PatchFixture(LogBoard):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.issue["project"] = {"id": "project"}
@@ -212,6 +211,11 @@ class PatchExample(LogBoard, RuntimeExample):
         path = self.repo / "packing-list.patch"
         path.write_bytes(downloaded)
         self.git("apply", "--check", str(path))
+
+
+@unittest.skipUnless(shutil.which("bwrap"), "Requires Linux and Bubblewrap")
+class PatchExample(PatchFixture, RuntimeExample):
+    pass
 
 
 class Patches(PatchExample):

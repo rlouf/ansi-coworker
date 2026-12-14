@@ -4,6 +4,7 @@ import asyncio
 import json
 import unittest
 
+from evidence import measurements
 from fixture import event, reply
 from test_runtime import TURN, WORKSPACE, RuntimeExample
 from test_workflow import Board
@@ -104,9 +105,12 @@ class Clarifications(Board, RuntimeExample):
             self.turns,
             ["session:thread", "session:other", "prompt:decision", "prompt:later"],
         )
+        # Two guest commands take this scenario beyond the CLI's 50-event default.
         journal = [
             json.loads(line)
-            for line in (await self.ansi("events", "--json")).splitlines()
+            for line in (
+                await self.ansi("events", "--limit", "200", "--json")
+            ).splitlines()
         ]
         (wait,) = [e for e in journal if e["type"] == "runtime.wait.created"]
         (match,) = [e for e in journal if e["type"] == "runtime.wait.matched"]
@@ -119,6 +123,21 @@ class Clarifications(Board, RuntimeExample):
         self.assertEqual(ask["caused_by"], wait["caused_by"])
         self.assertEqual(match["payload"]["handle"], wait["payload"]["handle"])
         self.assertEqual(match["payload"]["messages"][0]["payload"]["body"], DECISION)
+        measurements["restart_journal"] = [
+            e["type"]
+            for e in journal
+            if e["type"]
+            in {
+                "linear.request",
+                "linear.reply",
+                "runtime.attempt.completed",
+                "runtime.wait.created",
+                "runtime.wait.matched",
+                "liaison.update",
+            }
+        ]
+        self.assertEqual(measurements["restart_journal"].count("liaison.update"), 4)
+        self.assertEqual(measurements["restart_journal"][-1], "liaison.update")
         self.assertEqual(
             match["caused_by"],
             self.db.execute(

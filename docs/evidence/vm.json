@@ -1,0 +1,23 @@
+{
+  "profile": "vm",
+  "started_utc": "2026-12-14T12:09:16.137+00:00",
+  "tests": 1,
+  "elapsed_ms": 28622.24,
+  "linux_boot": "v0.10.0 with single-open virtio console",
+  "restart_journal": [
+    "linear.request",
+    "runtime.attempt.completed",
+    "runtime.wait.created",
+    "liaison.update",
+    "linear.request",
+    "runtime.attempt.completed",
+    "liaison.update",
+    "linear.reply",
+    "runtime.wait.matched",
+    "runtime.attempt.completed",
+    "liaison.update",
+    "linear.reply",
+    "runtime.attempt.completed",
+    "liaison.update"
+  ]
+}

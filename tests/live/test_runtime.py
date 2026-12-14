@@ -28,19 +28,25 @@ TURN = runpy.run_path(str(WORKSPACE / "skills/answer/bin/linear-turn"))
 
 
 class RuntimeExample(Example):
+    start_timeout = 10
+
     async def model(self, request):
         data = await request.json()
         content = data["messages"][-1]["content"]
         if content == "Reply with ready.":
-            text = "ready"
-        else:
-            trigger = json.loads(content[content.index('{"id":') :])
-            payload = TURN["messages"](trigger)[0]
-            if payload["agent_session_id"] == "plugins":
-                self.mounted = json.dumps(data["messages"])
-            self.turns.append(payload["request_id"])
-            answer = await self.answer(trigger)
-            text = json.dumps(answer)
+            return self.chunk(content="ready")
+        trigger = json.loads(content[content.index('{"id":') :])
+        payload = TURN["messages"](trigger)[0]
+        if payload["agent_session_id"] == "plugins":
+            self.mounted = json.dumps(data["messages"])
+        self.turns.append(payload["request_id"])
+        return await self.respond(trigger)
+
+    async def respond(self, trigger):
+        return self.chunk(content=json.dumps(await self.answer(trigger)))
+
+    @staticmethod
+    def chunk(**delta):
         chunk = {
             "id": "local",
             "object": "chat.completion.chunk",
@@ -49,8 +55,8 @@ class RuntimeExample(Example):
             "choices": [
                 {
                     "index": 0,
-                    "delta": {"role": "assistant", "content": text},
-                    "finish_reason": "stop",
+                    "delta": {"role": "assistant", **delta},
+                    "finish_reason": "tool_calls" if "tool_calls" in delta else "stop",
                 }
             ],
         }
@@ -158,7 +164,7 @@ class RuntimeExample(Example):
         try:
             self.assertIn(
                 b"Runtime is running",
-                await asyncio.wait_for(process.stdout.readline(), 10),
+                await asyncio.wait_for(process.stdout.readline(), self.start_timeout),
             )
             yield
         finally:
