@@ -9,6 +9,7 @@ so you can verify the answer yourself.
 | Try it | What happens |
 | --- | --- |
 | [Connect a test team](docs/linear.md) | Install an app with its own icon and identity. Signed webhooks wake ansi. The agent answers in the original thread with read-only access to the sample. |
+| [Keep it running on Linux](docs/deployment.md) | Install the receiver and runtime as independent services behind HTTPS. Check readiness, recover missed deliveries and rehearse a restore with delivery disabled. |
 | [Delegate a question](docs/linear.md#enable-delegated-board-updates) | Preview your team's workflow and opt in. Picking ansi as delegate can move work to In Progress and return an answer for review. A separate mention leaves the board alone. |
 | [Answer later](docs/linear.md#answer-a-question-after-a-restart) | Delegate the JSON export brief, let ansi ask about empty output, restart it and reply in the original thread without another mention. |
 | [Review a tested patch](docs/linear.md#deliver-a-tested-patch) | Enable one disposable project. A specialist implements JSON export, the host checks it in isolation and ansi returns a private patch in the same thread. Ask for revisions there. |

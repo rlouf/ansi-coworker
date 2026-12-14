@@ -51,10 +51,11 @@ jobs:
             cd "$RUNNER_TEMP"
             curl -fsSL --retry 3 -o caddy.tar.gz https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz
             echo '747df7ee74de188485157a383633a1a963fd9233b71fbb4a69ddcbcc589ce4e2cc82dacf5dbbe136cb51d17e14c59daeb5d9bc92487610b0f3b93680b2646546  caddy.tar.gz' | sha512sum -c -
-            tar -xzf caddy.tar.gz caddy
+            mkdir caddy-bin
+            tar -xzf caddy.tar.gz -C caddy-bin caddy
           )
-          PATH="$RUNNER_TEMP:$PATH" PYTHONPATH=tests/live .venv/bin/python -m unittest -v host_proxy
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          PATH="$RUNNER_TEMP/caddy-bin:$PATH" PYTHONPATH=tests/live .venv/bin/python -m unittest -v host_proxy
+          echo "$RUNNER_TEMP/caddy-bin" >> "$GITHUB_PATH"
       - name: Check the real guest when hardware virtualization is available
         if: matrix.profile == 'guest'
         id: guest

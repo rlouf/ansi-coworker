@@ -124,7 +124,8 @@ class RuntimeExample(Example):
         await api.start_server()
         self.addAsyncCleanup(api.close)
         home = self.root / "home"
-        (home / ".ansi").mkdir(parents=True)
+        home.mkdir(mode=0o700)
+        (home / ".ansi").mkdir(mode=0o700)
         (home / ".ansi/models.toml").write_text(
             '[[models]]\nname="scripted"\nmodel="scripted"\ndefault=true\n'
             f'url="{api.make_url("/v1/chat/completions")}"\n'

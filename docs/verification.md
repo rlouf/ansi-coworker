@@ -49,6 +49,16 @@ optional publishing profile. No app, model or publishing secrets are provided.
 Only the named JSON reports are archived for 14 days. Raw journals,
 databases, model inputs, webhook bodies and signed URLs stay out of the reports.
 
+The guest job checks the [HTTPS allowlist](../deploy/Caddyfile) with a
+disposable local CA. On a GitHub-hosted runner with KVM it also installs
+the [systemd services](deployment.md) under a dedicated account. The
+[installation drill](../tests/live/host_services.py) checks secret access,
+the private 9P socket, missing model and listener diagnostics, a real VM
+wait, a cold backup and a duplicated reply received while ansi is down.
+The [restore test](../tests/live/test_clarification.py) runs the continuation
+from an isolated copy using local fixtures. The [operator checklist](deployment.md#test-loss-of-service)
+covers a machine reboot and a public HTTPS endpoint.
+
 The [offline trace](evidence/offline.json) covers two simulated one-hour
 idle intervals. The [runtime trace](evidence/runtime.json) records real
 elapsed time on loopback and the allowlisted journal events across restart.

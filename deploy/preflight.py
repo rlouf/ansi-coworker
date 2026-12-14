@@ -128,6 +128,7 @@ def runtime(workspace, probe):
     )
     require(
         Path.cwd() == workspace
+        and os.getenv("ANSI_SHELL_WORKSPACE_ROOT") == str(workspace)
         and not os.access(workspace, os.W_OK)
         and not os.access(RELEASE, os.W_OK),
         "use the canonical, read-only release and workspace",

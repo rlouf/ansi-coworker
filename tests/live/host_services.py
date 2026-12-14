@@ -19,11 +19,12 @@ DATA = Path("/var/lib/ansi-linear")
 RECEIVER, RUNTIME = "ansi-linear-receiver", "ansi-linear-runtime"
 
 
-def sudo(*command, data=None, check=True):
+def sudo(*command, data=None, check=True, stderr=None):
     return subprocess.run(
         ["sudo", "-n", *command],
         input=data,
         stdout=subprocess.PIPE,
+        stderr=stderr,
         check=check,
         timeout=100,
     )
@@ -55,6 +56,10 @@ LINEAR_TEAM_ID=team
 LINEAR_ACTOR_IDS=human
 """
         sudo("tee", "/etc/ansi-linear/receiver.env", data=settings.encode())
+        self.addCleanup(sudo, "systemctl", "stop", RECEIVER, RUNTIME)
+        self.client = await proxy(self, "127.0.0.1:8787")
+
+    def install_model(self):
         models = Path(self.env["HOME"]) / ".ansi/models.toml"
         sudo(
             "install",
@@ -65,8 +70,13 @@ LINEAR_ACTOR_IDS=human
             models,
             DATA / "profile/.ansi/models.toml",
         )
-        self.addCleanup(sudo, "systemctl", "stop", RECEIVER, RUNTIME)
-        self.client = await proxy(self, "127.0.0.1:8787")
+
+    async def diagnostic(self, role, check, message):
+        result = await asyncio.to_thread(
+            sudo, ADMIN, role, "preflight", check, check=False, stderr=subprocess.PIPE
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
 
     async def admin(self, *args, check=True):
         result = await asyncio.to_thread(sudo, ADMIN, *args, check=check)
@@ -96,6 +106,8 @@ LINEAR_ACTOR_IDS=human
         await self.status(wait=True)
 
     async def test_host(self):
+        await self.diagnostic("runtime", "runtime", b"configure one default model")
+        self.install_model()
         await self.admin("runtime", "preflight", "runtime", "--probe-model")
         sudo("systemctl", "enable", "--now", RECEIVER)
         async with asyncio.timeout(20):
@@ -108,6 +120,7 @@ LINEAR_ACTOR_IDS=human
             "/oauth/callback", params={"state": params["state"][0], "code": "fixture"}
         ) as response:
             self.assertEqual(response.status, 200)
+        await self.diagnostic("receiver", "running", b"liaison-listener disconnected")
         sudo("systemctl", "stop", RECEIVER)
         await self.admin(
             "receiver",
@@ -142,9 +155,11 @@ LINEAR_ACTOR_IDS=human
             self.assertNotEqual(
                 sudo("-u", "nobody", "test", "-r", path, check=False).returncode, 0
             )
-        sockets = sudo("ss", "-H", "-ltn").stdout
+        sockets = sudo("ss", "-H", "-ltnp").stdout
         self.assertIn(b"127.0.0.1:8787", sockets)
         self.assertEqual(sockets.count(b":8787 "), 1)
+        self.assertNotIn(f"pid={pid},".encode(), sockets)
+        self.assertNotIn(b'"ansi-runtime"', sockets)
         await self.delegate()
         await self.activity("elicitation")
         await self.waiting()

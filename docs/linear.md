@@ -41,6 +41,10 @@ on hosts without Bubblewrap.
 
 ## Set up the host
 
+For a persistent installation, follow [the systemd deployment guide](deployment.md).
+It covers the trusted plugin, HTTPS, reboot test, offline backup and recovery.
+The foreground commands below are for an interactive test.
+
 For live use, choose a dedicated account with a KVM-capable host, persistent
 local storage and a configured [default ansi model](https://github.com/rlouf/ansi/blob/v0.10.0/docs/models-and-environment.md).
 Use a model approved to see the issue text and thread context. Only invite
@@ -325,20 +329,8 @@ the watches. Repeat the watch command after re-enabling.
    `/webhooks/github` only for [PR wakeups](#watch-a-pull-request). Preserve
    the request bytes, `Linear-Signature` and `Linear-Delivery`. Disable
    access logs that include callback codes, query strings or request bodies.
-   For example, with Caddy and DNS pointing at this host, use the following
-   site block.
-
-```caddyfile
-ansi.example.org {
-    @receiver path /oauth/callback /webhooks/linear
-    handle @receiver {
-        reverse_proxy 127.0.0.1:8787
-    }
-    handle {
-        respond 404
-    }
-}
-```
+   With Caddy, adapt the [tested HTTPS allowlist](../deploy/Caddyfile)
+   and the [proxy setup](deployment.md#configure-https-and-authorize).
 
 4. Copy [linear.env.example](../config/linear.env.example) outside the
    checkout, then fill it in with the app credentials, webhook signing
@@ -868,7 +860,9 @@ for diagnosis. A bad command or unknown delivery ID exits with **2**.
   original request to get a missing reply.
 - A stopped receiver cannot acknowledge new webhooks. After restoring
   it, check provider delivery history for events that exhausted retries.
-  The local queue can recover only requests the host accepted.
+  The local queue can recover only requests the host accepted. Follow the
+  [missed delivery procedure](deployment.md#recover-one-missed-delivery)
+  before requesting a fresh prompt.
 
 ### Find a blocked reply
 

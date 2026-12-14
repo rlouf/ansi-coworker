@@ -103,9 +103,10 @@ class HostChecks(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(ValueError, message),
             ):
-                CHECK["running"](WORKSPACE) if isinstance(result, dict) else CHECK[
-                    "model"
-                ](False)
+                if isinstance(result, dict):
+                    CHECK["running"](WORKSPACE)
+                else:
+                    CHECK["model"](False)
         with patch("subprocess.run") as run:
             run.return_value.returncode = 1
             run.return_value.stdout = b"secret"
