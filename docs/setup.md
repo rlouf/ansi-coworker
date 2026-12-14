@@ -21,7 +21,7 @@ With curl installed, run the [installer](../install.sh) in a private
 terminal. For a remote command, allocate a terminal with `ssh -t`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-linear/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-coworker/main/install.sh | sh
 ```
 
 This runs the current installer from `main`. It creates `~/ansi-coworker`,
@@ -33,7 +33,7 @@ To review a checkout before running setup or choose a different parent
 directory, use Git directly.
 
 ```sh
-git clone https://github.com/rlouf/ansi-linear.git ansi-coworker
+git clone https://github.com/rlouf/ansi-coworker.git
 cd ansi-coworker
 ./ansi-coworker setup
 ```
@@ -47,6 +47,9 @@ already use the [systemd deployment](deployment.md), manage it through that guid
 
 Keep the existing checkout and the same user account. Stop the previous
 version before updating so it can finish shutting down with its own tools.
+If you cloned the original repository over HTTPS, update its URL first
+with `git remote set-url origin https://github.com/rlouf/ansi-coworker.git`.
+Keep your own origin if you use a fork.
 From the original checkout, run
 
 ```sh
