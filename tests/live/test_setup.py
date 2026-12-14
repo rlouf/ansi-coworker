@@ -118,6 +118,8 @@ class Setup(unittest.TestCase):
         journal = self.home / ".ansi/ansi.sqlite"
         journal.parent.mkdir()
         journal.write_bytes(b"private journal")
+        os.environ["ANSI_SESSION_STORE"] = str(journal)
+        private = self.target.state / "journal/ansi.sqlite"
         for answer in ANSWERS:
             output = self.cli(
                 "setup", "--prepare-only", answers=[answer, None], status=130
@@ -125,7 +127,16 @@ class Setup(unittest.TestCase):
             self.assertIn("Paused", output)
             self.assertFalse(self.target.receiver.exists())
             self.assertEqual(self.target.draft.stat().st_mode & 0o777, 0o600)
-        self.cli("setup", "--prepare-only", answers=["y"])
+        review = self.cli("setup", "--prepare-only", answers=["y"])
+        self.assertIn(str(private), review)
+        self.assertEqual(private.parent.stat().st_mode & 0o777, 0o700)
+        # Receiver activation and the first runtime launch can be separate commands.
+        self.assertFalse(private.exists())
+        self.assertEqual(
+            Installation(ROOT).runtime_env()["ANSI_SESSION_STORE"], str(private)
+        )
+        with closing(state.connect(self.target.state)):
+            self.assertEqual(Installation(ROOT).journal, private)
         self.assertFalse(self.target.draft.exists())
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
         active = self.target.receiver
@@ -160,6 +171,10 @@ class Setup(unittest.TestCase):
     def test_previous_installation_keeps_state_workspace_and_listener(self):
         self.assertEqual(self.target.state.name, "ansi-coworker")
         self.cli("setup", *self.args, "--apply")
+        # Simulate the layout used before the wizard created a private journal.
+        self.target.journal_dir.rmdir()
+        original = self.home / ".ansi/ansi.sqlite"
+        self.assertEqual(Installation(ROOT).journal, original)
         state_dir = self.target.state.rename(self.home / ".local/state/ansi-linear")
         data_dir = self.target.data.rename(self.home / ".local/share/ansi-linear")
         manifest = self.target.plugin / "plugin.yaml"
@@ -175,6 +190,7 @@ class Setup(unittest.TestCase):
         upgrade = Installation(ROOT)
         self.assertEqual(upgrade.workspace, data_dir / "work/live")
         self.assertEqual(upgrade.state, state_dir)
+        self.assertEqual(upgrade.runtime_env()["ANSI_SESSION_STORE"], str(original))
         self.assertIn("ansi-linear", bootstrap.path("uv").parts)
         self.assertIn("Nothing changed", self.cli("setup", *self.args, "--apply"))
         self.assertEqual(store.stat().st_ino, inode)
@@ -232,11 +248,29 @@ class Setup(unittest.TestCase):
         opts = run.call_args.kwargs
         self.assertEqual(opts["cwd"], self.target.workspace)
         self.assertEqual(opts["env"]["OPENAI_API_KEY"], "fixture")
+        self.assertEqual(opts["env"]["ANSI_SESSION_STORE"], str(self.target.journal))
         self.assertNotIn(SECRET, opts["env"].values())
         self.assertNotIn(SIGNING, opts["env"].values())
         self.assertIs(opts["stderr"], tty.return_value.__enter__.return_value)
         self.assertIs(opts["stdout"], opts["stderr"])
         self.assertFalse(self.target.receiver.exists())
+
+    def test_private_journal_cannot_link_to_a_personal_store(self):
+        personal = self.home / "personal.sqlite"
+        personal.write_bytes(b"private journal")
+        personal.chmod(0o600)
+        with wizard.locked(self.target):
+            folder = self.target.journal_dir
+            folder.symlink_to(self.home, target_is_directory=True)
+            self.assertIn("journal directory", self.cli("setup", "--check", status=1))
+            folder.unlink()
+            folder.mkdir()
+            self.target.journal.hardlink_to(personal)
+            self.cli("setup", "--check", status=1)
+            self.target.journal.unlink()
+            self.target.journal.symlink_to(personal)
+            self.cli("setup", "--check", status=1)
+        self.assertEqual(personal.read_bytes(), b"private journal")
 
     def test_setup_with_shared_umask_keeps_new_directories_private(self):
         previous = os.umask(0o002)
