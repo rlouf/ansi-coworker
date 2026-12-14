@@ -90,6 +90,7 @@ offline example uses Make and Python 3.11+.
 
 | Choice | How it works |
 | --- | --- |
+| [Tailscale Funnel](#tailscale-funnel) | A stable public `https://<device>.<tailnet>.ts.net` URL. Requires Tailscale on the host and permission to use Funnel. No domain or separate proxy needed. |
 | Temporary Cloudflare Quick Tunnel | For test data. After explicit consent the wizard installs the pinned cloudflared client and opens a public `trycloudflare.com` URL. Cloudflare terminates TLS and can see the authorization callback and webhook contents. No domain is needed. The URL lasts only as long as that tunnel. [Cloudflare terms](https://www.cloudflare.com/website-terms/) apply. |
 | Permanent HTTPS hostname | Enter an existing origin such as `https://ansi.example.org`. Use the default HTTPS port without a path. Point your reverse proxy at `127.0.0.1:8787` using the generated `~/.local/state/ansi-coworker/Caddyfile` as a template. The wizard leaves your DNS, certificates and running proxy under your control. See [HTTPS deployment](deployment.md#configure-https-and-authorize). |
 
@@ -99,6 +100,41 @@ socket. Setup checks the TLS certificate, callback, signed request
 bytes, delivery headers and blocked paths before collecting app secrets.
 If verification fails, correct the proxy and retry the check. For a
 temporary URL, check outbound Cloudflare access or switch to your own host.
+
+### Tailscale Funnel
+
+Linear needs an address reachable from the public internet. **Funnel makes
+the two Linear routes public.** Tailscale Serve alone limits access to your
+tailnet. Both guided tunnels keep the optional GitHub webhook closed.
+
+1. [Install Tailscale for Linux](https://tailscale.com/download/linux)
+   on the machine running ansi. Use a current client with `unix:` support
+   in `tailscale funnel --help`. Your tailnet needs MagicDNS, HTTPS
+   certificates and permission to [use Funnel](https://tailscale.com/docs/features/tailscale-funnel).
+2. Run `./ansi-coworker setup` and choose **1 · Tailscale Funnel**. If
+   the host needs to connect, the wizard offers to run `sudo tailscale up`.
+   Follow Tailscale's sign-in link in a browser. Keep the link private.
+3. Check the hostname and socket before approving publication. The wizard
+   asks separately to run `sudo tailscale funnel --bg --https=443` with
+   your private `funnel.sock` as its target. Linux requires root for Unix
+   socket forwarding. If Tailscale asks for admin approval, review the
+   policy change. The default can allow all tailnet members to use Funnel.
+   The wizard leaves other Serve and Funnel routes on port 443 alone.
+   If there's a conflict, choose another endpoint or a different device.
+4. Wait for the route checks, then copy both URLs into Linear. New public
+   DNS records can take up to ten minutes to appear. Retry the check if
+   needed. Keep the device and tailnet names unchanged to retain the URL.
+
+Tailscale remembers the route across reboots, even if you interrupt setup.
+Only the setup probe or the running receiver listens on that socket.
+`./ansi-coworker stop` closes the receiver and leaves the Funnel in place.
+`./ansi-coworker start` checks the route before starting the agent again.
+
+To remove the public route, stop the agent and run `tailscale funnel status`.
+Confirm that port 443 serves **only** this installation's `funnel.sock`,
+then run `sudo tailscale funnel --https=443 off`. To switch endpoints, run
+`./ansi-coworker setup` while the agent is stopped, choose to change the
+endpoint and update both URLs in Linear.
 
 ## Connect Linear
 
@@ -141,9 +177,9 @@ install, run `cd ~/ansi-coworker` first.
 
 | Command | Effect |
 | --- | --- |
-| `./ansi-coworker status` | Inspect local processes, access, listener health and recent activity. A missing or mismatched temporary tunnel returns a failing exit code. |
+| `./ansi-coworker status` | Inspect local processes, access, listener health and recent activity. A missing or mismatched Funnel or temporary tunnel returns a failing exit code. |
 | `./ansi-coworker doctor` | Probe the model, public routes and local health. The model check can incur a charge. |
-| `./ansi-coworker stop` | Stop only the tunnel, receiver and runtime launched by this installation. Keep credentials, authorization, workspace and journal. |
+| `./ansi-coworker stop` | Stop this installation's receiver, runtime and temporary tunnel. Keep Funnel, credentials, authorization, workspace and journal. |
 | `./ansi-coworker start` | Start an authorized installation with a valid endpoint. Repeated starts reuse the processes. |
 | `./ansi-coworker setup` | Resume setup. If the tunnel expires with services still running, run `./ansi-coworker stop` first. Update **both** URLs in Linear when the hostname changes. |
 | `./ansi-coworker configure` | Edit one setting. For example, use `./ansi-coworker configure --only actor_ids` to replace the entire list of permitted people. Enter keeps the old value. Stop and restart to apply changes. |

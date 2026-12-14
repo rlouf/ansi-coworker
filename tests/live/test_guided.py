@@ -17,11 +17,21 @@ from aiohttp import ClientSession, UnixConnector, web
 from aiohttp.test_utils import TestServer
 from test_setup import ANSWERS, ORIGIN, ROOT, SECRET, SIGNING
 
-from ansi_coworker import bootstrap, guided, managed, prerequisites, routing, wizard
+from ansi_coworker import (
+    bootstrap,
+    funnel,
+    guided,
+    managed,
+    prerequisites,
+    routing,
+    wizard,
+)
 from ansi_coworker.bridge import state
 from ansi_coworker.install import Installation
 
 QUICK = "https://new-example.trycloudflare.com/oauth/callback"
+NODE = "coworker.example-tail.ts.net"
+FUNNEL = f"https://{NODE}/oauth/callback"
 
 
 class Routes(unittest.IsolatedAsyncioTestCase):
@@ -122,7 +132,7 @@ class FirstUse(unittest.TestCase):
         ):
             routing.verify(self.target, ORIGIN + wizard.CALLBACK, active=True)
         with (
-            patch("builtins.input", side_effect=["2", ORIGIN, "", "y"]),
+            patch("builtins.input", side_effect=["3", ORIGIN, "", "y"]),
             patch.object(
                 routing, "verify", side_effect=[ValueError("Check callback"), None]
             ) as verify,
@@ -136,7 +146,7 @@ class FirstUse(unittest.TestCase):
 
     def test_declined_tunnel_does_not_download_or_start(self):
         with (
-            patch("builtins.input", side_effect=["1", "n"]),
+            patch("builtins.input", side_effect=["2", "n"]),
             patch.object(bootstrap, "install") as install,
             self.assertRaisesRegex(ValueError, "No tunnel"),
         ):
@@ -161,7 +171,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
 """)
         binary.chmod(0o700)
         with (
-            patch("builtins.input", side_effect=["1", "y"]),
+            patch("builtins.input", side_effect=["2", "y"]),
             patch.object(bootstrap, "install", return_value=binary),
             patch.object(routing, "verify"),
         ):
@@ -230,21 +240,176 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             with patch.object(routing, "current", return_value=QUICK):
                 managed.status(self.target)
 
+    def tailscale(self):
+        # Exercise the real CLI arguments and JSON parsing without a tailnet.
+        os.environ.update(
+            PATH=f"{self.home}:{os.environ['PATH']}", LINEAR_CLIENT_SECRET=SECRET
+        )
+        tool = self.home / "tailscale"
+        tool.write_text(f"""#!{sys.executable}
+import os, sys
+from pathlib import Path
+assert 'LINEAR_CLIENT_SECRET' not in os.environ
+files = {{
+    'status --json --peers=false': 'node',
+    'funnel status --json': 'serve',
+    'funnel --help': 'help',
+}}
+name = files[' '.join(sys.argv[1:])]
+print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys.stdout)
+""")
+        tool.chmod(0o700)
+        self.node = self.home / "node"
+        self.serve = self.home / "serve"
+        self.running = json.dumps(
+            {"BackendState": "Running", "Self": {"DNSName": NODE + "."}}
+        )
+        self.node.write_text(self.running)
+        self.serve.write_text("{}")
+        (self.home / "help").write_text("unix:/path")
+        self.proxy = "unix:" + str(self.target.state / "funnel.sock")
+        self.config = {
+            "TCP": {"443": {"HTTPS": True}},
+            "Web": {NODE + ":443": {"Handlers": {"/": {"Proxy": self.proxy}}}},
+            "AllowFunnel": {NODE + ":443": True},
+        }
+        return self.enterContext(patch.object(funnel, "sudo"))
+
+    def test_funnel_login_publication_reuse_and_missing_route(self):
+        sudo = self.tailscale()
+        self.node.write_text('{"BackendState":"NeedsLogin"}')
+
+        def execute(*args):
+            if args == ("up",):
+                self.node.write_text(self.running)
+            else:
+                self.assertEqual(args, ("funnel", "--bg", "--https=443", self.proxy))
+                self.serve.write_text(json.dumps(self.config))
+
+        sudo.side_effect = execute
+        with (
+            patch("builtins.input", side_effect=["1", "y", "y", ""]),
+            patch.object(routing, "probe") as probe,
+            patch.object(bootstrap, "install") as download,
+        ):
+            self.assertEqual(routing.choose(self.services, None), FUNNEL)
+            self.assertEqual(routing.choose(self.services, FUNNEL), FUNNEL)
+            probe.assert_awaited_with(self.target, FUNNEL, False)
+            self.assertEqual(probe.await_count, 2)
+            download.assert_not_called()
+        self.assertEqual(sudo.call_count, 2)
+        self.assertTrue(funnel.check(self.target, FUNNEL))
+        self.node.write_text(self.running.replace("coworker", "renamed"))
+        with self.assertRaisesRegex(ValueError, "reconnect"):
+            funnel.check(self.target, FUNNEL)
+        self.node.write_text(self.running)
+        self.serve.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "reconnect"):
+            routing.verify(self.target, FUNNEL, active=True)
+
+    def test_funnel_requires_separate_login_and_publication_consent(self):
+        sudo = self.tailscale()
+        self.node.write_text('{"BackendState":"Stopped"}')
+        with (
+            patch("builtins.input", return_value=""),
+            self.assertRaisesRegex(ValueError, "Sign in"),
+        ):
+            funnel.setup(self.target)
+        self.node.write_text(self.running)
+        with (
+            patch("builtins.input", return_value="n"),
+            self.assertRaisesRegex(ValueError, "cancelled"),
+        ):
+            funnel.setup(self.target)
+        (self.home / "help").write_text("localhost:port")
+        with self.assertRaisesRegex(ValueError, "update Tailscale"):
+            funnel.setup(self.target)
+        sudo.assert_not_called()
+        self.assertFalse(funnel.selected(self.target, FUNNEL))
+
+    def test_funnel_never_converts_private_serve_or_replaces_other_handlers(self):
+        sudo = self.tailscale()
+        private = {k: v for k, v in self.config.items() if k != "AllowFunnel"}
+        for config in (
+            private,
+            {"Foreground": {"session": private}},
+            {"TCP": {"443": {"TCPForward": "localhost:1234"}}},
+        ):
+            self.serve.write_text(json.dumps(config))
+            with self.assertRaisesRegex(ValueError, "already uses port 443"):
+                funnel.setup(self.target)
+        self.serve.write_text('{"TCP":{"8443":{"HTTPS":true}}}')
+        self.config["Web"][NODE + ":443"]["Handlers"]["/other"] = {
+            "Proxy": "http://localhost:8123"
+        }
+
+        def changed(prompt):
+            self.serve.write_text(json.dumps(self.config))
+            return "y"
+
+        with (
+            patch("builtins.input", side_effect=changed),
+            self.assertRaisesRegex(ValueError, "already uses port 443"),
+        ):
+            funnel.setup(self.target)
+        sudo.assert_not_called()
+        self.assertFalse(funnel.selected(self.target, FUNNEL))
+
+    def test_funnel_requires_verified_configuration_and_consent_after_interruption(
+        self,
+    ):
+        sudo = self.tailscale()
+        with (
+            patch("builtins.input", return_value="y"),
+            self.assertRaisesRegex(ValueError, "reconnect"),
+        ):
+            funnel.setup(self.target)  # CLI returned success but the route is missing.
+        self.assertFalse(funnel.selected(self.target, FUNNEL))
+        self.serve.write_text(json.dumps(self.config))
+        with (
+            patch("builtins.input", return_value=""),
+            self.assertRaisesRegex(ValueError, "cancelled"),
+        ):
+            funnel.setup(self.target)
+        self.assertFalse(funnel.selected(self.target, FUNNEL))
+        with patch("builtins.input", return_value="y"):
+            self.assertEqual(funnel.setup(self.target), FUNNEL)
+        sudo.assert_called_once()
+
+    def test_missing_tailscale_allows_custom_endpoint_without_managing_it(self):
+        with (
+            patch.dict(os.environ, PATH=str(self.home)),
+            patch("builtins.input", side_effect=["1", "3", "https://" + NODE, ""]),
+            patch.object(routing, "probe"),
+        ):
+            self.assertEqual(routing.choose(self.services, None), FUNNEL)
+        self.assertIn("https://tailscale.com/download/linux", self.output.getvalue())
+        self.assertIsNone(routing.socket_path(self.target, FUNNEL))
+
     def test_private_socket_receiver_starts_once_and_stops_cleanly(self):
+        self.check_socket_receiver(QUICK, "public.sock")
+
+    def test_funnel_uses_a_separate_linear_only_socket(self):
+        wizard.save(self.target.state / "funnel.url", FUNNEL)
+        self.check_socket_receiver(FUNNEL, "funnel.sock")
+
+    def check_socket_receiver(self, redirect, name):
         settings = {
             wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)
         }
-        settings["LINEAR_REDIRECT_URI"] = QUICK
+        settings["LINEAR_REDIRECT_URI"] = redirect
+        settings["GITHUB_WEBHOOK_SECRET"] = "different-signing-secret"
+        settings["ANSI_LINEAR_GITHUB_REPO"] = "example/private"
         wizard.save(self.target.receiver, wizard.render("", settings))
-        self.services.receiver(tunnel=True)
-        self.services.receiver(tunnel=True)
+        self.services.receiver()
+        self.services.receiver()
         self.assertEqual(self.services.started, ["receiver"])
 
         async def probe():
-            connector = UnixConnector(path=str(self.target.state / "public.sock"))
+            connector = UnixConnector(path=str(self.target.state / name))
             async with ClientSession(connector=connector) as http:
                 await routing.check_routes(
-                    http, "http://localhost", None, b"{}", "invalid"
+                    http, "http://localhost", None, b"{}", "invalid", linear_only=True
                 )
 
         asyncio.run(probe())

@@ -1,0 +1,168 @@
+"""Publish the guided receiver through Tailscale's persistent HTTPS proxy."""
+
+import os
+import shutil
+import subprocess
+
+from . import host, wizard
+from .host import require
+from .install import private_file
+
+SOCKET = "funnel.sock"
+INSTALL = "Install or update Tailscale at https://tailscale.com/download/linux then select Funnel again."
+CONFLICT = "Tailscale Serve or Funnel already uses port 443. Check 'tailscale serve status' or choose another endpoint."
+REPAIR = "Check 'tailscale funnel status'. Stop the agent and run ./ansi-coworker setup to reconnect."
+
+
+def selected(target, redirect):
+    # A user-supplied ts.net hostname can have its own reverse proxy.
+    if not redirect.endswith(".ts.net" + wizard.CALLBACK):
+        return False
+    path = target.state / "funnel.url"
+    private_file(path)
+    return path.exists() and path.read_text() == redirect
+
+
+def environment():
+    # Keep model credentials, webhook secrets and other shell variables out.
+    return {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]}
+
+
+def sudo(*args):
+    # Tailscale may display a one-use sign-in or policy approval link.
+    require(shutil.which("sudo"), "Install sudo or choose another endpoint.")
+    with open("/dev/tty", "w") as terminal:
+        result = subprocess.run(
+            ["sudo", "tailscale", *args],
+            env=environment(),
+            stdout=terminal,
+            stderr=terminal,
+            check=False,
+        )
+    require(
+        result.returncode == 0, "Tailscale could not complete the request. " + REPAIR
+    )
+
+
+def address(*, interactive=False):
+    require(shutil.which("tailscale"), INSTALL)
+    status = host.command(
+        "tailscale",
+        "status",
+        "--json",
+        "--peers=false",
+        env=environment(),
+        error="Start tailscaled and sign in with 'sudo tailscale up'.",
+    )
+    require(isinstance(status, dict), REPAIR)
+    if interactive and status.get("BackendState") in ("NeedsLogin", "Stopped"):
+        print(
+            "  Follow Tailscale's sign-in link in your browser. This connects the host to your tailnet."
+        )
+        if wizard.confirm("Run sudo tailscale up now?"):
+            sudo("up")
+            return address()
+    node = status.get("Self")
+    require(
+        status.get("BackendState") == "Running" and isinstance(node, dict),
+        "Sign in with 'sudo tailscale up' and approve this device before continuing.",
+    )
+    name = node.get("DNSName")
+    tailnet = status.get("CurrentTailnet") or {}
+    require(
+        isinstance(tailnet, dict)
+        and tailnet.get("MagicDNSEnabled") is not False
+        and isinstance(name, str)
+        and name.removesuffix(".").endswith(".ts.net"),
+        "Enable MagicDNS for this tailnet and check the device's ts.net hostname.",
+    )
+    return wizard.validate("endpoint", "https://" + name.removesuffix("."))
+
+
+def configured(target, redirect):
+    """Only reuse the dedicated socket. Never convert a private Serve route."""
+    data = host.command(
+        "tailscale", "funnel", "status", "--json", env=environment(), error=REPAIR
+    )
+    authority = redirect.removeprefix("https://").removesuffix(wizard.CALLBACK) + ":443"
+    proxy = "unix:" + str(target.state / SOCKET)
+    expected = {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {authority: {"Handlers": {"/": {"Proxy": proxy}}}},
+        "AllowFunnel": {authority: True},
+    }
+
+    def port443(config):
+        require(isinstance(config, dict), REPAIR)
+        result = {}
+        for key in expected:
+            entries = config.get(key, {})
+            require(isinstance(entries, dict), REPAIR)
+            matches = {k: v for k, v in entries.items() if k.split(":")[-1] == "443"}
+            if matches:
+                result[key] = matches
+        return result
+
+    current = port443(data)
+    foreground = data.get("Foreground", {})
+    require(
+        isinstance(foreground, dict)
+        and not any(port443(c) for c in foreground.values()),
+        CONFLICT,
+    )
+    require(not current or current == expected, CONFLICT)
+    return bool(current)
+
+
+def check(target, redirect):
+    if not selected(target, redirect):
+        return False
+    require(address() == redirect and configured(target, redirect), REPAIR)
+    return True
+
+
+def setup(target):
+    redirect = address(interactive=True)
+    ready = configured(target, redirect)
+    if ready and selected(target, redirect):
+        return redirect
+    print(f"  Public HTTPS address   {redirect.removesuffix(wizard.CALLBACK)}")
+    print(f"  Private socket         {target.state / SOCKET}")
+    print("  Anyone on the internet can reach the Linear callback and signed webhook.")
+    print(
+        "  Funnel persists across reboots. Stopping ansi closes its private socket but leaves Funnel configured."
+    )
+    if not ready:
+        try:
+            help_text = subprocess.run(
+                ["tailscale", "funnel", "--help"],
+                env=environment(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise ValueError(INSTALL) from None
+        require(help_text.returncode == 0 and b"unix:" in help_text.stdout, INSTALL)
+        print(
+            "  Tailscale may ask for approval to enable HTTPS and allow Funnel for all tailnet members."
+        )
+        require(
+            wizard.confirm(
+                "Use sudo to publish this private socket with Tailscale Funnel?"
+            ),
+            "Funnel setup cancelled.",
+        )
+        # An admin could have changed the configuration during the prompt.
+        require(address() == redirect and not configured(target, redirect), REPAIR)
+        sudo("funnel", "--bg", "--https=443", "unix:" + str(target.state / SOCKET))
+        require(address() == redirect and configured(target, redirect), REPAIR)
+    else:
+        require(
+            wizard.confirm("Use this existing public Funnel for ansi?"),
+            "Funnel setup cancelled.",
+        )
+    wizard.save(target.state / "funnel.url", redirect)
+    return redirect

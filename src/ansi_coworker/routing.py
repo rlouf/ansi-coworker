@@ -13,7 +13,7 @@ from http.client import HTTPConnection, HTTPException
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
-from . import bootstrap, wizard
+from . import bootstrap, funnel, wizard
 from .host import require, until
 
 RENEW = (
@@ -27,6 +27,14 @@ DOMAIN = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
 def temporary(redirect):
     return bool(DOMAIN.fullmatch(redirect.removesuffix(CALLBACK)))
+
+
+def socket_path(target, redirect):
+    if temporary(redirect):
+        return target.state / "public.sock"
+    if funnel.selected(target, redirect):
+        return target.state / funnel.SOCKET
+    return None
 
 
 def current(services):
@@ -124,8 +132,8 @@ def probe_app(token, body, signature):
     return app
 
 
-async def check_routes(http, origin, token, body, signature):
-    for method, path, status in (
+async def check_routes(http, origin, token, body, signature, *, linear_only=False):
+    routes = [
         ("GET", CALLBACK, 400),
         ("POST", WEBHOOK, 401),
         ("GET", "/health", 404),
@@ -133,7 +141,10 @@ async def check_routes(http, origin, token, body, signature):
         ("GET", "/9p", 404),
         ("GET", WEBHOOK, 404),
         ("POST", CALLBACK, 404),
-    ):
+    ]
+    if linear_only:
+        routes.append(("POST", "/webhooks/github", 404))
+    for method, path, status in routes:
         options = {}
         if method == "POST" and path == WEBHOOK:
             options = {
@@ -162,16 +173,18 @@ async def check_routes(http, origin, token, body, signature):
 
 
 async def probe(target, redirect, active):
+    origin = redirect.removesuffix(CALLBACK)
     token = None if active else secrets.token_hex(16)
     body = json.dumps({"probe": secrets.token_hex(16)}).encode()
     signature = hmac.digest(secrets.token_bytes(32), body, hashlib.sha256).hex()
     runner = None
+    path = socket_path(target, redirect)
     try:
         if not active:
             runner = web.AppRunner(probe_app(token, body, signature), access_log=None)
             await runner.setup()
-            if temporary(redirect):
-                site = web.UnixSite(runner, str(target.state / "public.sock"))
+            if path:
+                site = web.UnixSite(runner, str(path))
             else:
                 site = web.TCPSite(runner, "127.0.0.1", 8787)
             try:
@@ -183,13 +196,16 @@ async def probe(target, redirect, active):
         async with ClientSession(
             timeout=ClientTimeout(total=5), auto_decompress=False
         ) as http:
-            deadline = time.monotonic() + (
-                30 if temporary(redirect) and not active else 0
-            )
+            deadline = time.monotonic() + (30 if path and not active else 0)
             while True:
                 try:
                     await check_routes(
-                        http, redirect.removesuffix(CALLBACK), token, body, signature
+                        http,
+                        origin,
+                        token,
+                        body,
+                        signature,
+                        linear_only=bool(path),
                     )
                     return
                 except (ssl.SSLError, ClientError, TimeoutError, ValueError) as error:
@@ -211,6 +227,7 @@ def verify(target, redirect, *, active=False):
         wizard.validate("endpoint", redirect.removesuffix(CALLBACK)) == redirect,
         "Check the HTTPS hostname in ./ansi-coworker configure.",
     )
+    funnel.check(target, redirect)
     print(
         "  Checking public HTTPS, callback, signed body and private routes…", flush=True
     )
@@ -221,19 +238,36 @@ def verify(target, redirect, *, active=False):
 def choose(services, previous):
     active = services.running("receiver")
     redirect = previous
-    if not previous or expired(services, previous):
-        if previous:
-            print(
-                "  The temporary URL expired. Update BOTH URLs in your Linear app after this step."
-            )
-            require(not active, RENEW)
+    if previous and expired(services, previous):
+        require(not active, RENEW)
         print(
-            "\n  1  Temporary Cloudflare Quick Tunnel for testing, no domain required"
+            "  The temporary URL expired. Update BOTH URLs in your Linear app after this step."
         )
-        print("  2  My own permanent HTTPS hostname")
-        while (choice := input("Public endpoint [1/2] > ").strip()) not in ("1", "2"):
-            print("  Choose 1 or 2.")
+        redirect = None
+    elif previous and not active:
+        if wizard.confirm(
+            f"Change the public endpoint from {previous.removesuffix(CALLBACK)}?"
+        ):
+            redirect = None
+        elif funnel.selected(services.target, previous):
+            redirect = funnel.setup(services.target)
+
+    while not redirect:
+        print(
+            "\n  1  Tailscale Funnel (recommended for a stable URL, Tailscale account required)"
+        )
+        print("  2  Temporary Cloudflare Quick Tunnel for testing, no account required")
+        print("  3  My own permanent HTTPS hostname")
+        choice = input("Public endpoint [1/2/3] > ").strip()
         if choice == "1":
+            try:
+                redirect = funnel.setup(services.target)
+            except (ValueError, OSError) as exc:
+                print(f"  {exc}")
+                print(
+                    "  Retry after fixing Tailscale, choose a different endpoint or press Ctrl-C to pause."
+                )
+        elif choice == "2":
             print(
                 "  Cloudflare terminates HTTPS and can see OAuth callbacks and webhook content."
             )
@@ -248,13 +282,17 @@ def choose(services, previous):
                 "No tunnel opened.",
             )
             redirect = tunnel(services)
-        else:
+        elif choice == "3":
             while True:
                 try:
                     redirect = wizard.validate(
                         "endpoint", wizard.read_answer("endpoint")
                     )
                     require(not temporary(redirect), "Choose a permanent hostname.")
+                    require(
+                        not funnel.selected(services.target, redirect),
+                        "This address belongs to the guided Funnel. Choose a different hostname.",
+                    )
                     break
                 except ValueError as exc:
                     print(f"  {exc}")
@@ -267,11 +305,17 @@ def choose(services, previous):
                 "  Route only GET /oauth/callback and POST /webhooks/linear to 127.0.0.1:8787."
             )
             input("Press Enter when DNS and HTTPS are ready > ")
+        else:
+            print("  Choose 1, 2 or 3.")
+    if previous and redirect != previous and not temporary(previous):
+        print("  Update BOTH URLs in your Linear app after this step.")
     while True:
         try:
             verify(services.target, redirect, active=active)
             return redirect
         except ValueError as exc:
             print(f"  {exc}")
+            if funnel.selected(services.target, redirect):
+                print("  New Funnel DNS records can take up to 10 minutes to appear.")
             if not wizard.confirm("Retry the public route check?"):
                 raise

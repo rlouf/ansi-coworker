@@ -134,7 +134,7 @@ async def storage_errors(request, handler):
         raise web.HTTPServiceUnavailable() from None
 
 
-def application(root, db, config):
+def application(root, db, config, *, linear_only=False):
     app = web.Application(
         client_max_size=512 * 1024,
         middlewares=[storage_errors],
@@ -212,7 +212,7 @@ def application(root, db, config):
     app.cleanup_ctx.append(services)
     app.router.add_get("/oauth/callback", callback, allow_head=False)
     app.router.add_post("/webhooks/linear", webhook)
-    if config.github:
+    if config.github and not linear_only:
         app.router.add_post("/webhooks/github", github_webhook)
     return app
 
@@ -257,12 +257,19 @@ def run(args):
             if args.verbose:
                 logging.basicConfig(level=logging.WARNING)
                 logging.getLogger("ansi_coworker.bridge").setLevel(logging.INFO)
-            # A temporary tunnel has a dedicated socket in private state.
-            # A dead receiver must never expose another process on port 8787.
+            # Each tunnel has a dedicated socket. Never forward to a different
+            # service that might take over port 8787 when the receiver stops.
             socket = os.environ.get("ANSI_LINEAR_TUNNEL_SOCKET")
-            if socket and socket != str(root / "public.sock"):
+            if socket and socket not in (
+                str(root / "public.sock"),
+                str(root / "funnel.sock"),
+            ):
                 raise ValueError("Invalid tunnel socket.")
             address = (
                 {"path": socket} if socket else {"host": "127.0.0.1", "port": args.port}
             )
-            web.run_app(application(root, db, config), **address, access_log=None)
+            web.run_app(
+                application(root, db, config, linear_only=bool(socket)),
+                **address,
+                access_log=None,
+            )

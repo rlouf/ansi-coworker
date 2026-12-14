@@ -28,8 +28,10 @@ if that directory already exists.
 1. **Check the host and choose a model.** The wizard checks KVM and asks
    before installing missing tools. Keep your existing ansi model or
    configure OpenAI or Anthropic. The optional model check may incur a charge.
-2. **Choose how Linear reaches ansi.** Use a temporary Cloudflare tunnel
-   for testing without a domain, or supply your own HTTPS hostname.
+2. **Choose how Linear reaches ansi.** Select [Tailscale Funnel](docs/setup.md#tailscale-funnel)
+   for a stable public `ts.net` URL without buying a domain. The wizard asks
+   before publishing. You can also try a temporary Cloudflare tunnel without
+   an account or bring your own HTTPS hostname.
 3. **Connect Linear.** Create a [Linear agent app](docs/setup.md#connect-linear)
    and copy the redirect and webhook URLs from the terminal into its settings.
    Choose a team and who can use ansi. Review the settings, approve background
@@ -99,8 +101,9 @@ Run these commands from `~/ansi-coworker` as the user who ran setup.
 | `./ansi-coworker stop` | Stop the agent and any temporary tunnel. |
 | `./ansi-coworker start` | Restart the agent if its public URL is still valid. |
 
-Stopping a temporary tunnel expires its URL. Run `./ansi-coworker setup`
-to get a new one and update both URLs in Linear. See the
+Tailscale keeps Funnel configured when the agent stops. You can restart
+with the same URL. Stopping a temporary Cloudflare tunnel expires its URL.
+Run `./ansi-coworker setup` to get a new one and update both URLs in Linear. See the
 [setup guide](docs/setup.md) for unattended configuration and the
 [systemd deployment](docs/deployment.md) for automatic startup after a reboot.
 

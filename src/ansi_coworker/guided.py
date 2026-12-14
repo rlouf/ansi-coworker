@@ -27,10 +27,9 @@ def approval(db, config):
 
 def connect(services, config):
     target = services.target
-    quick = routing.temporary(config.redirect)
     print("\n4  Connect Linear")
     wizard.endpoints(config.redirect)
-    services.receiver(tunnel=quick)
+    services.receiver()
     routing.verify(target, config.redirect, active=True)
     with closing(state.connect(target.state)) as db:
         while not managed.authorized(db):
@@ -53,7 +52,7 @@ def connect(services, config):
                     target, SimpleNamespace(command="configure", only="team_id"), None
                 )
                 _, config = managed.settings(target)
-                services.receiver(tunnel=quick)
+                services.receiver()
             elif choice:
                 raise ValueError(
                     "Authorization paused. Use ./ansi-coworker configure for edits, then repeat setup."
@@ -68,7 +67,10 @@ def connect(services, config):
         print(
             f"  Project creators   {len(config.project_creators)} (confirmation required)"
         )
-        print("  GitHub webhook   " + ("configured" if config.github else "off"))
+        if config.github and routing.socket_path(target, config.redirect):
+            print("  GitHub webhook   off (this tunnel only accepts Linear)")
+        else:
+            print("  GitHub webhook   " + ("configured" if config.github else "off"))
     services.runtime()
 
 

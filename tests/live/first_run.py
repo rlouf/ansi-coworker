@@ -139,8 +139,8 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         substitute(source / "bridge/linear.py", "https://api.linear.app", local)
         substitute(
             source / "routing.py",
-            "http, redirect.removesuffix(CALLBACK),",
-            f'http, "{public._base_url.origin()}",',
+            "origin = redirect.removesuffix(CALLBACK)",
+            f'origin = "{public._base_url.origin()}"',
         )
 
         # Exercise curl | sh, a real clone and the terminal handoff offline.
@@ -215,7 +215,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         process.stdin.write(b"y\n")
 
         for prompt, answer in (
-            ("Public endpoint [1/2] > ", "2"),
+            ("Public endpoint [1/2/3] > ", "3"),
             ("Public HTTPS origin > ", "https://ansi.example.org"),
             ("HTTPS are ready > ", ""),
             ("OAuth client ID > ", "client"),

@@ -73,8 +73,10 @@ in a fresh copy under a pseudo-terminal on that KVM runner. It uses
 Caddy with a disposable CA and redirects only the test copy's provider
 URLs to loopback. It exercises OAuth, replays both signed deliveries,
 checks the original thread's two responses and runs start, status and
-stop. The [route tests](../tests/live/test_guided.py) simulate a temporary
-tunnel and its metadata endpoint. No public tunnel opens in CI.
+stop. The [route tests](../tests/live/test_guided.py) simulate a Cloudflare
+Quick Tunnel and the Tailscale CLI. They cover sign-in, permission to
+publish, conflicts with existing Serve routes, restart and removal. They
+exercise the receiver on each private socket. No public tunnel opens in CI.
 
 The guest job checks the [HTTPS allowlist](../deploy/Caddyfile) with a
 disposable local CA. On a GitHub-hosted runner with KVM it also installs

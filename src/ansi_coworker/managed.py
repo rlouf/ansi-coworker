@@ -14,7 +14,7 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from . import host, routing, wizard
+from . import funnel, host, routing, wizard
 from .bridge import health
 from .bridge.linear import Config
 from .host import require, until
@@ -151,7 +151,7 @@ class Services:
         for role in reversed(self.started):
             self.stop(role)
 
-    def receiver(self, tunnel=False):
+    def receiver(self):
         target = self.target
         if self.running("receiver"):
             record = json.loads(self.record("receiver").read_text())
@@ -165,7 +165,7 @@ class Services:
                 not health.running(target.state, "writer"),
                 "A separate receiver owns this store. Stop it before using guided setup.",
             )
-            values, _ = settings(target)
+            values, config = settings(target)
             env = local_env(target)
             env.update(
                 {
@@ -175,8 +175,8 @@ class Services:
                     or k in ("ANSI_LINEAR_GITHUB_REPO", "ANSI_LINEAR_PUBLISH_TOKEN")
                 }
             )
-            if tunnel:
-                env["ANSI_LINEAR_TUNNEL_SOCKET"] = str(target.state / "public.sock")
+            if path := routing.socket_path(target, config.redirect):
+                env["ANSI_LINEAR_TUNNEL_SOCKET"] = str(path)
             self.launch(
                 "receiver",
                 [sys.executable, "-I", "-m", "ansi_coworker", "serve"],
@@ -237,6 +237,8 @@ class Services:
 def status(target):
     services = Services(target)
     _, config = settings(target)
+    if funnel.check(target, config.redirect):
+        print(f"  Tailscale Funnel   {config.redirect.removesuffix(wizard.CALLBACK)}")
     expired = routing.expired(services, config.redirect)
     for role in ROLES:
         if role != "tunnel" or services.record(role).exists():
@@ -278,6 +280,10 @@ def run(command, target):
         if command == "stop":
             for role in ROLES:
                 services.stop(role)
+            if (target.state / "funnel.url").is_file():
+                print(
+                    "  Tailscale manages Funnel separately. Check tailscale funnel status."
+                )
             print("  Credentials, workspace and journal retained.")
             return
         _, config = settings(target)
@@ -288,7 +294,8 @@ def run(command, target):
             routing.verify(target, config.redirect, active=True)
             return status(target)
         try:
-            services.receiver(tunnel=routing.temporary(config.redirect))
+            funnel.check(target, config.redirect)
+            services.receiver()
             services.runtime()
         except BaseException:
             services.rollback()
