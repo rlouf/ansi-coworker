@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
-from . import bootstrap, host
+from . import bootstrap, host, ui
 from .host import require
 from .install import Installation, private_file
 
@@ -23,9 +23,19 @@ FIELDS = {
     "endpoint": "Public HTTPS origin",
     "client_id": "OAuth client ID",
     "team_id": "Team UUID",
-    "actor_ids": "Allowed human UUIDs, comma-separated",
+    "actor_ids": "Allowed user IDs",
     "client_secret": "OAuth client secret",
     "webhook_secret": "Webhook signing secret",
+}
+HINTS = {
+    "client_id": "Copy the client ID from your Linear OAuth app.",
+    "team_id": "In Linear, use Copy ID on the team where ansi should work.",
+    "actor_ids": (
+        "Who can ask ansi to work? Use Copy ID on your Linear profile. "
+        "Separate multiple user IDs with commas."
+    ),
+    "client_secret": "Copy the OAuth client secret. Your input will stay hidden.",
+    "webhook_secret": "Copy the separate signing secret from the app’s Webhooks section.",
 }
 SECRETS = ("client_secret", "webhook_secret")
 CALLBACK = "/oauth/callback"
@@ -112,8 +122,9 @@ def validate(field, value):
             if any(str(UUID(v)) != v for v in items):
                 raise ValueError
         except ValueError:
+            source = "the team" if field == "team_id" else "each user’s profile"
             raise ValueError(
-                f"Use Copy ID in Linear for {field}. Expected a UUID."
+                f"Expected a UUID. Use Copy ID on {source} in Linear."
             ) from None
         return ",".join(dict.fromkeys(items))
     return value
@@ -222,31 +233,45 @@ def hidden(prompt):
 
 
 def read_answer(field):
-    prompt = FIELDS[field] + " > "
+    prompt = ui.prompt(FIELDS[field] + " > ")
     return hidden(prompt) if field in SECRETS else input(prompt)
 
 
 def confirm(prompt):
-    return input(prompt + " [y/N] ").strip().lower() in ("y", "yes")
+    return input(ui.prompt(prompt + " [y/N] ")).strip().lower() in ("y", "yes")
 
 
 def choose():
-    print("\nWhich setting would you like to change?")
+    ui.heading("Which setting would you like to change?")
     for n, label in enumerate(FIELDS.values(), 1):
-        print(f"  {n}  {label}")
+        ui.choice(n, label)
     while True:
-        choice = input("Number, or Enter to cancel > ").strip()
+        choice = input(ui.prompt("Number, or Enter to cancel > ")).strip()
         if not choice:
             return []
         for n, field in enumerate(FIELDS, 1):
             if choice == str(n):
                 return [field]
-        print("Choose a number from the list.")
+        ui.warn("Choose a number from the list.")
 
 
 def endpoints(redirect):
-    print(f"  Redirect URI   {redirect}")
-    print(f"  Webhook URL    {redirect.removesuffix(CALLBACK)}/webhooks/linear")
+    ui.value("Redirect URI", redirect)
+    ui.value("Webhook URL", redirect.removesuffix(CALLBACK) + "/webhooks/linear")
+
+
+def app_instructions(redirect):
+    ui.heading("In Linear  →  Workspace settings  →  API")
+    ui.note("Create or edit the OAuth app for your agent. Name it ansi.")
+    ui.note("Use assets/ansi.png for its icon.")
+    ui.note("Copy both addresses into the app and enable webhooks.")
+    print()
+    endpoints(redirect)
+    ui.heading("Webhook events")
+    ui.note(
+        "Select Agent session events, Issues and Permission changes. "
+        "Keep OAuth app revocation enabled, then save the app."
+    )
 
 
 def interview(installation, args, current, original, select_endpoint=None):
@@ -283,7 +308,7 @@ def interview(installation, args, current, original, select_endpoint=None):
             raise ValueError(
                 "Unreadable setup draft. Use --discard-draft to begin again."
             ) from None
-        print(f"  Resuming with {len(changes)} saved answers.")
+        ui.ok(f"Resuming with {len(changes)} saved answers.")
     elif args.command == "configure":
         fields = [args.only] if args.only else choose()
     else:
@@ -311,18 +336,22 @@ def interview(installation, args, current, original, select_endpoint=None):
                 fields.insert(0, "endpoint")
             changes[name] = redirect
             checkpoint()
+        elif "endpoint" not in fields:
+            endpoints(redirect)
+    if args.command == "setup" and key("webhook_secret") in (current | changes):
+        ui.ok("Using your saved webhook signing secret")
     if not fields:
         return {}
-    print("  Ctrl-C pauses here. Completed answers are saved privately on this host.")
-    if args.command == "setup":
-        print("  Use your agent app in Linear's API settings. See docs/setup.md.")
-    else:
+    if args.command == "configure":
         field = fields[0]
-        print(
-            f"  Current value is {describe(field, current.get(key(field), ''))}. Enter keeps it."
+        ui.note(
+            f"Current value is {describe(field, current.get(key(field), ''))}. Enter keeps it."
         )
     for field in fields:
         name = key(field)
+        if name not in changes and field in HINTS:
+            print()
+            ui.note(HINTS[field])
         while name not in changes:
             try:
                 raw = read_answer(field)
@@ -337,25 +366,11 @@ def interview(installation, args, current, original, select_endpoint=None):
                     )
                 changes[name] = answer
             except ValueError as exc:
-                print(f"  {exc}")
+                ui.warn(str(exc))
                 continue
             checkpoint()
         if field == "endpoint":
-            endpoints(changes[name])
-            print(
-                "  Enable Agent session events, Issues, Permission changes and OAuth app revocation."
-            )
-            if select_endpoint:
-                print(
-                    "  In Linear workspace settings → API, create or edit an OAuth app for an agent."
-                )
-                print(
-                    "  Name it ansi, upload assets/ansi.png and copy the two URLs above."
-                )
-                print(
-                    "  Use Copy ID for the team and each person who may ask questions."
-                )
-                print("  Guide at https://linear.app/developers/agents")
+            app_instructions(changes[name])
     return changes
 
 
@@ -376,18 +391,35 @@ def unattended(current, config):
     return updates
 
 
-def review(installation, current, changes):
-    print("\n3  Review this installation")
+def review(installation, current, changes, *, guided=False):
+    ui.section("Review this installation", 3 if guided else None)
+    ui.heading("On this computer")
     for title, target, _ in installation.resources():
-        print(f"  {'Keep' if target.exists() else 'Create'}  {title}")
-    for field, title in FIELDS.items():
-        name = key(field)
-        if name in changes:
-            action = "Change" if current.get(name) else "Set"
-            print(f"  {action}  {title} ({describe(field, changes[name])})")
-    print(f"  Private settings in {installation.receiver}")
-    print(f"  ansi session database at {installation.journal}")
-    print("  Keep the model profile, existing grants and board settings.")
+        action = (
+            ui.style("Keep  ", "2") if target.exists() else ui.style("Create", "32")
+        )
+        print(f"  {action}  {title}")
+    if changes:
+        ui.heading("Linear settings")
+        ui.rows(
+            [
+                (
+                    label + (" (change)" if current.get(key(f)) else ""),
+                    describe(f, changes[key(f)]),
+                )
+                for f, label in FIELDS.items()
+                if key(f) in changes
+            ]
+        )
+    ui.heading("Private files")
+    ui.rows(
+        [
+            ("Settings", str(installation.receiver)),
+            ("Sessions", str(installation.journal)),
+        ]
+    )
+    ui.note("Your model profile, grants and board settings stay in place.")
+    print()
 
 
 def configure(installation, args, config, select_endpoint=None):
@@ -398,11 +430,11 @@ def configure(installation, args, config, select_endpoint=None):
         installation.receiver.read_text() if installation.receiver.exists() else ""
     )
     current = existing(original)
-    print("\n2  Linear settings")
+    ui.section("Linear settings", 2 if select_endpoint else None)
     if args.command == "configure":
         require(original, "Run ansi-coworker setup first.")
     if config is not None:
-        print("  Reading the unattended configuration.")
+        ui.note("Reading the unattended configuration.")
         require(
             not installation.draft.exists(),
             "Resume the saved interview first or use --discard-draft.",
@@ -444,19 +476,19 @@ def configure(installation, args, config, select_endpoint=None):
         raise ValueError(
             "Check the existing receiver database before changing settings."
         ) from None
-    review(installation, current, changes)
+    review(installation, current, changes, guided=bool(select_endpoint))
     pending = any(not target.exists() for _, target, _ in installation.resources())
     if not pending and not changes:
         if config is None:
             installation.draft.unlink(missing_ok=True)
-        print("  Already configured. Nothing changed.")
+        ui.ok("Already configured. Nothing changed.")
     elif config is not None and not args.apply:
-        print("  Preview only. Repeat with --apply to install.")
+        ui.note("Preview only. Repeat with --apply to install.")
         return
     else:
         if config is None and not confirm("Apply these changes?"):
             installation.draft.unlink(missing_ok=True)
-            print("  Cancelled. Active settings are unchanged.")
+            ui.note("Cancelled. Active settings are unchanged.")
             return
         installation.prepare()
         if changes:
@@ -472,13 +504,12 @@ def configure(installation, args, config, select_endpoint=None):
             save(installation.receiver, render(original, changes))
         installation.draft.unlink(missing_ok=True)
         if not select_endpoint:
-            print("  Host prepared. Restart any running receiver to load changes.")
+            ui.ok("Host prepared. Restart any running receiver to load changes.")
     if select_endpoint:
         return checked
-    print("\n4  Connect Linear")
+    ui.section("Connect Linear")
     endpoints(checked.redirect)
-    print("  Follow docs/setup.md to authorize the app and start the two processes.")
-    print("  OAuth, HTTPS routing and service startup remain separate steps.")
+    ui.note("Follow docs/setup.md to authorize the app and start the two processes.")
 
 
 def run(args, checkout):
@@ -495,8 +526,6 @@ def run(args, checkout):
             installation.draft.unlink(missing_ok=True)
         print("Discarded unfinished answers. Active settings are unchanged.")
         return
-    print("ansi-coworker   /   " + args.command)
-    print("\n1  Check this host")
     guided = (
         args.command == "setup"
         and config is None
@@ -504,13 +533,20 @@ def run(args, checkout):
         and not args.prepare_only
         and sys.stdin.isatty()
     )
+    ui.banner("Setup" if args.command == "setup" else "Settings")
+    if guided:
+        ui.note("Connect one Linear team. Set up GitHub separately if you need it.")
+        ui.note(
+            "Ctrl-C pauses setup. Your answers are saved privately on this computer."
+        )
+    ui.section("Host and model" if guided else "Check this host", 1 if guided else None)
     if guided:
         from .prerequisites import prepare_tools
 
         installation.paths()
         prepare_tools(installation)
     if not installation.check(model=not guided):
-        print("  See docs/setup.md for fixes. Run make demo for the offline example.")
+        ui.note("See docs/setup.md for fixes. Run make demo for the offline example.")
         if (
             config is None
             and not args.check

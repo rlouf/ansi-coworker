@@ -15,7 +15,7 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from . import funnel, host, mac_service, routing, wizard
+from . import funnel, host, mac_service, routing, ui, wizard
 from .bridge import health
 from .bridge.linear import Config
 from .host import require, until
@@ -135,7 +135,7 @@ class Services:
                 poller.register(fd, select.POLLIN)
                 require(poller.poll(30000), timeout)
             if fd is not None:
-                print(f"  Stopped {role}.")
+                ui.ok(f"Stopped {role}.")
         self.record(role).unlink(missing_ok=True)
         if child := self.children.pop(role, None):
             child.wait(timeout=3)
@@ -215,7 +215,7 @@ class Services:
             return health.running(target.state, "writer")
 
         until(ready, 20, "Receiver startup timed out. Check ./ansi-coworker status.")
-        print("  [ok] Receiver running.")
+        ui.ok("Receiver running")
 
     def runtime(self):
         target = self.target
@@ -228,9 +228,8 @@ class Services:
                     not health.running(target.state, "listener"),
                     "A separate listener already owns the store. Stop it before starting.",
                 )
-                print(
-                    "  Starting the runtime and listener. The first VM image may take several minutes…",
-                    flush=True,
+                ui.busy(
+                    "Starting the runtime and listener. The first VM boot can take a few minutes…"
                 )
                 self.launch(
                     "runtime",
@@ -254,7 +253,7 @@ class Services:
                 600,
                 "Listener did not connect. Check ./ansi-coworker status and retry setup.",
             )
-        print("  [ok] Runtime and listener connected.")
+        ui.ok("Runtime and listener connected")
 
 
 def status(target):

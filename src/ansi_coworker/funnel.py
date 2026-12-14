@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-from . import host, wizard
+from . import host, ui, wizard
 from .host import require
 from .install import private_file
 
@@ -62,8 +62,8 @@ def address(*, interactive=False):
     )
     require(isinstance(status, dict), REPAIR)
     if interactive and status.get("BackendState") in ("NeedsLogin", "Stopped"):
-        print(
-            "  Follow Tailscale's sign-in link in your browser. This connects the host to your tailnet."
+        ui.note(
+            "Follow Tailscale's sign-in link in your browser to connect this host to your tailnet."
         )
         if wizard.confirm("Run sudo tailscale up now?"):
             sudo("up")
@@ -128,19 +128,20 @@ def check(target, redirect):
 
 
 def setup(target):
+    ui.heading("Tailscale Funnel")
     if sys.platform == "darwin":
-        print(
-            "  Funnel needs open-source tailscaled on macOS for Unix socket forwarding."
+        ui.note(
+            "Funnel needs open-source tailscaled on macOS for Unix socket forwarding."
         )
     redirect = address(interactive=True)
     ready = configured(target, redirect)
     if ready and selected(target, redirect):
         return redirect
-    print(f"  Public HTTPS address   {redirect.removesuffix(wizard.CALLBACK)}")
-    print(f"  Private socket         {target.state / SOCKET}")
-    print("  Anyone on the internet can reach the Linear callback and signed webhook.")
-    print(
-        "  Funnel persists across reboots. Stopping ansi closes its private socket but leaves Funnel configured."
+    ui.value("Public HTTPS address", redirect.removesuffix(wizard.CALLBACK))
+    ui.value("Private socket", target.state / SOCKET)
+    ui.warn("Anyone on the internet can reach the Linear callback and signed webhook.")
+    ui.note(
+        "Funnel persists across reboots. Stopping ansi closes its private socket but leaves Funnel configured."
     )
     if not ready:
         try:
@@ -156,8 +157,8 @@ def setup(target):
         except subprocess.TimeoutExpired:
             raise ValueError(INSTALL) from None
         require(help_text.returncode == 0 and b"unix:" in help_text.stdout, INSTALL)
-        print(
-            "  Tailscale may ask for approval to enable HTTPS and allow Funnel for all tailnet members."
+        ui.note(
+            "Tailscale may ask for approval to enable HTTPS and allow Funnel for all tailnet members."
         )
         require(
             wizard.confirm(

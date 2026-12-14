@@ -232,7 +232,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             ("HTTPS are ready > ", ""),
             ("OAuth client ID > ", "client"),
             ("Team UUID > ", self.team),
-            ("comma-separated > ", self.actor),
+            ("Allowed user IDs > ", self.actor),
             ("OAuth client secret > ", self.secret),
             ("Webhook signing secret > ", self.signing),
             ("Apply these changes? [y/N] ", "y"),
@@ -253,7 +253,11 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         process.stdin.write(b"\n")
         await expect("This uses your model. [y/N] ", "y", timeout=600)
         for followup, question in enumerate((guided.QUESTION, guided.FOLLOWUP)):
-            await expect(question + " [")
+            directions = await expect(question + " [")
+            self.assertIn(
+                b"Reply in the same thread" if followup else b"Post a new comment",
+                directions,
+            )
             marker = (await expect("]")).decode()
             self.assertRegex(marker, re.compile(r"^[0-9a-f]{10}\]$"))
             message = question + " [" + marker
