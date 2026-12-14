@@ -17,15 +17,25 @@ logger = logging.getLogger(__name__)
 NEXT = """
 SELECT i.*, org, team, EXISTS (
     SELECT 1 FROM project_drafts d WHERE d.request=i.request
-) AS can_propose_project
+) AS can_propose_project,
+    i.mode='advice' AND EXISTS (
+        SELECT 1 FROM delegations d JOIN workflow WHERE d.thread=i.thread AND d.actor=i.actor
+        AND (i.activity IS NULL OR EXISTS (
+            SELECT 1 FROM inbox first WHERE first.thread=i.thread
+            AND first.activity IS NULL AND first.mode='delegate'))
+    ) AND NOT EXISTS (
+        SELECT 1 FROM outbox o WHERE o.request=i.request AND o.kind='board.start'
+    ) AS check_board
 FROM work_items i JOIN installation
-WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL AND i.mode IN ('advice','github')
+WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
+AND i.mode IN ('advice','delegate','github')
 AND NOT EXISTS (
     SELECT 1 FROM inbox busy JOIN threads b USING(thread)
-    WHERE b.issue=i.issue AND busy.event IS NOT NULL AND busy.finished=0)
+    WHERE b.issue=i.issue AND busy.finished=0
+    AND (busy.event IS NOT NULL OR (busy.mode='checking' AND b.stopped=0)))
 AND (activity IS NULL OR EXISTS (
     SELECT 1 FROM inbox original WHERE original.thread=i.thread
-    AND original.mode='advice' AND original.activity IS NULL AND original.event IS NOT NULL))
+    AND original.mode IN ('advice','delegate') AND original.activity IS NULL AND original.event IS NOT NULL))
 ORDER BY i.sequence LIMIT 1
 """
 
@@ -88,7 +98,7 @@ def collect(db, event):
         # must lead back to the original authenticated request.
         parent = "attempt=?" if update else "(event=?1 OR matched=?1)"
         row = db.execute(
-            f"""SELECT i.request, stopped, access IS NOT NULL AS enabled
+            f"""SELECT i.request, i.mode, stopped, access IS NOT NULL AS enabled
                         FROM work_items i JOIN installation
                         WHERE {parent}
                         AND 'agent/liaison/linear-' || org || '-' || issue = ?""",
@@ -117,13 +127,18 @@ def collect(db, event):
         if update:
             data = event["payload"]
             if (
-                set(data) not in ({"body"}, {"body", "project"})
+                set(data) not in ({"body"}, {"body", "project"}, {"body", "outcome"})
                 or not isinstance(data["body"], str)
                 or not data["body"].strip()
                 or len(data["body"]) > 8000
             ):
                 return False
-            if "project" not in data:
+            outcome = data.get("outcome")
+            if row["mode"] == "delegate" and outcome in ("ready", "needs_input"):
+                state.enqueue(db, request, "board." + outcome, "")
+                kind = "response" if outcome == "ready" else "elicitation"
+                state.enqueue(db, request, kind, data["body"])
+            elif "project" not in data:
                 state.enqueue(db, request, "response", data["body"])
             elif not projects.propose(db, request, data["project"], data["body"]):
                 state.enqueue(
@@ -166,6 +181,17 @@ async def bridge(root, db, runtime, sock):
         async with lock:
             await cancel_stopped(db, runtime)
             while row := db.execute(NEXT).fetchone():
+                # Only request a transition when this turn is runnable. The
+                # receiver verifies delegation and holds the app credentials.
+                if row["check_board"]:
+                    with state.transaction(db):
+                        db.execute(
+                            "UPDATE inbox SET mode='checking' WHERE request=?",
+                            (row["request"],),
+                        )
+                        state.enqueue(db, row["request"], "board.start", "")
+                    state.wake(root, "writer")
+                    continue
                 await publish(db, runtime, row)
 
     async def receive():

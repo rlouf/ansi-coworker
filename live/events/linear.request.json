@@ -32,7 +32,8 @@
     },
     "mode": {
       "enum": [
-        "advice"
+        "advice",
+        "delegate"
       ]
     },
     "github_repo": {

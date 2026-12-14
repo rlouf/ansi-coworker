@@ -9,6 +9,7 @@ so you can verify the answer yourself.
 | Try it | What happens |
 | --- | --- |
 | [Connect a test team](docs/linear.md) | Install an app with its own icon and identity. Signed webhooks wake ansi. The agent answers in the original thread with read-only access to the sample. |
+| [Delegate a question](docs/linear.md#enable-delegated-board-updates) | Preview your team's workflow and opt in. Picking ansi as delegate can move work to In Progress and return an answer for review. A separate mention leaves the board alone. |
 | [Connect Linear reads](docs/linear.md#connect-linear-reads) | Look up issues, comments, projects, teams and documents through this repository’s [read-only plugin](plugins/linear-reads/plugin.yaml) and Linear’s hosted MCP server. |
 | [Connect GitHub](docs/linear.md#connect-github) | Inspect one repository through [github-reads](plugins/github-reads/plugin.yaml) and GitHub’s official MCP server. Requires a read token. |
 | [Watch a pull request](docs/linear.md#watch-a-pull-request) | Reply `watch PR #42` in a Linear agent thread. The connected GitHub user's comments, inline comments and submitted reviews wake ansi. Summaries go back to that thread. |
@@ -18,6 +19,9 @@ so you can verify the answer yourself.
 
 Signed webhooks wake ansi. [liaison-listener](plugins/liaison-listener/plugin.yaml)
 routes the conversation and the receiver sends replies as the Linear app.
+Board updates are off by default. When enabled, the receiver verifies
+the delegation before changing a status or a configured blocker label.
+The human keeps ownership and decides when the issue is done.
 Both [MCP connections](docs/linear.md#choose-data-sources)
 are optional and read-only. Only the receiver can create a project after
 the requester approves the draft. The offline exercise runs in a separate

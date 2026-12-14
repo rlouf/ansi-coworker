@@ -67,6 +67,24 @@ def main() -> None:
         "uninstall", help="revoke Linear credentials with the receiver stopped"
     )
     commands.add_parser("listen", help="run the trusted ansi plugin listener")
+    board = commands.add_parser(
+        "workflow", help="preview or enable delegated Linear status updates"
+    )
+    action = board.add_mutually_exclusive_group(required=True)
+    action.add_argument(
+        "--dry-run", action="store_true", help="resolve IDs without enabling writes"
+    )
+    action.add_argument(
+        "--apply", action="store_true", help="save the verified mapping"
+    )
+    action.add_argument("--disable", action="store_true", help="turn off board updates")
+    board.add_argument(
+        "--in-progress", default="In Progress", help="started state name or ID"
+    )
+    board.add_argument(
+        "--in-review", default="In Review", help="started state name or ID"
+    )
+    board.add_argument("--needs-input", help="optional label name or ID")
     receiver = commands.add_parser(
         "serve", help="serve OAuth and webhooks on loopback behind HTTPS"
     )
@@ -75,7 +93,7 @@ def main() -> None:
     args = parser.parse_args()
     root = Path.cwd()
     try:
-        if args.command in ("serve", "authorize", "uninstall"):
+        if args.command in ("serve", "authorize", "uninstall", "workflow"):
             from .bridge.server import run
 
             run(args)

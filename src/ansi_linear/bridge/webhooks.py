@@ -8,7 +8,7 @@ import time
 
 from aiohttp import web
 
-from . import github, projects
+from . import github, projects, workflow
 from .state import disable, enqueue, transaction
 
 
@@ -60,11 +60,21 @@ def accept(db, config, delivery, event):
                 or issue.get("completedAt")
                 or issue.get("canceledAt")
                 or issue.get("archivedAt")
+                or obj(issue.get("state") or {}).get("type")
+                in ("completed", "canceled", "duplicate")
             ):
                 db.execute(
                     "UPDATE threads SET stopped=1 WHERE issue=?",
                     (identifier(issue.get("id")),),
                 )
+            elif (
+                issue.get("teamId") == app["team"]
+                and action == "update"
+                and obj(event.get("updatedFrom") or {}).get("delegateId") == app["app"]
+                and "delegateId" in issue
+                and issue["delegateId"] != app["app"]
+            ):
+                workflow.revoke(db, identifier(issue.get("id")))
             return
         if kind not in ("OAuthApp", "PermissionChange", "AgentSessionEvent"):
             return
@@ -157,5 +167,6 @@ def record(db, config, app, event):
         return
     projects.receive(db, config, key, thread, actor, body, created)
     if created:
+        workflow.candidate(db, event, thread, actor, app["app"])
         db.execute("UPDATE threads SET started=1 WHERE thread=?", (thread,))
         enqueue(db, key, "thought", "I’ll review the request and reply here.")

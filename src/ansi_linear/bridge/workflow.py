@@ -1,0 +1,302 @@
+"""Resolve a team's workflow and authorize narrow board writes on the host."""
+
+import logging
+import time
+from datetime import datetime
+
+from . import state
+from .linear import Failure
+
+LOG = logging.getLogger(__name__)
+
+TEAM = """query Workflow($team: String!, $after: String) {
+  team(id: $team) {
+    id
+    states(first: 250) { nodes { id name type } pageInfo { hasNextPage } }
+    labels(first: 250, after: $after) {
+      nodes { id name isGroup } pageInfo { hasNextPage endCursor }
+    }
+  }
+}"""
+
+# The session's type is shared by mentions and delegations. Check the
+# authenticated actor and the latest actual change of delegate instead.
+CURRENT = """query Delegation($thread: String!) {
+  agentSession(id: $thread) {
+    id createdAt dismissedAt archivedAt sourceComment { id } sourceMetadata
+    appUser { id } creator { id app } comment { user { id } }
+    issue {
+      id team { id } delegate { id } state { id type } labelIds
+      archivedAt completedAt canceledAt trashed
+      history(first: 50, orderBy: createdAt) {
+        nodes { id createdAt actorId fromDelegate { id } toDelegate { id } }
+      }
+    }
+  }
+}"""
+
+UPDATE = """mutation BoardUpdate($id: String!, $input: IssueUpdateInput!) {
+  issueUpdate(id: $id, input: $input) { success issue { id } }
+}"""
+
+
+def resolve(items, selector, option):
+    matches = [it for it in items if selector in (it["id"], it["name"])]
+    if len(matches) != 1:
+        raise ValueError(
+            f"{option} {selector!r} is missing or ambiguous. Supply the exact state or label ID."
+        )
+    return matches[0]
+
+
+async def configure(linear, args):
+    if args.disable:
+        linear.db.execute("DELETE FROM workflow")
+        print("Delegated board updates disabled.")
+        return
+    token = await linear.access()
+    labels, after = [], None
+    while True:
+        team = (
+            await linear.graphql(token, TEAM, team=linear.config.team, after=after)
+        )["team"]
+        if not team or team["id"] != linear.config.team:
+            raise ValueError("Check LINEAR_TEAM_ID and app permissions.")
+        if team["states"]["pageInfo"]["hasNextPage"]:
+            raise ValueError("Incomplete state catalog. Check the team's workflow.")
+        labels.extend(team["labels"]["nodes"])
+        page = team["labels"]["pageInfo"]
+        if not args.needs_input or not page["hasNextPage"]:
+            break
+        if not page["endCursor"] or page["endCursor"] == after:
+            raise ValueError("Incomplete label catalog. Check the team's labels.")
+        after = page["endCursor"]
+    states = team["states"]["nodes"]
+    progress = resolve(states, args.in_progress, "--in-progress")
+    review = resolve(states, args.in_review, "--in-review")
+    if progress == review or any(s["type"] != "started" for s in (progress, review)):
+        raise ValueError("Choose two distinct states of type started.")
+    label = (
+        resolve(labels, args.needs_input, "--needs-input") if args.needs_input else None
+    )
+    if label and label["isGroup"]:
+        raise ValueError("Choose a label instead of a label group.")
+    print("Team", team["id"])
+    for role, item in (
+        ("In progress", progress),
+        ("In review", review),
+        ("Needs input", label),
+    ):
+        print(role, f"{item['name']} ({item['id']})" if item else "disabled")
+    if args.apply:
+        linear.db.execute(
+            "INSERT OR REPLACE INTO workflow VALUES (1,?,?,?)",
+            (progress["id"], review["id"], label and label["id"]),
+        )
+        print("Delegated board updates enabled.")
+    else:
+        print("Dry run. No workflow settings or issues changed.")
+
+
+def candidate(db, event, thread, actor, app):
+    """Only queue verification. No webhook field is sufficient to grant a write."""
+    session = event["agentSession"]
+    comment = session.get("comment")
+    if (
+        session.get("sourceCommentId")
+        or session.get("sourceMetadata")
+        or event.get("previousComments") is not None
+        or (
+            comment is not None
+            and (not isinstance(comment, dict) or comment.get("userId") != app)
+        )
+    ):
+        return
+    db.execute(
+        """INSERT INTO delegations(thread,actor)
+                   SELECT ?,? FROM workflow""",
+        (thread, actor),
+    )
+
+
+def revoke(db, issue):
+    """Stop confirmed work and withdraw pending checks in the webhook transaction."""
+    db.execute(
+        """UPDATE threads SET stopped=1 WHERE issue=? AND thread IN
+        (SELECT thread FROM delegations WHERE generation IS NOT NULL)""",
+        (issue,),
+    )
+    # A lookup already in flight may still return the old delegate. Leave
+    # unconfirmed sessions available for advice but unable to bind that grant.
+    db.execute(
+        """DELETE FROM delegations WHERE generation IS NULL AND thread IN
+        (SELECT thread FROM threads WHERE issue=?)""",
+        (issue,),
+    )
+
+
+def generation(session, row):
+    """Require one recent handoff by this human to this app, then pin its ID."""
+    if (
+        not session
+        or session["id"] != row["thread"]
+        or session["dismissedAt"]
+        or session["archivedAt"]
+        or session["sourceComment"]
+        or session["sourceMetadata"]
+        or session["appUser"]["id"] != row["app"]
+        or session["creator"] != {"id": row["actor"], "app": False}
+        or (session["comment"] and session["comment"]["user"] != {"id": row["app"]})
+    ):
+        return None
+    issue = session["issue"]
+    if (
+        not issue
+        or issue["id"] != row["issue"]
+        or issue["team"]["id"] != row["team"]
+        or issue["delegate"] != {"id": row["app"]}
+        or issue["archivedAt"]
+        or issue["completedAt"]
+        or issue["canceledAt"]
+        or issue["trashed"]
+    ):
+        return None
+    changes = [
+        e for e in issue["history"]["nodes"] if e["fromDelegate"] or e["toDelegate"]
+    ]
+    if not changes:
+        return None
+    latest = changes[0]
+    if latest["toDelegate"] != {"id": row["app"]} or latest["actorId"] != row["actor"]:
+        return None
+    # Compare provider timestamps, never webhook receipt time. History can
+    # arrive late or contain multiple changes. Ambiguity stays read-only.
+    created = datetime.fromisoformat(session["createdAt"])
+
+    def age(change):
+        when = datetime.fromisoformat(change["createdAt"])
+        if created.tzinfo is None or when.tzinfo is None:
+            raise ValueError("Expected Linear timestamps with an offset.")
+        return (created - when).total_seconds()
+
+    if not 0 <= age(latest) <= 5 or any(age(change) <= 5 for change in changes[1:]):
+        return None
+    return latest["id"]
+
+
+def changes(board, issue, action):
+    """None denies a transition. An empty patch means the desired state already holds."""
+    current = issue["state"]
+    progress, review, label = board["progress"], board["review"], board["needs_input"]
+    patch = {}
+    if current["type"] in ("backlog", "unstarted") and action == "board.start":
+        patch["stateId"] = progress
+    elif current["type"] != "started":
+        return None
+    elif action == "board.start" and current["id"] == review and board["activity"]:
+        patch["stateId"] = progress
+    elif current["id"] == progress:
+        if action == "board.ready":
+            patch["stateId"] = review
+    elif current["id"] != review or action != "board.ready":
+        return None
+    if action == "board.needs_input" and label and label not in issue["labelIds"]:
+        patch["addedLabelIds"] = [label]
+    elif action == "board.ready" and board["owned_label"] in issue["labelIds"]:
+        patch["removedLabelIds"] = [board["owned_label"]]
+    return patch
+
+
+def active(linear, request):
+    row = linear.db.execute(
+        """
+        SELECT i.issue, i.thread, i.activity, i.actor, d.generation, d.owned_label,
+               org, team, app, w.progress, w.review, w.needs_input
+        FROM work_items i JOIN delegations d USING(thread,actor)
+        JOIN installation JOIN workflow w
+        WHERE request=? AND i.stopped=0 AND access IS NOT NULL
+        AND i.mode IN ('checking','delegate')
+    """,
+        (request,),
+    ).fetchone()
+    if (
+        row
+        and row["team"] == linear.config.team
+        and row["actor"] in linear.config.actors
+    ):
+        return row
+
+
+async def execute(linear, job):
+    """Only the receiver holds a token. Recheck the grant on every attempt."""
+    key, action = job["request"], job["kind"]
+    row = active(linear, key)
+    if not row:
+        return False
+    token = await linear.access()
+    result = await linear.graphql(token, CURRENT, thread=row["thread"])
+    session = result["agentSession"]
+    grant = generation(session, row)
+    if row["generation"] and grant != row["generation"]:
+        # A previous handoff cannot speak on behalf of its replacement.
+        linear.db.execute(
+            "UPDATE threads SET stopped=1 WHERE thread=?", (row["thread"],)
+        )
+        return False
+    if not grant:
+        return False
+    patch = changes(row, session["issue"], action)
+    if patch is None or not active(linear, key):
+        return False
+    if not row["generation"]:
+        if row["activity"] or action != "board.start":
+            return False
+        bound = linear.db.execute(
+            """UPDATE OR IGNORE delegations SET generation=?
+            WHERE thread=? AND generation IS NULL""",
+            (grant, row["thread"]),
+        )
+        if not bound.rowcount:
+            return False
+    if patch:
+        result = await linear.graphql(token, UPDATE, id=row["issue"], input=patch)
+        update = result.get("issueUpdate") or {}
+        if (
+            not update.get("success")
+            or (update.get("issue") or {}).get("id") != row["issue"]
+        ):
+            raise Failure()
+    if "addedLabelIds" in patch or (action == "board.ready" and row["owned_label"]):
+        owned = row["needs_input"] if "addedLabelIds" in patch else None
+        linear.db.execute(
+            "UPDATE delegations SET owned_label=? WHERE generation=?", (owned, grant)
+        )
+    return True
+
+
+async def dispatch(linear, job):
+    """Retry transient errors through the ordered outbox. Never strand a check."""
+    try:
+        allowed = await execute(linear, job)
+    except Failure as err:
+        if err.status == 401:
+            linear.db.execute("UPDATE installation SET expires=0")
+        if err.status not in (400, 403, 404) and job["tries"] < 3:
+            raise
+        LOG.warning(
+            "Could not verify or update the Linear workflow. Check the installed app."
+        )
+        allowed = False
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        LOG.warning("Unexpected Linear workflow data. Withholding board access.")
+        allowed = False
+    with state.transaction(linear.db):
+        if job["kind"] == "board.start":
+            linear.db.execute(
+                """UPDATE inbox SET mode=? WHERE request=? AND mode='checking'""",
+                ("delegate" if allowed else "advice", job["request"]),
+            )
+        linear.db.execute(
+            "UPDATE outbox SET remote=?,sent=? WHERE id=?",
+            ("applied" if allowed else "skipped", time.time(), job["id"]),
+        )

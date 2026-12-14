@@ -2,10 +2,10 @@
 
 This guide connects one Linear OAuth app, one test team and one dedicated
 ansi runtime on a Linux host. Linear displays the final `agentActivityCreate`
-response in the session's thread. You can also enable [PR wakeups](#watch-a-pull-request)
-and [project creation](#create-a-linear-project)
-for selected people. The receiver never posts a separate comment, updates
-the originating issue or executes a delegated code change.
+response in the session's thread. You can also enable [delegated board
+updates](#enable-delegated-board-updates), [PR wakeups](#watch-a-pull-request)
+and [project creation](#create-a-linear-project) for selected people.
+The receiver never posts a separate comment or executes a code change.
 
 ## Test before installing
 
@@ -90,8 +90,8 @@ state directory. Verify the installed names before restarting the runtime.
 
 The example works without either MCP connection. A mention, a follow-up
 and a reviewed project draft use the Linear **app**. Its signed webhooks
-wake the listener. The receiver uses the app identity to post activities
-and submit an approved project. These operations need the original thread,
+wake the listener. The receiver uses the app identity to post activities,
+manage delegated status updates and submit an approved project. These operations need the original thread,
 a verified person and durable retry state.
 
 For additional context, ansi mounts read tools during a turn. The listener
@@ -300,8 +300,8 @@ the watches. Repeat the watch command after re-enabling.
 2. Set the exact redirect URI to `https://ansi.example.org/oauth/callback`
    and the webhook URL to `https://ansi.example.org/webhooks/linear`, replacing
    the hostname in both. Enable **Agent session events**, **Issues** and
-   permission changes. Keep revocation events enabled. Issue events only
-   stop work on closed, canceled, archived or removed issues.
+   permission changes. Keep revocation events enabled. Issue events can
+   stop work on closure, removal or loss of delegation. They never start it.
 3. Forward the paths below to the loopback receiver over HTTPS. Include
    `/webhooks/github` only for [PR wakeups](#watch-a-pull-request). Preserve
    the request bytes, `Linear-Signature` and `Linear-Delivery`. Disable
@@ -360,7 +360,7 @@ The [authorization code flow](https://linear.app/developers/oauth-2-0-authentica
 uses an app actor, S256 PKCE and a one-use state valid for ten minutes.
 Generating a new link invalidates the previous one. The callback checks
 `viewer.id`, organization and exact team access. The pilot requests
-`read` for identity and access checks, `write` for activities and approved projects,
+`read` for identity and access checks, `write` for activities, optional board updates and approved projects,
 `app:mentionable` for mentions and `app:assignable` for the delegate
 picker. The write scope is broad. Verify the minimum grant in the test
 workspace before expanding access. Personal API keys cannot post agent
@@ -389,13 +389,80 @@ ansi runtime serve
 3. In a separate test, delegate from the assignee picker. Verify the human
    remains the assignee and the app becomes the delegate. Start another
    mention on that issue. Both triggers arrive as `AgentSessionEvent.created`.
-   No current delegate, issue text, session type or comment presence grants
-   write authority here. Each new session gets its own reply address and
-   advice-only mode. An implementation request should explain that limit.
+   By default, both threads receive advice only. After enabling the workflow
+   below, only the verified delegation can change the board. The live agent
+   can answer a delegated question but cannot implement code changes yet.
 4. Stop a running session and check that another thread still answers.
    Stop suppresses queued posts and further prompts in the stopped thread.
    Start a fresh mention to resume. A request already in flight to Linear
    cannot be recalled.
+
+## Enable delegated board updates
+
+Start with a disposable team. Install the app above, stop the receiver,
+then run these commands in its terminal with the receiver environment
+loaded. The preview reads the configured team's states. It saves no mapping
+and sends no issue mutation. Use the same options for the preview and apply.
+
+```sh
+ansi-linear workflow --dry-run
+ansi-linear workflow --apply
+ansi-linear serve --port 8787
+```
+
+By default the two names are **In Progress** and **In Review**. Each must
+resolve to one distinct state in the team's `started` category. Order does
+not matter. To use different names or disambiguate by ID, supply overrides.
+The optional **Needs input** label must already exist. For example, preview
+this mapping before repeating the command with `--apply`.
+
+```sh
+ansi-linear workflow --dry-run --in-progress "Building" \
+  --in-review "Ready to check" --needs-input "Blocked"
+```
+
+The receiver stores resolved IDs in its private database. A missing,
+ambiguous or closed choice leaves the old mapping intact. To turn board
+updates off, stop the receiver, run `ansi-linear workflow --disable` and
+restart it. Recheck the mapping after changing the team's workflow.
+Upgrade the receiver, listener, agent and event schemas together.
+
+| What happens | Effect on the issue |
+| --- | --- |
+| Mention, GitHub feedback or uncertain origin | Advice only. No board change. |
+| A verified handoff reaches a running listener | Backlog or Todo moves to In Progress. |
+| A decision blocks the answer | Ask in the same thread. Stay In Progress and add the configured label if absent. |
+| A complete answer is ready | Move to In Review and remove only a blocker label this handoff added. |
+| The delegating human requests a revision in the same thread | Move from In Review back to In Progress. |
+| A person accepts, closes or cancels | Leave the human's choice in place. |
+
+### How the receiver checks delegation
+
+The [host check](../src/ansi_linear/bridge/workflow.py) runs on a queued
+turn and again before a result changes the board. It reads the session,
+current delegate and recent issue history using the installed app. A human
+comment, source comment, external source metadata or prior mention context
+keeps the session in advice mode. The creator must be a human in
+`LINEAR_ACTOR_IDS`. Only that person can resume the delegated work.
+
+Linear uses the same [created event](https://linear.app/developers/agent-interaction)
+for both paths. This example requires a single matching change of delegate
+by the creator to the installed app in the five seconds ending at session
+creation, among the most recent 50 history entries. It compares Linear
+timestamps, independent of webhook delays. This is a conservative matching
+rule to verify in your test team. Linear does not guarantee this timing.
+Missing or ambiguous evidence means no board write. One history ID can
+authorize one thread only. A later handoff gets a different ID.
+
+Only the receiver can send `issueUpdate`. It supplies the issue ID from the
+verified thread and only a mapped state or label change. It never writes
+`assigneeId`, `delegateId`, the description or a complete label list.
+The read and mutation are separate API calls. Stop cannot recall an update
+already sent to Linear. The live example supports questions and revisions.
+It leaves file edits and final acceptance to a human.
+
+See the [picker and API checks](verification.md#verify-delegation-in-a-test-team)
+before enabling this on real work.
 
 ## Create a Linear project
 

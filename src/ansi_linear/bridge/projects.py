@@ -110,9 +110,12 @@ def propose(db, request, project, body):
 
 
 def selection(db, request):
-    code = db.execute(
+    draft = db.execute(
         "SELECT code FROM project_drafts WHERE request=?", (request,)
-    ).fetchone()[0]
+    ).fetchone()
+    if not draft or not draft[0]:
+        return {}
+    code = draft[0]
     return {
         "signal": "select",
         "signalMetadata": {

@@ -3,15 +3,15 @@
 ## Recorded local run
 
 `make test-live` ran on Linux with Python 3.12 and the
-[pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks). All 46
+[pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks). All 60
 tests passed. The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
 shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **3 ms**. The first `thought` reached the stand-in for
-Linear in **4 ms** from the same start, rounded to milliseconds. The
+to HTTP 200 was **6 ms**. The first `thought` reached the stand-in for
+Linear in **7 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
@@ -103,6 +103,20 @@ Stop, access removal, replay and provider errors. When the test server
 saved a project and lost the response, the writer found it by UUID and
 delivered the original link. These tests never create a live project.
 
+## Delegated questions
+
+[Workflow tests](../tests/live/test_workflow.py) run the installed listener
+and a scripted model against a temporary Linear API. They inspect every
+issue mutation and reject any field except `stateId`, `addedLabelIds` and
+`removedLabelIds`. The fixture deliberately puts the review state first
+and uses custom names.
+
+The test delegates a question, starts an independent mention on the same
+issue, restarts ansi and requests a revision in the original thread. Only
+the two delegated turns move the issue. Other cases include duplicate
+handoffs, a lost mutation response, Stop during verification, removal of
+the delegate, terminal states and a pre-existing blocker label.
+
 ## Live verification still needed
 
 Run the [test-team walkthrough](linear.md#ask-and-follow-up) with an
@@ -118,6 +132,7 @@ SELECT i.rowid AS request_number, o.kind, o.tries AS retries,
        round(1000 * (o.sent - i.received)) AS elapsed_ms,
        o.remote IS NOT NULL AS delivered
 FROM inbox i JOIN outbox o USING(request)
+WHERE o.kind IN ('thought','response','elicitation','error')
 ORDER BY i.rowid, o.rowid;'
 ```
 
@@ -142,11 +157,40 @@ For an installation that enables project creation, also run the
 team. Check the actual selection payload, the app's project permissions,
 the returned URL, team and lead. Test Cancel before approving a draft.
 
-For a sanitized comparison, observe an independent mention and a delegation
-on the same disposable issue, then a prompted reply and a stop. In a private
-copy of the fixture, retain only the action, the presence of comment and
-source-comment fields, session type, activity type, signal and consistent
-placeholders for the relationships between IDs. Replace every text body.
-Discard headers, signing material, URLs, guidance and the original JSON.
-Treat origin as ambiguous until a reliable distinction is demonstrated.
-Neither trigger alone authorizes a write. Project creation requires a separate decision.
+### Verify delegation in a test team
+
+1. [Preview and enable the workflow](linear.md#enable-delegated-board-updates)
+   for a test team. Prepare two Todo issues with a human assignee and a
+   question about the sample CLI. Record the original owner, status and
+   labels privately.
+2. On the first issue select the app from the assignee picker. On the
+   second, use the authorized human's Linear GraphQL client to set only
+   `delegateId` to the app user UUID returned by installation. Keep
+   `assigneeId` out of the input.
+
+   ```graphql
+   mutation Delegate($issue: String!, $agent: String!) {
+     issueUpdate(id: $issue, input: {delegateId: $agent}) {
+       success
+       issue { assignee { id } delegate { id } state { name } }
+     }
+   }
+   ```
+
+3. Check that the human stays assigned and both issues move through
+   In Progress to In Review. Inspect the history even if the answer was
+   quick. A new mention on each issue should receive advice and leave
+   the board alone. A revision from the delegating person in the first
+   thread should return that issue to In Progress and then In Review.
+4. Compare the session's creation time to the latest history entry
+   changing the delegate. Verify that only one entry matches the human,
+   app and time window. A missing match must leave the issue untouched.
+   Record whether a source comment, human author or source metadata
+   distinguished the mention. Keep only relative times, field presence
+   and pseudonymous IDs. Never publish raw payloads or credentials.
+5. Remove the delegate during a pending turn. Verify a late answer cannot
+   move the issue. Repeat with a closed issue. Restore the test settings
+   after the walkthrough.
+
+The receiver never initiates delegation. Run the mutation above only
+from the human's test client.

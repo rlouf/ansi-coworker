@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from . import github, projects, state
+from . import github, projects, state, workflow
 from .linear import Config, Failure, Linear, authorize
 from .webhooks import accept, identifier, signed_json, verify
 
@@ -28,7 +28,7 @@ ORDER BY o.due>?, o.kind!='thought', o.due, o.rowid LIMIT 1
 """
 
 
-async def dispatch(linear, sock):
+async def dispatch(linear, sock, root):
     db = linear.db
     while True:
         try:
@@ -38,6 +38,10 @@ async def dispatch(linear, sock):
                 continue
             project = row["kind"] == "project.create"
             try:
+                if row["kind"].startswith("board."):
+                    await workflow.dispatch(linear, row)
+                    state.wake(root, "listener")
+                    continue
                 if project:
                     await projects.execute(linear, row)
                     continue
@@ -96,7 +100,7 @@ def application(root, db, config):
                 github.reconcile(db, config)
                 state.wake(root, "listener")
                 linear = Linear(db, config, http)
-                writer = asyncio.create_task(dispatch(linear, sock))
+                writer = asyncio.create_task(dispatch(linear, sock, root))
                 try:
                     yield
                 finally:
@@ -160,6 +164,11 @@ async def uninstall(db, config):
         await Linear(db, config, http).uninstall()
 
 
+async def configure_workflow(db, config, args):
+    async with ClientSession(timeout=ClientTimeout(total=10)) as http:
+        await workflow.configure(Linear(db, config, http), args)
+
+
 def run(args):
     root, config = state.directory(), Config.load()
     with closing(state.connect(root)) as db:
@@ -168,6 +177,14 @@ def run(args):
             raise ValueError("use a separate state directory for each app and team")
         if args.command == "authorize":
             print(authorize(db, config))
+        elif args.command == "workflow":
+            with state.channel(root, "writer"):
+                try:
+                    asyncio.run(configure_workflow(db, config, args))
+                except Failure:
+                    raise ValueError(
+                        "Check the installed app and its access to the configured team."
+                    ) from None
         elif args.command == "uninstall":
             with state.channel(root, "writer"):
                 try:

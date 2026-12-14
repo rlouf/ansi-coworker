@@ -24,6 +24,16 @@ CREATE TABLE IF NOT EXISTS threads (
     thread TEXT PRIMARY KEY, issue TEXT NOT NULL,
     started INTEGER DEFAULT 0, stopped INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS workflow (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), progress TEXT NOT NULL,
+    review TEXT NOT NULL, needs_input TEXT
+);
+-- An eligible thread has no authority until the writer binds a unique
+-- Linear history record. A second thread cannot claim the same delegation.
+CREATE TABLE IF NOT EXISTS delegations (
+    thread TEXT PRIMARY KEY REFERENCES threads, actor TEXT NOT NULL,
+    generation TEXT UNIQUE, owned_label TEXT
+);
 CREATE TABLE IF NOT EXISTS inbox (
     request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads,
     actor TEXT NOT NULL, mode TEXT NOT NULL, body TEXT NOT NULL, activity TEXT UNIQUE,
@@ -105,6 +115,7 @@ def transaction(db):
 
 
 def disable(db):
+    db.execute("DELETE FROM workflow")
     db.execute("UPDATE installation SET access=NULL, refresh=NULL, expires=NULL")
     db.execute("UPDATE threads SET stopped=1")
     db.execute("DELETE FROM authorization")
