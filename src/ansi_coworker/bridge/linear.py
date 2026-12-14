@@ -26,6 +26,12 @@ IDENTITY = """query Installation($team: String!) {
     viewer { id organization { id } }
     team(id: $team) { id }
 }"""
+SOURCE = """query GitSource($thread: String!) {
+  agentSession(id: $thread) {
+    id creator { id } issue { id team { id } }
+    sourceComment { id body user { id } }
+  }
+}"""
 ACTIVITY = """mutation Send($input: AgentActivityCreateInput!) {
     agentActivityCreate(input: $input) { success agentActivity { id } }
 }"""

@@ -346,6 +346,11 @@ def retire(db, thread, *, actor=None, activity=None):
     body = (
         "I’ve stopped work in this thread. Pending replies and changes were canceled."
     )
+    if db.execute(
+        "SELECT 1 FROM repo_changes JOIN inbox USING(request) WHERE thread=? AND number IS NULL",
+        (thread,),
+    ).fetchone():
+        body += " A branch or draft PR may already have reached GitHub. Check before retrying."
     for (effect,) in db.execute(
         """SELECT DISTINCT effect FROM pending_writes JOIN outbox USING(id)
         JOIN inbox USING(request) WHERE thread=?""",

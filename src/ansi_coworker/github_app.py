@@ -125,7 +125,13 @@ class App:
             and permissions.get("issues") in ("read", "write"),
             "Grant Contents and Pull requests read and write, and Issues read access.",
         )
-        return info["account"]
+        repositories = api(self.token(), "/installation/repositories?per_page=1")
+        count = repositories.get("total_count")
+        check(
+            type(count) is int and count > 0 and repositories.get("repositories"),
+            "Give the GitHub App access to at least one repository and retry.",
+        )
+        return info["account"], count
 
     def token(self, repo=None, *, write=False):
         permissions = {"contents": "read"} if repo else {"metadata": "read"}

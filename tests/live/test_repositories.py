@@ -7,10 +7,11 @@ import runpy
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from fixture import event, reply
+from fixture import Example, event, reply
 from test_github import CALLER
 from test_runtime import RuntimeExample
 from test_setup import ROOT
@@ -48,6 +49,52 @@ def command(root, *args):
         .decode()
         .strip()
     )
+
+
+class SourceCommentTest(Example):
+    async def test_missing_source_resolves_once_using_verified_creator(self):
+        await self.client.close()
+        self.config = replace(self.config, git_installation="2")
+        await self.start_receiver()
+        graphql = linear.Linear.graphql
+        lookups = []
+
+        async def original(client, token, query, **variables):
+            if query != linear.SOURCE:
+                return await graphql(client, token, query, **variables)
+            thread = variables["thread"]
+            lookups.append(thread)
+            return {
+                "agentSession": {
+                    "id": thread,
+                    "creator": {"id": "human"},
+                    "issue": {"id": "issue", "team": {"id": "team"}},
+                    "sourceComment": {
+                        "id": "src",
+                        "user": {"id": thread},
+                        "body": BRIEF,
+                    },
+                }
+            }
+
+        with patch.object(linear.Linear, "graphql", original):
+            for thread in ("human", "other"):
+                message = event(thread)
+                message["agentSession"]["sourceCommentId"] = "src"
+                message["promptContext"] = "/pr sample/other from a quote"
+                await self.deliver(message)
+                await self.activity("thought", thread)
+                async with asyncio.timeout(3):
+                    while self.db.execute(
+                        "SELECT 1 FROM outbox WHERE kind='git.source' AND remote IS NULL"
+                    ).fetchone():
+                        await asyncio.sleep(0.01)
+                await self.deliver(message)
+        self.assertEqual(lookups, ["human", "other"])
+        grants = self.db.execute(
+            "SELECT request,repo,body FROM repo_grants JOIN inbox USING(request)"
+        ).fetchall()
+        self.assertEqual([tuple(r) for r in grants], [("session:human", TARGET, BRIEF)])
 
 
 class RepositoryTest(unittest.TestCase):

@@ -51,6 +51,7 @@ class Connection:
         if self.app:
             try:
                 self.app.validate(target.workspace)
+                self.app.validate(github_host.home(target, coding=True) / "work/live")
             except GitHubError as error:
                 raise ValueError(str(error)) from None
         return github_host.runtime(target, target.runtime_env(), self)
@@ -183,7 +184,7 @@ def feedback(existing, config, token=""):
     signing = ""
     if wizard.confirm("Enable a signed GitHub webhook for these events?"):
         ui.note(
-            "Use a new random secret from your password manager. Paste the same value in GitHub after setup."
+            "Use the same new random secret in GitHub and here. Keep it separate from the Linear secret."
         )
         if (
             existing
@@ -219,7 +220,10 @@ def connect_app(target, existing, config):
         "For feedback, set a new random secret and subscribe to Issue comment, Pull request review comment and Pull request review. Otherwise disable the webhook."
     )
     ui.note(
-        "Generate a private key and keep the .pem file in a private folder with mode 0600. Install the app on all or selected repositories."
+        "Generate a private key and keep it outside the checkout. Run chmod 600 /path/to/your-app.pem."
+    )
+    ui.note(
+        "Use Install App to choose all or selected repositories. The installation settings URL ends in the installation ID."
     )
     if (
         existing
@@ -236,10 +240,13 @@ def connect_app(target, existing, config):
         app = App(app_id, installation, str(key))
     try:
         app.validate(target.workspace)
-        account = app.verify()
+        account, count = app.verify()
         repo = account["login"] + "/*"
         require(INSTALLATION.fullmatch(repo), "Check the installed account.")
-        ui.ok(f"Verified GitHub App on @{account['login']}")
+        ui.ok(
+            f"Verified GitHub App on @{account['login']} · {count} accessible "
+            + ("repository" if count == 1 else "repositories")
+        )
         same = existing and existing.app == app
         signing = feedback(existing if same else None, config)
         reviewer = ""

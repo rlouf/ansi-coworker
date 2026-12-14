@@ -3,6 +3,7 @@
 import io
 import os
 import secrets
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,7 +15,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from test_setup import ANSWERS, ROOT, SECRET, SIGNING, TEAM
 
-from ansi_coworker import github_host, managed, routing, wizard
+from ansi_coworker import github_app, github_host, managed, routing, wizard
 from ansi_coworker import github_setup as setup
 from ansi_coworker.__main__ import main
 from ansi_coworker.bridge import github, linear, server, state
@@ -82,6 +83,72 @@ class GitHubSetup(unittest.TestCase):
             self.assertEqual(env["HTTPS_PROXY"], proxy)
             self.assertNotIn(TOKEN, env.values())
             self.assertNotIn(SECRET, env.values())
+
+    def test_app_wizard_selects_an_installation_and_keeps_signing_separate(self):
+        key = self.target.home / "coworker.pem"
+        subprocess.run(
+            ["openssl", "genrsa", "-out", str(key), "2048"],
+            check=True,
+            capture_output=True,
+        )
+        key.chmod(0o600)
+        account = {"type": "User", "id": 13, "login": "operator"}
+        info = {
+            "id": 317,
+            "app_id": 41,
+            "account": account,
+            "permissions": {
+                "contents": "write",
+                "issues": "read",
+                "pull_requests": "write",
+            },
+        }
+        with (
+            patch("builtins.input", side_effect=["", "41", "317", str(key), "y", "y"]),
+            patch.object(wizard, "hidden", return_value=HOOK),
+            patch.object(
+                github_app,
+                "api",
+                side_effect=[
+                    info,
+                    {"token": TOKEN},
+                    {
+                        "total_count": 2,
+                        "repositories": [{"full_name": "operator/tool"}],
+                    },
+                ],
+            ) as api,
+            patch.object(github_host, "prepare") as prepare,
+            patch.object(github_host, "runtime", return_value={}),
+            patch("ansi_coworker.host.command", return_value={"ok": True}),
+        ):
+            setup.setup(self.target)
+        prepare.assert_called_once_with(self.target, coding=True)
+        self.assertEqual(api.call_args_list[0].args[1], "/app/installations/317")
+        self.assertEqual(api.call_args.args[1], "/installation/repositories?per_page=1")
+        self.assertIn("2 accessible repositories", self.output.getvalue())
+        connection = setup.load(self.target)
+        self.assertEqual(connection.repo, "operator/*")
+        self.assertEqual(connection.reviewer, "13")
+        self.assertNotIn(github_app.KEY, connection.receiver())
+        self.assertNotIn(setup.TOKEN, connection.values())
+        self.assertEqual(connection.receiver()[setup.SIGNING], HOOK)
+        self.assertNotIn(key.read_text(), self.target.github.read_text())
+        self.assertNotIn(api.call_args.args[0], self.output.getvalue())
+        with patch.object(github_app, "api", return_value={"token": TOKEN}) as api:
+            self.assertEqual(connection.app.token("operator/tool"), TOKEN)
+            self.assertEqual(
+                api.call_args.args[2],
+                {"repositories": ["tool"], "permissions": {"contents": "read"}},
+            )
+            connection.app.token("operator/tool", write=True)
+            self.assertEqual(
+                api.call_args.args[2]["permissions"],
+                {"contents": "write", "pull_requests": "write"},
+            )
+        key.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "0600"):
+            connection.runtime(self.target)
 
     def test_existing_installation_can_connect_rotate_and_disconnect(self):
         receiver = self.target.receiver.read_bytes()

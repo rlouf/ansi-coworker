@@ -27,10 +27,10 @@ EVENTS = {
 
 def grant(db, key, installation, text):
     """A positive directive from an allowed human grants one destination, once."""
-    if not isinstance(text, str):
+    if not isinstance(text, str) or len(json.dumps(text)) > 48000:
         return
     directive = re.match(
-        r"^\s*(?:@\S+\s+)?(?:/pr|(?:please\s+)?(?:open|create|prepare|submit|make)"
+        r"^\s*(?:(?:@\S+|\[@[^\]]+\]\([^)]+\))\s+)?(?:/pr|(?:please\s+)?(?:open|create|prepare|submit|make)"
         r"\s+(?:a\s+)?(?:draft\s+)?(?:pr|pull request)\s+(?:in|for|on))"
         r"\s+(?:https://github\.com/)?([a-z0-9-]+/[a-z0-9_.-]+)(?=\s|[:,]|$)",
         text,
@@ -38,6 +38,7 @@ def grant(db, key, installation, text):
     )
     if directive and REPOSITORY.fullmatch(repo := directive[1].rstrip(".")):
         db.execute("INSERT INTO repo_grants VALUES(?,?,?)", (key, installation, repo))
+        db.execute("UPDATE inbox SET body=? WHERE request=?", (text, key))
 
 
 def draft_url(db, request):

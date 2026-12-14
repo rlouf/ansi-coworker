@@ -44,11 +44,20 @@ if that directory already exists.
    Reply to ansi in the same thread with the second prompt. The wizard
    checks that both answers reached Linear.
 
-5. **Connect GitHub (optional).** Give ansi read-only access to one repository.
-   Ask about the code from Linear or link a PR to follow your comments and reviews.
-   If you already connected Linear, run [`./ansi-coworker setup --github`](docs/setup.md#connect-github)
-   to jump straight to this step. [Draft PR publishing](docs/draft-pr.md) is a
-   separate Linux sample.
+5. **Connect GitHub (optional).** Run [`./ansi-coworker setup --github`](docs/setup.md#connect-github)
+   to jump here if Linear is already connected. Choose **GitHub App** to let
+   ansi clone any repository in the installation, edit and test code in its
+   microVM, and open a draft PR. GitHub lets you select all repositories
+   or a subset. A personal token also works for single-repository reads.
+
+Try a small task in Linear. Select **@ansi** from the mention menu and
+replace the repository names with yours.
+
+> @ansi Open a PR in owner/client to update the example for the new API in owner/server. Run the relevant tests and report the results.
+
+If ansi needs a destination, reply `/pr owner/client` followed by the task.
+The [GitHub guide](docs/setup.md#connect-github) explains how to follow
+feedback on the draft in the same Linear thread.
 
 To pause, press Ctrl-C. To resume, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
 Already running ansi-linear? [Upgrade your existing installation](docs/setup.md#upgrade-from-ansi-linear).
@@ -78,7 +87,7 @@ The second half of this example uses the optional
 flowchart LR
     L[Linear thread] -->|Signed webhook over HTTPS| R[Receiver and delivery worker]
     R -->|Activities, approved updates and patch| L
-    subgraph Host [Your Linux host]
+    subgraph Host [Your Mac or Linux host]
         R <-->|Requests and receipts| D[(Private SQLite store)]
         D <-->|Turns and results| A[ansi runtime and listener]
         A <-->|Waits and replies| J[(ansi journal)]

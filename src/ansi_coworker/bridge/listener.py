@@ -49,6 +49,7 @@ SELECT i.*, org, team, EXISTS (
 FROM work_items i JOIN installation
 WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
 AND i.mode IN ('advice','delegate','github','worker','result')
+AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request=i.request AND o.kind='git.source' AND o.remote IS NULL)
 AND NOT EXISTS (SELECT 1 FROM blocked_threads b WHERE b.thread=i.thread)
 -- Serialize revisions behind their correlated result, even during a restart.
 AND (i.mode IN ('worker','result') OR (

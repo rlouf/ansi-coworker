@@ -150,6 +150,10 @@ class Guest(GuestTools, Clarifications):
 class GitGuest(GuestTools, RuntimeExample):
     prepare_runtime = Guest.prepare_runtime
 
+    async def answer(self, trigger):
+        self.assertEqual(trigger["payload"]["body"], "/pr sample/example hello")
+        return {"body": "Updated the greeting."}
+
     async def test_real_guest_checkout_and_draft(self):
         await install_git_fixture(self)
         await self.client.close()

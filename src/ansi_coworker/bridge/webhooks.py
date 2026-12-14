@@ -237,16 +237,24 @@ def record(db, config, app, event):
         return None
     if not created and github.command(db, config.github, key, thread, actor, body):
         return key
+    source_id = None
     if config.git_installation:
         # promptContext can include other people's issue text and comments.
         # Only the initiating human's own message can authorize a draft.
         text = body
         if created:
-            comment = obj(session.get("comment") or {})
+            comment = obj(session.get("sourceComment") or session.get("comment") or {})
             text = ""
-            if comment.get("userId") == actor:
+            if comment.get("userId") == actor and (
+                not session.get("sourceCommentId")
+                or comment.get("id") == session["sourceCommentId"]
+            ):
                 text = comment.get("body")
-            elif not session.get("sourceCommentId") and issue.get("creatorId") == actor:
+            elif session.get("sourceCommentId"):
+                # The created event can carry just an ID. Verify the source
+                # once on the writer, keeping the webhook acknowledgement local.
+                source_id = identifier(session["sourceCommentId"])
+            elif not comment and issue.get("creatorId") == actor:
                 text = issue.get("title")
         github.grant(db, key, config.git_installation, text)
     projects.receive(db, config, key, thread, actor, body, created)
@@ -256,4 +264,8 @@ def record(db, config, app, event):
         workflow.candidate(db, event, thread, actor, app["app"])
         db.execute("UPDATE threads SET started=1 WHERE thread=?", (thread,))
         enqueue(db, key, "thought", "I’ll review the request and reply here.")
+        if source_id:
+            enqueue(
+                db, key, "git.source", json.dumps([config.git_installation, source_id])
+            )
     return key
