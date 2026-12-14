@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
-from ansi_linear import host, wizard
+from ansi_linear import bootstrap, host, wizard
 from ansi_linear.__main__ import main
 from ansi_linear.bridge import state
 from ansi_linear.bridge.linear import Config
@@ -52,6 +52,7 @@ class Setup(unittest.TestCase):
         self.kvm = self.enterContext(patch.object(host, "virtualization"))
         self.enterContext(patch("shutil.which", return_value="/usr/bin/tool"))
         self.enterContext(patch.object(host, "command", side_effect=self.command))
+        self.enterContext(patch.object(bootstrap, "unpack", side_effect=self.boot))
         self.calls = []
         self.version = b"ansi 0.10.0"
 
@@ -71,11 +72,15 @@ class Setup(unittest.TestCase):
         elif args[:2] == ("ansi", "doctor"):
             self.calls.append("doctor")
         else:
-            self.calls.append("boot")
-            self.assertEqual(args[2].name, "guest_boot.py")
-            args[3].mkdir()
-            for name in ("vmlinuz", "initramfs.cpio.gz"):
-                (args[3] / name).write_bytes(b"fixture")
+            self.fail(f"Unexpected host command {args[0]}")
+
+    def boot(self, tool, destination):
+        self.assertEqual(tool, "boot")
+        self.calls.append("boot")
+        destination.mkdir()
+        for name in ("vmlinuz", "initramfs.cpio.gz"):
+            (destination / name).write_bytes(b"fixture")
+        return destination
 
     def cli(self, *args, answers=None, status=0):
         stream = io.StringIO()

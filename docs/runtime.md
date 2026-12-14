@@ -67,13 +67,13 @@ writing once, then duplicates that descriptor for standard output.
 
 To use the same workaround on a dedicated Linux host, run the following
 once from a reviewed checkout. Use a fresh directory outside the workspace.
-The [helper](../tests/live/guest_boot.py) requires Python 3.11+ and curl.
+The [helper](../src/ansi_linear/bootstrap.py) uses the Python standard library.
 It checks the release archive's SHA-256 for x86-64 or arm64 and requires
 one exact match for the affected line before writing the two files.
 
 ```sh
 mkdir -p "$HOME/.local/share/ansi-linear"
-python3 -I tests/live/guest_boot.py "$HOME/.local/share/ansi-linear/boot-v0.10.0"
+python3 -I src/ansi_linear/bootstrap.py boot "$HOME/.local/share/ansi-linear/boot-v0.10.0"
 ```
 
 Set these variables in the runtime environment before starting ansi,

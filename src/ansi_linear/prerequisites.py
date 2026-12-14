@@ -16,23 +16,21 @@ def prepare_tools(installation):
     device = Path("/dev/kvm")
     if os.uname().machine != "x86_64" or not device.is_char_device():
         return  # The normal host report includes the offline demo.
-    missing = [
-        pkg
-        for exe, pkg in (("qemu-system-x86_64", "qemu-system-x86"), ("curl", "curl"))
-        if not shutil.which(exe)
-    ]
-    if missing and shutil.which("sudo") and shutil.which("apt-get"):
-        packages = " ".join(missing)
-        if wizard.confirm(f"Install {packages} with sudo apt-get for the microVM?"):
-            for action in (
-                ["update"],
-                ["install", "--no-install-recommends", *missing],
-            ):
-                require(
-                    subprocess.run(["sudo", "apt-get", *action], check=False).returncode
-                    == 0,
-                    "Check apt and sudo permissions, then rerun ./ansi-linear setup.",
-                )
+    if (
+        not shutil.which("qemu-system-x86_64")
+        and shutil.which("sudo")
+        and shutil.which("apt-get")
+        and wizard.confirm("Install qemu-system-x86 with sudo apt-get for the microVM?")
+    ):
+        for action in (
+            ["update"],
+            ["install", "--no-install-recommends", "qemu-system-x86"],
+        ):
+            require(
+                subprocess.run(["sudo", "apt-get", *action], check=False).returncode
+                == 0,
+                "Check apt and sudo permissions, then rerun ./ansi-linear setup.",
+            )
     if not os.access(device, os.R_OK | os.W_OK):
         import grp
         import pwd
@@ -60,7 +58,7 @@ def prepare_tools(installation):
         installation.binaries()
     except ValueError:
         if wizard.confirm(
-            "Install ansi 0.10.0, runtime and guest privately in ~/.local/opt/ansi-linear?"
+            f"Install ansi {bootstrap.ANSI_VERSION}, runtime and guest privately in ~/.local/opt/ansi-linear?"
         ):
             tool = bootstrap.install("ansi")
             os.environ["PATH"] = str(tool.parent) + os.pathsep + os.environ["PATH"]

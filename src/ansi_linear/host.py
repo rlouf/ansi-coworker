@@ -8,6 +8,8 @@ import subprocess
 import sys
 from contextlib import closing
 
+from .bootstrap import ANSI_VERSION
+
 
 def require(ok, message):
     if not ok:
@@ -106,5 +108,9 @@ def model(probe, run):
 
 
 def version(run):
-    error = "install the paired ansi v0.10.0 release"
-    require(run("ansi", "--version", raw=True, error=error) == b"ansi 0.10.0", error)
+    error = f"install the paired ansi v{ANSI_VERSION} release"
+    require(
+        run("ansi", "--version", raw=True, error=error)
+        == f"ansi {ANSI_VERSION}".encode(),
+        error,
+    )

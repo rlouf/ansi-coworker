@@ -34,14 +34,10 @@ jobs:
       - run: make test-setup
       - run: make test-offline
         if: matrix.profile == 'release'
-      - name: Install ansi v0.10.0 and its paired runtime and guest
-        working-directory: ${{ runner.temp }}
+      - name: Install the pinned ansi CLI, runtime and guest
         run: |
-          curl -fsSL --retry 3 -o ansi.tgz https://github.com/rlouf/ansi/releases/download/v0.10.0/ansi-0.10.0-x86_64-unknown-linux-gnu.tar.gz
-          echo "940bf6e87b2d0f093b8af3229ad7fc82e9bbcc24dc305dc88dbbc19864d1d2c2  ansi.tgz" | sha256sum -c -
-          mkdir ansi-bin
-          tar -xzf ansi.tgz -C ansi-bin
-          echo "$PWD/ansi-bin" >> "$GITHUB_PATH"
+          python3 -I src/ansi_linear/bootstrap.py ansi "$RUNNER_TEMP/ansi-bin"
+          echo "$RUNNER_TEMP/ansi-bin" >> "$GITHUB_PATH"
       - name: Prepare the sandbox for the walkthrough and installed receiver
         run: |
           sudo apt-get update -qq

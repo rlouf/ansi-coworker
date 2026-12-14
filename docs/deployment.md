@@ -43,14 +43,14 @@ release lacks the MCP hooks needed for the read plugins.
 ## Install a reviewed release
 
 Start in a checkout at the exact commit you have reviewed. Use a regular
-administrator account with sudo, Git, Make, curl and
+administrator account with sudo, Git, Make and
 [uv 0.13.9](https://docs.astral.sh/uv/getting-started/installation/).
 The build consumes committed files only. Review [the listener](../plugins/liaison-listener/plugin.yaml)
 and [the install script](../deploy/install-host) before running them.
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y --no-install-recommends git make curl ca-certificates python3 qemu-system-x86 util-linux
+sudo apt-get install -y --no-install-recommends git make ca-certificates python3 qemu-system-x86 util-linux
 test -c /dev/kvm
 timedatectl show -p NTPSynchronized
 uv --version

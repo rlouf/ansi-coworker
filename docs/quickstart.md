@@ -8,7 +8,7 @@ to a disposable Linear team. Neither path publishes to GitHub.
 ## Install the local tools
 
 Start at the root of a fresh [ansi-linear checkout](../README.md#try-it-offline).
-Use a regular user on x86-64 Linux, Python 3.11+, Git, Make, curl, tar,
+Use a regular user on x86-64 Linux, Python 3.11+, Git, Make,
 [uv](https://docs.astral.sh/uv/getting-started/installation/) and the
 [ansi v0.10.0 release](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
 The patch checks need Debian-style libraries, `/usr/bin/python3`,
@@ -27,19 +27,13 @@ Stop if the SHA-256 check fails.
 
 ```sh
 bin="$HOME/.local/opt/ansi-0.10.0/bin"
-mkdir -p "$bin"
-(
-  set -eu
-  cd "$bin"
-  curl -fsSL --retry 3 -o ansi.tgz https://github.com/rlouf/ansi/releases/download/v0.10.0/ansi-0.10.0-x86_64-unknown-linux-gnu.tar.gz
-  echo '940bf6e87b2d0f093b8af3229ad7fc82e9bbcc24dc305dc88dbbc19864d1d2c2  ansi.tgz' | sha256sum -c -
-  tar -xzf ansi.tgz
-)
+mkdir -p "$(dirname "$bin")"
+python3 -I src/ansi_linear/bootstrap.py ansi "$bin"
 export PATH="$bin:$PATH"
 ansi --version
 ```
 
-Expect `ansi.tgz: OK` and `ansi 0.10.0`. Fetch the locked dependencies,
+The [installer](../src/ansi_linear/bootstrap.py) checks SHA-256 before extraction. Expect `ansi 0.10.0`. Fetch the locked dependencies,
 including the [pinned Python SDK](../pyproject.toml), then run the test.
 
 ```sh
@@ -171,7 +165,7 @@ once. Adapt the model ID to one available to your account.
 ```sh
 mkdir -p "$HOME/.ansi"
 test -e "$HOME/.ansi/models.toml" || install -m 600 config/models.toml.example "$HOME/.ansi/models.toml"
-python3 -I tests/live/guest_boot.py "$HOME/.local/share/ansi-linear/boot-v0.10.0"
+python3 -I src/ansi_linear/bootstrap.py boot "$HOME/.local/share/ansi-linear/boot-v0.10.0"
 ```
 
 Have your secret manager supply `ANTHROPIC_API_KEY` **only to B** for

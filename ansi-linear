@@ -8,6 +8,6 @@ if ! command -v ansi >/dev/null; then
 fi
 if ! command -v uv >/dev/null; then
     command -v python3 >/dev/null || { echo "Install Python 3 or uv to begin." >&2; exit 1; }
-    exec python3 -I src/ansi_linear/bootstrap.py "$@"
+    exec python3 -I src/ansi_linear/bootstrap.py --launcher "$@"
 fi
 exec uv run --locked --extra live --extra runtime python -I -m ansi_linear "$@"

@@ -18,11 +18,7 @@ rm source.tar
 uv sync --locked --extra live --extra runtime --no-editable --no-managed-python \
     --python /usr/bin/python3 --link-mode copy
 make prepare-live
-mkdir live/plugins bin
-curl -fsSL --retry 3 -o ansi.tgz \
-    https://github.com/rlouf/ansi/releases/download/v0.10.0/ansi-0.10.0-x86_64-unknown-linux-gnu.tar.gz
-echo '940bf6e87b2d0f093b8af3229ad7fc82e9bbcc24dc305dc88dbbc19864d1d2c2  ansi.tgz' | sha256sum -c -
-tar -xzf ansi.tgz -C bin
-rm ansi.tgz
-/usr/bin/python3 -I tests/live/guest_boot.py boot
+mkdir live/plugins
+/usr/bin/python3 -I src/ansi_linear/bootstrap.py ansi bin
+/usr/bin/python3 -I src/ansi_linear/bootstrap.py boot boot
 chmod -R u=rwX,go=rX .

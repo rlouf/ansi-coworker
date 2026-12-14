@@ -1,14 +1,21 @@
-"""Checksum-pinned tools for the interactive installer. Runs before uv exists."""
+"""Pinned tools and boot files for setup, deployment and CI. Runs before uv exists."""
 
+import gzip
 import hashlib
+import io
 import os
-import shutil
 import sys
 import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
 
+ANSI_VERSION = "0.10.0"
+RELEASE = f"rlouf/ansi/releases/download/v{ANSI_VERSION}"
+DIGESTS = {
+    "x86_64": "e519b3746c3b1979e923bd5c92583036faec0f9c854b5f27704f31776a99a8ed",
+    "aarch64": "07a4ced5d7adbb1117901168824b1ba6374a9aa5b4e1013f6936fe166ae5d01d",
+}
 TOOLS = {
     "uv": (
         "astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz",
@@ -16,7 +23,7 @@ TOOLS = {
         ("uv-x86_64-unknown-linux-gnu/uv",),
     ),
     "ansi": (
-        "rlouf/ansi/releases/download/v0.10.0/ansi-0.10.0-x86_64-unknown-linux-gnu.tar.gz",
+        f"{RELEASE}/ansi-{ANSI_VERSION}-x86_64-unknown-linux-gnu.tar.gz",
         "940bf6e87b2d0f093b8af3229ad7fc82e9bbcc24dc305dc88dbbc19864d1d2c2",
         ("ansi", "ansi-runtime", "ansi-shell-guest"),
     ),
@@ -28,12 +35,64 @@ TOOLS = {
 }
 
 
+def single_open(initrd):
+    # The Linux virtio console only permits one opener. Share the
+    # read/write descriptor between the guest's stdin and stdout.
+    old = b"--guest-stdio < /dev/virtio-ports/ansi-executor > /dev/virtio-ports/ansi-executor"
+    new = b"--guest-stdio 0<> /dev/virtio-ports/ansi-executor 1>&0"
+    cpio = gzip.decompress(initrd)
+    if not cpio.startswith(b"070701") or cpio.count(old) != 1:
+        raise ValueError("Unexpected ansi v0.10.0 initramfs")
+    # Keep the newc file length, offsets, modes and ownership intact.
+    return gzip.compress(cpio.replace(old, new.ljust(len(old))), mtime=0)
+
+
+def unpack(tool, destination):
+    """Verify the archive before staging only the files needed by the host."""
+    if tool == "boot":
+        arch = os.uname().machine
+        source, digest = f"{RELEASE}/ansi-microvm-{arch}.tar.gz", DIGESTS[arch]
+        members = ("vmlinuz", "initramfs.cpio.gz")
+    else:
+        source, digest, members = TOOLS[tool]
+    if destination.exists() or destination.is_symlink():
+        raise ValueError(f"Choose a fresh directory for {tool}.")
+    print(f"  Downloading {tool} from GitHub and checking SHA-256…", flush=True)
+    try:
+        with urllib.request.urlopen(
+            "https://github.com/" + source, timeout=60
+        ) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"{tool} checksum mismatch. Nothing installed.")
+        with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+            stage = Path(tmp) / "files"
+            stage.mkdir(mode=0o700)
+            if members:
+                with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+                    for member in members:
+                        contents = archive.extractfile(member).read()
+                        if member == "initramfs.cpio.gz":
+                            contents = single_open(contents)
+                        target = stage / Path(member).name
+                        target.write_bytes(contents)
+                        target.chmod(0o600 if tool == "boot" else 0o700)
+            else:
+                (stage / tool).write_bytes(data)
+                (stage / tool).chmod(0o700)
+            stage.rename(destination)
+    except (OSError, KeyError, tarfile.TarError):
+        raise ValueError(
+            f"Could not install {tool}. Check GitHub access and disk space, then retry."
+        ) from None
+    return destination
+
+
 def path(tool):
     return Path.home() / ".local/opt/ansi-linear" / TOOLS[tool][1][:16] / tool
 
 
 def install(tool):
-    source, digest, members = TOOLS[tool]
     binary = path(tool)
     root = binary.parent.parent
     if not (sys.platform == "linux" and os.uname().machine == "x86_64" and os.getuid()):
@@ -54,50 +113,22 @@ def install(tool):
         or binary.parent.is_symlink()
     ):
         raise ValueError("Check ownership and permissions of ~/.local/opt/ansi-linear.")
-    if binary.is_file() and not binary.is_symlink():
-        return binary
-    print(f"  Downloading {tool} from GitHub and checking SHA-256…", flush=True)
-    try:
-        with tempfile.TemporaryDirectory(dir=root) as work:
-            package = Path(work) / "download"
-            stage = Path(work) / "bin"
-            stage.mkdir(mode=0o700)
-            with (
-                urllib.request.urlopen(
-                    "https://github.com/" + source, timeout=60
-                ) as response,
-                package.open("wb") as file,
-            ):
-                shutil.copyfileobj(response, file)
-            if hashlib.sha256(package.read_bytes()).hexdigest() != digest:
-                raise ValueError(f"{tool} checksum mismatch. No executable installed.")
-            if members:
-                with tarfile.open(package, "r:gz") as archive:
-                    for member in members:
-                        target = stage / Path(member).name
-                        with (
-                            archive.extractfile(member) as stream,
-                            target.open("xb") as file,
-                        ):
-                            shutil.copyfileobj(stream, file)
-                        target.chmod(0o700)
-            else:
-                package.rename(stage / tool)
-                (stage / tool).chmod(0o700)
-            stage.rename(binary.parent)
-    except (OSError, KeyError, tarfile.TarError):
-        raise ValueError(
-            f"Could not install {tool}. Check GitHub access, disk space and ~/.local/opt, then retry."
-        ) from None
+    if not binary.is_file() or binary.is_symlink():
+        unpack(tool, binary.parent)
     return binary
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     try:
+        if len(sys.argv) == 3 and sys.argv[1] in ("ansi", "boot"):
+            unpack(sys.argv[1], Path(sys.argv[2]))
+            sys.exit(0)
+        if sys.argv[1:2] != ["--launcher"]:
+            sys.exit("Usage: bootstrap.py {ansi,boot} DIRECTORY")
         if not path("uv").is_file() and not (
             sys.stdin.isatty()
-            and sys.argv[1:] == ["setup"]
+            and sys.argv[2:] == ["setup"]
             and input(
                 "Install uv 0.13.9 in ~/.local/opt/ansi-linear for this user? [y/N] "
             )
@@ -109,23 +140,8 @@ if __name__ == "__main__":
                 "Install uv from https://docs.astral.sh/uv/ or run make demo offline."
             )
         uv = install("uv")
-        os.execv(
-            uv,
-            [
-                str(uv),
-                "run",
-                "--locked",
-                "--extra",
-                "live",
-                "--extra",
-                "runtime",
-                "python",
-                "-I",
-                "-m",
-                "ansi_linear",
-                *sys.argv[1:],
-            ],
-        )
+        os.environ["PATH"] = str(uv.parent) + os.pathsep + os.environ["PATH"]
+        os.execv("./ansi-linear", ["./ansi-linear", *sys.argv[2:]])
     except (OSError, ValueError) as error:
         sys.exit(str(error))
     except (KeyboardInterrupt, EOFError):

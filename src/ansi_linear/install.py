@@ -3,7 +3,6 @@
 import os
 import shutil
 import stat
-import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -29,7 +28,7 @@ def private_file(path):
 
 def child_env():
     # The model check needs the runtime's provider key. Receiver-only secrets
-    # supplied for unattended setup must never reach ansi or the boot helper.
+    # supplied for unattended setup must never reach ansi.
     return {
         k: v
         for k, v in os.environ.items()
@@ -44,7 +43,7 @@ class Installation:
         self.state = self.home / ".local/state/ansi-linear"
         self.data = self.home / ".local/share/ansi-linear"
         self.workspace = self.data / "work/live"
-        self.boot = self.data / "boot-v0.10.0"
+        self.boot = self.data / f"boot-v{bootstrap.ANSI_VERSION}"
         self.plugin = self.home / ".ansi/plugins" / LISTENER
         self.receiver = self.state / "receiver.env"
         self.runtime = self.state / "runtime.env"
@@ -103,8 +102,7 @@ class Installation:
     def inspect(self):
         require(
             (self.source / "plugin.yaml").is_file()
-            and (self.checkout / "live/ansi.toml").is_file()
-            and (self.checkout / "tests/live/guest_boot.py").is_file(),
+            and (self.checkout / "live/ansi.toml").is_file(),
             "Run setup from the root of a reviewed ansi-linear checkout.",
         )
         work = self.workspace.parent
@@ -137,11 +135,6 @@ class Installation:
                     for name in ("vmlinuz", "initramfs.cpio.gz")
                 ),
                 "Inspect the incomplete boot bundle. See docs/runtime.md.",
-            )
-        else:
-            require(
-                shutil.which("curl"),
-                "Install curl to download the verified Linux boot bundle.",
             )
         for plugins in (self.plugin.parent, self.workspace / "plugins"):
             require(not plugins.is_symlink(), "Use a real plugins directory.")
@@ -221,14 +214,14 @@ class Installation:
         host.version(self.ansi)
         require(
             all(shutil.which(n) for n in ("ansi-runtime", "ansi-shell-guest")),
-            "Install ansi-runtime and ansi-shell-guest alongside ansi v0.10.0.",
+            f"Install ansi-runtime and ansi-shell-guest alongside ansi v{bootstrap.ANSI_VERSION}.",
         )
 
     def check(self, *, model=True):
         checks = (
             ("Private storage", self.paths),
             ("Workspace and plugins", self.inspect),
-            ("ansi 0.10.0", self.binaries),
+            (f"ansi {bootstrap.ANSI_VERSION}", self.binaries),
             ("QEMU and KVM", host.virtualization),
         )
         if model:
@@ -257,30 +250,7 @@ class Installation:
         )
 
     def prepare_boot(self, stage):
-        host.command(
-            sys.executable,
-            "-I",
-            self.checkout / "tests/live/guest_boot.py",
-            stage / "boot",
-            env={
-                k: v
-                for k, v in os.environ.items()
-                if k.upper()
-                in {
-                    "PATH",
-                    "HTTP_PROXY",
-                    "HTTPS_PROXY",
-                    "NO_PROXY",
-                    "ALL_PROXY",
-                    "SSL_CERT_FILE",
-                    "SSL_CERT_DIR",
-                    "CURL_CA_BUNDLE",
-                }
-            },
-            raw=True,
-            error="Could not prepare verified boot files. Check curl and retry setup.",
-        )
-        return stage / "boot"
+        return bootstrap.unpack("boot", stage / "boot")
 
     def prepare_workspace(self, stage):
         live = stage / "live"

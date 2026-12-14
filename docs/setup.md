@@ -24,7 +24,7 @@ already use the [systemd deployment](deployment.md), manage it through that guid
    uv 0.13.9 and ansi 0.10.0, including the runtime and shell guest, under
    `~/.local/opt/ansi-linear`. It checks [pinned SHA-256 digests](../src/ansi_linear/bootstrap.py).
    uv installs the locked Python dependencies in `.venv`. The wizard
-   offers to install missing QEMU and curl packages on apt-based systems
+   offers to install QEMU if missing on apt-based systems
    and grant the current user KVM access. Only the system changes need sudo.
 2. **Model.** Keep an existing ansi default or choose Anthropic Messages
    or OpenAI Chat Completions. Supply a model ID available to your account
