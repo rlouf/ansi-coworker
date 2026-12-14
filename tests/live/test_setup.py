@@ -218,9 +218,9 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
 
     def test_private_workspace_doctor_works_before_receiver_setup(self):
-        self.target.workspace.mkdir(parents=True)
-        self.target.state.mkdir(parents=True)
-        wizard.save(self.target.runtime, "OPENAI_API_KEY=fixture")
+        with wizard.locked(self.target):
+            self.target.workspace.mkdir(parents=True)
+            wizard.save(self.target.runtime, "OPENAI_API_KEY=fixture")
         with (
             patch("builtins.open") as tty,
             patch("subprocess.run") as run,
