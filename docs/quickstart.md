@@ -1,5 +1,8 @@
 # From a question to a reviewed patch
 
+For conversations and delegation on an Apple Silicon Mac, use
+[interactive setup](setup.md). This guide exercises the Linux patch worker.
+
 Use the [offline demo](../README.md#try-it-offline) if you only have
 Python and Make. The local walkthrough below runs the same task through
 a real ansi runtime. Stop there for a credential-free test, or continue

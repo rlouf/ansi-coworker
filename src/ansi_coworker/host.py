@@ -77,9 +77,37 @@ def binding(root, config, env):
     return False
 
 
+def vfkit():
+    if "ANSI_VFKIT" in os.environ:
+        path = os.environ["ANSI_VFKIT"]
+        require(os.path.isfile(path) and os.access(path, os.X_OK), "Check ANSI_VFKIT.")
+        return os.path.realpath(path)
+    return shutil.which("vfkit") or shutil.which("/opt/homebrew/bin/vfkit")
+
+
 def virtualization():
     import fcntl
 
+    if sys.platform == "darwin":
+        import platform
+
+        require(
+            os.uname().machine in ("arm64", "aarch64")
+            and int(platform.mac_ver()[0].split(".")[0] or 0) >= 13,
+            "Use macOS 13 or later on Apple Silicon.",
+        )
+        require(vfkit(), "Install vfkit with 'brew install vfkit'.")
+        message = (
+            "Hardware virtualization is unavailable. Run setup directly on your Mac."
+        )
+        require(
+            command(
+                "/usr/sbin/sysctl", "-n", "kern.hv_support", raw=True, error=message
+            )
+            == b"1",
+            message,
+        )
+        return
     require(
         sys.platform == "linux" and os.uname().machine == "x86_64",
         "requires x86-64 Linux",

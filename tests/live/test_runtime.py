@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import runpy
+import shutil
 import signal
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -133,7 +134,7 @@ class RuntimeExample(Example):
         self.env = {
             "HOME": str(home),
             "PATH": os.environ["PATH"],
-            "ANSI_SHELL_CONTROLLER": "/bin/false",
+            "ANSI_SHELL_CONTROLLER": shutil.which("false") or "/bin/false",
             "ANSI_LINEAR_STATE_DIR": str(self.root),
             "ANSI_LINEAR_WORKSPACE": str(WORKSPACE),
         }

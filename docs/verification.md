@@ -45,6 +45,11 @@ Only the [manual smoke check](#live-verification-still-needed) contacts Linear.
 
 ### Reading the evidence
 
+The Apple Silicon job checks the macOS downloads, runs the setup and
+process lifecycle tests and restarts the real listener with a local model
+fixture. It runs the vfkit guest test only when the runner exposes hardware
+virtualization. Check the job log for a skipped guest boot.
+
 The [walkthrough](../tests/live/walkthrough.py) prints a synthetic conversation
 and the file summary from `git apply --stat`. It checks the wait again after
 restart and verifies the digest and applicability of the private download.
