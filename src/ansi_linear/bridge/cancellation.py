@@ -52,7 +52,9 @@ async def drain(db, runtime, root):
     rows = db.execute("""
         SELECT e.*, i.issue, 'agent/liaison/linear-' || org || '-' || issue AS session
         FROM executions e JOIN work_items i USING(request) JOIN installation
-        WHERE i.stopped=1 AND i.mode!='worker'
+        LEFT JOIN questions q USING(request)
+        WHERE (i.stopped=1 AND i.mode!='worker')
+           OR (i.mode='delegate' AND e.waiting=1 AND q.handle IS NULL)
     """).fetchall()
     cleared = set()
     for row in rows:
@@ -60,8 +62,8 @@ async def drain(db, runtime, root):
             continue
         sibling = db.execute(
             """SELECT MIN(e.waiting) FROM executions e JOIN work_items i USING(request)
-            WHERE i.issue=? AND i.stopped=0 AND i.mode!='worker'""",
-            (row["issue"],),
+            WHERE i.issue=? AND i.stopped=0 AND i.mode!='worker' AND e.request!=?""",
+            (row["issue"], row["request"]),
         ).fetchone()[0]
         if sibling == 0:
             continue

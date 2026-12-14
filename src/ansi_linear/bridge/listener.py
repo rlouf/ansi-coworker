@@ -196,7 +196,6 @@ def collect(db, event):
         ).fetchone():
             return False
         if kind == "runtime.wait.created":
-            db.execute("UPDATE executions SET waiting=1 WHERE request=?", (request,))
             db.execute(
                 """INSERT INTO native_waits SELECT ?,request FROM executions
                 WHERE request=? AND waiting=1""",
@@ -206,6 +205,8 @@ def collect(db, event):
         if kind == "runtime.wait.matched":
             if not questions.match_reply(db, row, event):
                 turns.finish(db, request)
+                if row["mode"] == "delegate" and row["activity"]:
+                    return questions.retry(db, request)
                 return False
             db.execute(
                 """DELETE FROM executions WHERE waiting=1 AND request IN
@@ -222,18 +223,7 @@ def collect(db, event):
             )
             return False
         if kind == "runtime.attempt.completed":
-            questions.record_turn(db, row, event)
-            if event.get("payload", {}).get("result", {}).get("wait_requests"):
-                db.execute(
-                    "UPDATE executions SET waiting=1 WHERE request=?", (request,)
-                )
-            else:
-                db.execute(
-                    """DELETE FROM executions WHERE request=? AND request IN
-                    (SELECT request FROM inbox WHERE finished=1)""",
-                    (request,),
-                )
-            return False
+            return questions.record_turn(db, row, event)
         db.execute("DELETE FROM executions WHERE request=? AND waiting=0", (request,))
         db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
         if row["mode"] == "worker":
@@ -272,12 +262,7 @@ def collect(db, event):
                 state.enqueue(db, request, "board.needs_input", "")
                 state.enqueue(db, request, "elicitation", body)
             else:
-                state.enqueue(
-                    db,
-                    request,
-                    "error",
-                    "I couldn’t save my question. Please ask me to retry in this thread.",
-                )
+                return questions.retry(db, request)
         elif outcome == "implement":
             patches.request_change(db, row, data)
         elif patches.phase(db, row) and outcome == "ready":

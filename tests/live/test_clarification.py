@@ -297,6 +297,21 @@ class Clarifications(Board, RuntimeExample):
             self.db.execute("SELECT COUNT(reply) FROM questions").fetchone()[0], 2
         )
 
+    async def test_wait_without_question_is_drained_before_the_next_reply(self):
+        async def unpaired(trigger):
+            await self.stage_wait(trigger)
+            return {"body": "Saved."}
+
+        async with self.runtime():
+            with patch.object(self, "answer", unpaired):
+                await self.delegate()
+                await self.activity("error")
+            await self.deliver(reply("Please retry"))
+            await self.activity("response")
+        self.assertEqual(self.inputs[-1][0], "linear.reply")
+        self.assertIsNone(self.db.execute("SELECT 1 FROM executions").fetchone())
+        self.assertIsNone(self.db.execute("SELECT 1 FROM questions").fetchone())
+
     async def test_missing_or_misdirected_wait_does_not_post_a_question(self):
         async with self.runtime():
             self.filter_override = None

@@ -2,6 +2,8 @@
 
 import json
 
+from . import state
+
 
 def prior_context(db, row, reserved=0):
     """Rebuild the human brief and decision trail from the authenticated thread."""
@@ -41,21 +43,44 @@ def record_turn(db, row, event):
         for p in result.get("publish_event_requests", [])
         if p["event_type"] == output and p["at"] is None
     ]
+    request = row["request"]
+    waits = result.get("wait_requests", [])
+    if waits:
+        # Keep the native cancellation target until the runtime consumes or
+        # cancels it. Only a paired question can authorize a continuation.
+        db.execute("UPDATE executions SET waiting=1 WHERE request=?", (request,))
+        if row["mode"] == "delegate":
+            handle = question_handle(row, updates, waits)
+            if not handle:
+                # Do not bind any output of this attempt. Drain the unpaired
+                # native wait before publishing the next input on the issue.
+                db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
+                return retry(db, request)
+            db.execute("INSERT INTO questions VALUES(?,?,NULL)", (request, handle))
+    elif not updates:
+        db.execute("DELETE FROM executions WHERE request=?", (request,))
+
     # Hold queued replies until the associated activity is in the outbox.
     db.execute(
         "UPDATE inbox SET attempt=?,finished=? WHERE request=?",
-        (event["id"], not updates, row["request"]),
+        (event["id"], not updates, request),
     )
-    waits = result.get("wait_requests", [])
-    if (
-        len(waits) != 1
-        or len(updates) != 1
-        or updates[0].get("outcome") != "question"
-        or row["mode"] != "delegate"
-        or row["stopped"]
-        or not row["enabled"]
-    ):
-        return
+    return False
+
+
+def retry(db, request):
+    state.enqueue(
+        db,
+        request,
+        "error",
+        "I couldn’t save my question. Please ask me to retry in this thread.",
+    )
+    return True
+
+
+def question_handle(row, updates, waits):
+    if len(waits) != 1 or len(updates) != 1 or updates[0].get("outcome") != "question":
+        return None
     wait = waits[0]
     scope = {
         "organization_id": row["org"],
@@ -70,10 +95,7 @@ def record_turn(db, row, event):
         and wait.get("arms") == [arm]
         and not wait.get("deadline")
     ):
-        db.execute(
-            "INSERT INTO questions(request,handle) VALUES(?,?)",
-            (row["request"], wait["handle"]),
-        )
+        return wait["handle"]
 
 
 def match_reply(db, row, event):
@@ -81,9 +103,7 @@ def match_reply(db, row, event):
     # the previous turn. Each has its own authenticated inbox record.
     data = event.get("payload", {})
     if (
-        row["stopped"]
-        or not row["enabled"]
-        or row["mode"] != "delegate"
+        row["mode"] != "delegate"
         or not row["activity"]
         or data.get("event_type") != "linear.reply"
         or data.get("matched_event_id") != row["event"]
