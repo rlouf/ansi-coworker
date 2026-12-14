@@ -495,8 +495,11 @@ keeps the session in advice mode. The creator must be a human in
 Linear uses the same [created event](https://linear.app/developers/agent-interaction)
 for both paths. This example requires a single matching change of delegate
 by the creator to the installed app in the five seconds ending at session
-creation, among the most recent 50 history entries. It compares Linear
-timestamps, independent of webhook delays. This is a conservative matching
+creation, among the most recent 50 history entries. Once the receiver
+verifies the handoff, it follows older pages as needed to check the same
+handoff before writing. Unrelated edits can move the handoff beyond the
+first page. An incomplete read withholds the write and can be retried.
+The comparison uses Linear timestamps, independent of webhook delays. This is a conservative matching
 rule to verify in your test team. Linear does not guarantee this timing.
 Missing or ambiguous evidence means no board write. One history ID can
 authorize one thread only. A later handoff gets a different ID.

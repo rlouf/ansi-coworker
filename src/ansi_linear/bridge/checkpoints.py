@@ -261,11 +261,7 @@ async def dispatch(linear, job):
             )
             section = await publish(linear, job, data, create)
         except Failure as err:
-            if (
-                state.pending(db, job)
-                or err.status == 429
-                or (err.status not in (400, 403, 404) and job["tries"] < 3)
-            ):
+            if err.retry_edit(db, job):
                 raise
             failure = Conflict()
         except Conflict as err:

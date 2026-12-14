@@ -39,7 +39,7 @@ class Board:
             "completedAt": None,
             "canceledAt": None,
             "trashed": False,
-            "history": {"nodes": [dict(CHANGE)]},
+            "history": {"nodes": [dict(CHANGE)], "pageInfo": {"hasNextPage": False}},
             "labelIds": ["existing"],
         }
         self.session = {
@@ -53,6 +53,7 @@ class Board:
             "appUser": {"id": "app"},
         }
         self.reads, self.writes = [], []
+        self.history_pages = {}
         self.after_read = None
         self.lose_response = False
 
@@ -99,9 +100,10 @@ class Board:
             }
         elif query == workflow.CURRENT:
             self.reads.append(args["thread"])
-            data = {
-                "agentSession": dict(self.session, id=args["thread"], issue=self.issue)
-            }
+            issue = self.issue
+            if after := args.get("after"):
+                issue = dict(issue, history=self.history_pages[after])
+            data = {"agentSession": dict(self.session, id=args["thread"], issue=issue)}
             if self.after_read:
                 await self.after_read()
         else:
@@ -290,6 +292,39 @@ class WorkflowTests(Board, RuntimeExample):
                 self.issue["history"]["nodes"] = changes
                 await self.ask(f"ambiguous-{i}")
         self.assertTrue(all(mode == "advice" for _, mode in self.modes))
+        self.assertFalse(self.writes)
+
+    async def test_pinned_handoff_survives_unrelated_history_pages(self):
+        def edit_issue():
+            self.history_pages["older"] = self.issue["history"]
+            self.issue["history"] = {
+                "nodes": [
+                    dict(
+                        CHANGE,
+                        id=str(i),
+                        toDelegate=None,
+                        createdAt="2026-03-01T11:00:00Z",
+                    )
+                    for i in range(50)
+                ],
+                "pageInfo": {"hasNextPage": True, "endCursor": "older"},
+            }
+
+        self.on_answer = edit_issue
+        async with self.runtime():
+            await self.ask()
+        self.assertEqual(self.writes, [{"stateId": "active"}, {"stateId": "verify"}])
+        self.assertEqual(self.reads, ["thread"] * 5)
+
+    async def test_ambiguous_handoff_across_pages_stays_advice(self):
+        self.issue["history"]["pageInfo"] = {"hasNextPage": True, "endCursor": "older"}
+        self.history_pages["older"] = {
+            "nodes": [dict(CHANGE, id="second")],
+            "pageInfo": {"hasNextPage": False},
+        }
+        async with self.runtime():
+            await self.ask()
+        self.assertEqual(self.modes, [("thread", "advice")])
         self.assertFalse(self.writes)
 
     async def test_a_replacement_generation_cannot_publish_the_old_result(self):

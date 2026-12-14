@@ -35,7 +35,8 @@ async def deliver(linear, row):
         await workflow.dispatch(linear, row)
     elif row["kind"] == "work_log":
         await checkpoints.dispatch(linear, row)
-    elif await workflow.permits_delivery(linear, row):
+    else:
+        await workflow.require_delivery(linear, row)
         if row["kind"].startswith("work."):
             await patches.dispatch(linear, row)
         elif row["kind"] == "project.create":

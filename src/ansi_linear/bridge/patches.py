@@ -254,8 +254,8 @@ async def deliver_draft(linear, job, work):
         )
 
     async def authorized(refresh=False):
-        if refresh and not await workflow.permits_delivery(linear, job):
-            return False
+        if refresh:
+            await workflow.require_delivery(linear, job)
         return active()
 
     failure = None

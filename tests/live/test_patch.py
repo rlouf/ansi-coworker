@@ -256,7 +256,11 @@ class Patches(PatchExample):
     async def test_two_delegations_and_a_mention_while_the_first_worker_is_busy(self):
         await self.setup_board(**dict(self.profile, work_log=False, needs_input=None))
         grant = dict(self.issue["history"]["nodes"][0], id="handoff-2")
-        self.second = dict(self.issue, id="other", history={"nodes": [grant]})
+        self.second = dict(
+            self.issue,
+            id="other",
+            history={"nodes": [grant], "pageInfo": {"hasNextPage": False}},
+        )
         self.release.clear()
         async with self.runtime():
             try:

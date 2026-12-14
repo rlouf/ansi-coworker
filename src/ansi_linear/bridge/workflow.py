@@ -22,7 +22,7 @@ TEAM = """query Workflow($team: String!, $after: String) {
 
 # The session's type is shared by mentions and delegations. Check the
 # authenticated actor and the latest actual change of delegate instead.
-CURRENT = """query Delegation($thread: String!, $log: Boolean! = false, $children: [ID!]! = []) {
+CURRENT = """query Delegation($thread: String!, $after: String, $log: Boolean! = false, $children: [ID!]! = []) {
   agentSession(id: $thread) {
     id createdAt dismissedAt archivedAt sourceComment { id } sourceMetadata
     appUser { id } creator { id app } url @include(if: $log)
@@ -35,7 +35,8 @@ CURRENT = """query Delegation($thread: String!, $log: Boolean! = false, $childre
         pageInfo { hasNextPage }
       }
       archivedAt completedAt canceledAt trashed
-      history(first: 50, orderBy: createdAt) {
+      history(first: 50, after: $after, orderBy: createdAt) {
+        pageInfo { hasNextPage endCursor }
         nodes { id createdAt actorId fromDelegate { id } toDelegate { id } }
       }
     }
@@ -196,8 +197,8 @@ def candidate(db, event, thread, actor, app):
     )
 
 
-def generation(session, row):
-    """Require one recent handoff by this human to this app, then pin its ID."""
+def eligible(session, row):
+    """Check the session and its issue on every page of the handoff lookup."""
     if (
         not session
         or session["id"] != row["thread"]
@@ -209,7 +210,7 @@ def generation(session, row):
         or session["creator"] != {"id": row["actor"], "app": False}
         or (session["comment"] and session["comment"]["user"] != {"id": row["app"]})
     ):
-        return None
+        return False
     issue = session["issue"]
     if (
         not issue
@@ -223,66 +224,49 @@ def generation(session, row):
         or issue["trashed"]
         or issue["state"]["type"] in ("canceled", "completed", "duplicate")
     ):
-        return None
-    changes = [
-        e for e in issue["history"]["nodes"] if e["fromDelegate"] or e["toDelegate"]
-    ]
-    if not changes:
-        return None
-    latest = changes[0]
-    if latest["toDelegate"] != {"id": row["app"]} or latest["actorId"] != row["actor"]:
-        return None
-    # Compare provider timestamps, never webhook receipt time. History can
-    # arrive late or contain multiple changes. Ambiguity stays read-only.
-    created = datetime.fromisoformat(session["createdAt"])
-
-    def age(change):
-        when = datetime.fromisoformat(change["createdAt"])
-        if created.tzinfo is None or when.tzinfo is None:
-            raise ValueError("Expected Linear timestamps with an offset.")
-        return (created - when).total_seconds()
-
-    if not 0 <= age(latest) <= 5 or any(age(change) <= 5 for change in changes[1:]):
-        return None
-    return latest["id"]
-
-
-async def permits_delivery(linear, job):
-    """Revalidate a bound handoff even if this result has no board transition."""
-    db = linear.db
-    row = db.execute(
-        """SELECT i.thread, i.issue, d.actor, d.generation, team, app, s.project
-        FROM work_items i JOIN delegations d USING(thread) LEFT JOIN sample_threads s USING(thread) JOIN installation
-        WHERE i.request=? AND i.stopped=0 AND d.generation IS NOT NULL""",
-        (job["request"],),
-    ).fetchone()
-    if not row:
-        # Mentions and host-authored Stop receipts have no delegation.
-        # All deliveries check local permissions again at the actual write.
-        return job["generation"] is None or job["mode"] == "stop"
-    if row["generation"] != job["generation"]:
         return False
-    if row["actor"] in linear.config.actors and row["team"] == linear.config.team:
-        token = await linear.access()
-        if not db.execute(
-            "SELECT 1 FROM work_items WHERE request=? AND stopped=0", (job["request"],)
-        ).fetchone():
-            return False
-        try:
-            data = await linear.graphql(token, CURRENT, thread=row["thread"])
-            if generation(data["agentSession"], row) == row["generation"]:
-                return True
-        except Failure as err:
-            if err.status == 401:
-                db.execute("UPDATE installation SET expires=0 WHERE access=?", (token,))
-            if err.status not in (403, 404):
-                raise
-        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
-            LOG.warning("Unexpected Linear delegation data. Withholding delivery.")
-            raise Failure() from None
-    with state.transaction(db):
-        state.retire(db, row["thread"])
-    return False
+    return True
+
+
+async def handoff(linear, token, row, **options):
+    """Find one unambiguous grant in the five seconds before session creation."""
+    after = grant = None
+    seen = set()
+    while True:
+        result = await linear.graphql(
+            token, CURRENT, thread=row["thread"], after=after, **options
+        )
+        session = result["agentSession"]
+        if not eligible(session, row):
+            return None, None
+        created = datetime.fromisoformat(session["createdAt"])
+        history = session["issue"]["history"]
+        for entry in history["nodes"]:
+            when = datetime.fromisoformat(entry["createdAt"])
+            if created.tzinfo is None or when.tzinfo is None:
+                raise Failure()
+            age = (created - when).total_seconds()
+            if age > 5:  # Newest first. Older changes cannot authorize this session.
+                return session, grant
+            if entry["fromDelegate"] or entry["toDelegate"]:
+                if (
+                    grant
+                    or age < 0
+                    or entry["actorId"] != row["actor"]
+                    or entry["toDelegate"] != {"id": row["app"]}
+                ):
+                    return None, None
+                grant = entry["id"]
+
+        # An initial grant must be recent. A pinned one may have moved down
+        # through many pages of unrelated edits. Check for ambiguity across pages.
+        page = history["pageInfo"]
+        if not page["hasNextPage"] or (not grant and not row["generation"]):
+            return session, grant
+        after = page["endCursor"]
+        if not after or after in seen:
+            raise Failure()
+        seen.add(after)
 
 
 def changes(board, issue, action):
@@ -311,49 +295,61 @@ def changes(board, issue, action):
     return patch
 
 
-def active(linear, request):
+def active(linear, request, *, delivery=False):
+    # A reply on a bound thread must still verify the original delegator,
+    # even for GitHub feedback or after board editing has been disabled.
     row = linear.db.execute(
         """
-        SELECT i.issue, i.thread, i.activity, i.actor, d.generation, d.owned_label,
+        SELECT i.issue, i.thread, i.activity, d.actor, d.generation, d.owned_label,
                org, team, app, w.progress, w.review, w.needs_input, s.project
-        FROM work_items i JOIN delegations d USING(thread,actor)
+        FROM work_items i JOIN delegations d USING(thread)
         LEFT JOIN sample_threads s USING(thread)
-        JOIN installation JOIN workflow w
-        WHERE request=? AND i.stopped=0 AND access IS NOT NULL
-        AND i.mode IN ('checking','delegate','log_refresh','worker','result')
+        JOIN installation LEFT JOIN workflow w ON w.singleton=1
+        WHERE request=? AND i.stopped=0 AND access IS NOT NULL AND team=?
+        AND (? OR (w.singleton=1 AND i.actor=d.actor
+                   AND i.mode IN ('checking','delegate','log_refresh','worker','result')))
     """,
-        (request,),
+        (request, linear.config.team, delivery),
     ).fetchone()
-    if (
-        row
-        and row["team"] == linear.config.team
-        and row["actor"] in linear.config.actors
-    ):
+    if row and row["actor"] in linear.config.actors:
         return row
 
 
-async def current(linear, key, **options):
-    """Recheck the handoff and local authority after the last network read."""
-    row = active(linear, key)
+async def current(linear, key, *, delivery=False, **options):
+    """Revalidate the same local authority before and after the provider read."""
+    row = active(linear, key, delivery=delivery)
     if not row:
         return None
     token = await linear.access()
-    if not active(linear, key):
+    if not active(linear, key, delivery=delivery):
         return None
-    result = await linear.graphql(token, CURRENT, thread=row["thread"], **options)
-    latest = active(linear, key)
+    try:
+        session, grant = await handoff(linear, token, row, **options)
+    except Failure as err:
+        if err.status not in (403, 404):
+            raise
+        session = grant = None
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        LOG.warning("Incomplete delegation data. Withholding delivery.")
+        raise Failure() from None
+    latest = active(linear, key, delivery=delivery)
     if not latest or latest["generation"] != row["generation"]:
         return None
-    session = result["agentSession"]
-    grant = generation(session, row)
     if row["generation"] and grant != row["generation"]:
-        # A previous handoff cannot speak on behalf of its replacement.
         with state.transaction(linear.db):
             state.retire(linear.db, row["thread"])
         return None
-    if not grant:
-        return None
-    return row, token, session, grant
+    if grant:
+        return latest, token, session, grant
+
+
+async def require_delivery(linear, job):
+    # The delivery queue already excludes stale generations.
+    if job["generation"] is None or job["mode"] == "stop":
+        return
+    checked = await current(linear, job["request"], delivery=True)
+    if not checked or checked[3] != job["generation"]:
+        raise Failure(403)
 
 
 def matches_patch(issue, patch):
@@ -453,11 +449,7 @@ async def dispatch(linear, job):
     try:
         patch = await execute(linear, job)
     except Failure as err:
-        if (
-            state.pending(db, job)
-            or err.status == 429
-            or (err.status not in (400, 403, 404) and job["tries"] < 3)
-        ):
+        if err.retry_edit(db, job):
             raise
         LOG.warning(
             "Could not verify or update the Linear workflow. Check the installed app."

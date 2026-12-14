@@ -66,9 +66,8 @@ async def upload(linear, job, patch):
         ) and not re.fullmatch(r"x-[a-zA-Z0-9-]+", key, re.IGNORECASE):
             raise Failure()
         headers[key] = value
-    if not await workflow.permits_delivery(linear, job) or not workflow.active(
-        linear, job["request"]
-    ):
+    await workflow.require_delivery(linear, job)
+    if not workflow.active(linear, job["request"]):
         raise Failure()
     state.begin_write(db, job, "private patch upload")
     try:

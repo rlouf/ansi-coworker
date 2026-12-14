@@ -141,6 +141,14 @@ class Failure(Exception):
         self.rejected = not partial and status in (400, 401, 403, 404, 429)
         super().__init__("Linear request failed")
 
+    def retry_edit(self, db, job):
+        """Keep uncertain writes and rate limits on the receiver's retry path."""
+        return (
+            pending(db, job)
+            or self.status == 429
+            or (self.status not in (400, 403, 404) and job["tries"] < 3)
+        )
+
 
 def seconds(value, *, reset=False):
     """Linear reset timestamps are Unix milliseconds. Retry-After also permits HTTP dates."""
