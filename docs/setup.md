@@ -87,6 +87,12 @@ variables and absolute paths. For systemd, follow the
    billable request. The runtime can also contact the model during startup.
    It sees authorized issue content. See [other providers](adapt.md#change-the-model)
    to use a custom profile.
+   If `~/.ansi/models.toml` is readable by others, interactive setup can
+   offer to set its permissions to `0600` without changing the contents.
+   Use `ls -ld ~/.ansi/models.toml` to check the owner, mode and link count
+   without printing keys. For a symlink or a file with multiple hard links,
+   use a separate regular file owned by your account. The wizard leaves
+   linked files alone. Checks and unattended setup never change permissions.
 3. **Storage.** Keep at least 1 GiB free and allow room for guest images,
    the journal and backups. Use private directories you own with mode
    `0700`, private files with mode `0600` and no symlinks. Keep only the
