@@ -4,6 +4,8 @@ import asyncio
 import json
 from contextlib import closing
 
+import receipts
+from evidence import measurements
 from fixture import Example, event, reply
 from test_runtime import TURN, RuntimeExample
 from test_workflow import CHANGE, CREATED, Board
@@ -244,6 +246,12 @@ class RuntimeStop(Board, RuntimeExample):
         self.assertEqual(
             self.writes, [{"stateId": "active"}, {"addedLabelIds": ["input"]}]
         )
+        report = receipts.snapshot(self.root)
+        question, stopped = report["requests"]
+        self.assertEqual(question["thread"], stopped["thread"])
+        self.assertEqual([a["kind"] for a in stopped["activities"]], ["response"])
+        self.assertEqual(report["unresolved"], 0)
+        measurements["stopped_wait"] = report
 
     async def test_stop_running_mention_preserves_another_threads_wait(self):
         async with self.runtime():

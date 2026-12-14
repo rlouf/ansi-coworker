@@ -42,10 +42,8 @@ jobs:
           mkdir ansi-bin
           tar -xzf ansi.tgz -C ansi-bin
           echo "$PWD/ansi-bin" >> "$GITHUB_PATH"
-      - name: Verify the public examples and run the local walkthrough
-        if: matrix.profile == 'release'
+      - name: Prepare the sandbox for the walkthrough and installed receiver
         run: |
-          set -o pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bubblewrap util-linux apparmor-profiles
           # Ubuntu's packaged profile lets Bubblewrap set up a namespace while
@@ -53,6 +51,10 @@ jobs:
           if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1 ]; then
             sudo apparmor_parser --add /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
           fi
+      - name: Verify the public examples and run the local walkthrough
+        if: matrix.profile == 'release'
+        run: |
+          set -o pipefail
           make check-docs
           make demo
           make test
@@ -92,7 +94,6 @@ jobs:
         id: guest
         run: |
           if [ -c /dev/kvm ]; then
-            sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends qemu-system-x86
             # udev can reset a one-time ACL between image preparation and
             # guest boot. Keep access with the KVM group on this hosted runner.
@@ -116,6 +117,7 @@ jobs:
           deploy/build-release
           sudo chown -R root:root "$release"
           sudo "$release/deploy/install-host"
+          deploy/stage-sample
           trap 'sudo journalctl --namespace=ansi-linear --no-pager -n 40' ERR
           PATH="$PWD/.venv/bin:$PATH" .venv/bin/python tests/live/host_services.py
       - name: Check draft publication against local fixtures

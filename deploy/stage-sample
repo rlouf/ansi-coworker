@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stage just the reviewed commit for the optional packing-list configuration.
+set -eu
+umask 077
+cd "$(git rev-parse --show-toplevel)"
+rev=$(git rev-parse --verify HEAD)
+[ "$(id -u)" != 0 ] && [ "$(readlink -f /opt/ansi-linear/current)" = "/opt/ansi-linear/releases/$rev" ] || {
+    echo 'Use a regular administrator account at the installed revision.' >&2
+    exit 1
+}
+sample=/var/lib/ansi-linear/sample.git
+# Never reuse an existing repository, copy a worktree or retain a remote.
+sudo mkdir -m 0700 "$sample"
+sudo chown "$(id -un)" "$sample"
+git init --bare --quiet --initial-branch=sample "$sample"
+git -C "$sample" fetch --no-tags --no-write-fetch-head --depth=1 "$PWD" "$rev:refs/heads/sample"
+test "$(git -C "$sample" rev-parse HEAD)" = "$rev"
+sudo chown -R ansi-linear:ansi-linear "$sample"

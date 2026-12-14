@@ -145,10 +145,15 @@ verifies the viewer, organization and team. On subsequent checks, the
 stored client and team must match. You can also pin the known UUIDs
 `LINEAR_ORGANIZATION_ID` and `LINEAR_APP_USER_ID` in `receiver.env`.
 
-To opt in to board changes, [review your mapping](linear.md#enable-delegated-board-updates)
-before the first delegation. Briefly stop the receiver for the exclusive
-writer lock. Adjust names, including the optional input label, on **both**
-commands. Run `--apply` only after confirming the resolved IDs.
+### Choose the workflow
+
+For mentions alone skip to [start the runtime](#start-the-runtime).
+For delegations, choose **one** of the following mappings before starting
+the runtime. [Check both started statuses and the optional input label](linear.md#enable-delegated-board-updates).
+Briefly stop the receiver for its exclusive writer lock. Run `--apply`
+only after confirming the preview. Each apply replaces the last mapping.
+
+**Board updates only** use the team's status names and label.
 
 ```sh
 sudo systemctl stop ansi-linear-receiver
@@ -157,7 +162,45 @@ sudo "$admin" receiver ansi-linear workflow --apply --needs-input "Needs input"
 sudo systemctl start ansi-linear-receiver
 ```
 
-Start the runtime and check readiness after the listener connects.
+**Private patches** also enable the Work log and file uploads for
+delegations in a dedicated test project. The installed archive has no
+Git metadata. From the same clean, reviewed checkout, run
+[stage-sample](../deploy/stage-sample) once. It copies one commit into a
+new service-owned bare repository outside the VM. It keeps no remote.
+Use a checkout containing only public material. The receiver snapshots
+the three sample files at configuration time.
+
+```sh
+sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
+deploy/stage-sample
+project=REPLACE_WITH_PROJECT_UUID
+commit=$(git rev-parse --verify HEAD)
+map_sample() {
+  sudo "$admin" receiver ansi-linear workflow "$1" \
+    --in-progress "In Progress" --in-review "In Review" \
+    --needs-input "Needs input" --work-log --sample-project "$project" \
+    --sample-repo /var/lib/ansi-linear/sample.git --sample-base "$commit"
+}
+sudo systemctl stop ansi-linear-receiver
+map_sample --dry-run
+```
+
+If Ubuntu restricts user namespaces, review the [Bubblewrap profile](quickstart.md#install-the-local-tools)
+with the host administrator. The hosted runner loads the distribution's
+profile for one boot. Ensure the reviewed configuration persists after a
+reboot. Keep the system restrictions in place. If the probe fails, restart
+the receiver on its previous mapping while investigating.
+
+Confirm the team, project and full commit, then apply the same options.
+
+```sh
+map_sample --apply
+sudo systemctl start ansi-linear-receiver
+```
+
+### Start the runtime
+
+Check readiness after the listener connects.
 
 ```sh
 sudo systemctl enable --now ansi-linear-runtime
@@ -202,8 +245,9 @@ The [hosted drill](../tests/live/host_services.py) uses a fresh runner,
 a real guest, systemd and loopback TLS with synthetic Linear and model
 responses. It stops both units, checks an offline copy, sends a new
 mention with the runtime down and tests a duplicate reply after recovery.
-Keep the reboot, external
-reachability and real provider checks above in the operator acceptance test.
+It also runs the sandbox in the receiver service, checks a private patch
+against the original sample, and revokes the test grant. Keep the reboot,
+external reachability and real provider checks in the operator acceptance test.
 
 ## Monitor without polling Linear
 

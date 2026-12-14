@@ -10,8 +10,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from fixture import event, reply
 from host_proxy import proxy
-from test_clarification import DECISION, Clarifications
-from vm import Guest
+from test_clarification import DECISION
+from test_patch import BRIEF, PatchFixture
+from test_runtime import TURN, RuntimeExample
+from test_work_log import BRIEF_EDIT
+from vm import GuestTools
 
 CURRENT = Path("/opt/ansi-linear/current")
 ADMIN = CURRENT / "deploy/as-host"
@@ -30,17 +33,17 @@ def sudo(*command, data=None, check=True, stderr=None):
     )
 
 
-class Services(Guest):
+class Services(GuestTools, PatchFixture, RuntimeExample):
+    brief = BRIEF
+
     async def asyncSetUp(self):
         if (
             os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.getenv("GITHUB_ACTIONS") != "true"
         ):
             self.fail("Use only on the disposable hosted runner")
-        await Clarifications.asyncSetUp(self)
+        await super().asyncSetUp()
         await self.client.close()
-        self.pending, self.executed, self.command_error = {}, [], None
-        self.filter_override = None
         # Redirect only this throwaway Python installation. Production has no API override.
         (module,) = CURRENT.glob(
             ".venv/lib/python*/site-packages/ansi_linear/bridge/linear.py"
@@ -48,6 +51,13 @@ class Services(Guest):
         url = str(self.api.make_url("")).rstrip("/")
         self.assertIn('API = "https://api.linear.app"', module.read_text())
         sudo("sed", "-i", f"s|https://api.linear.app|{url}|g", module)
+        sudo(
+            "sed",
+            "-i",
+            "-E",
+            f"s#^(STORAGE|ASSETS) = .*#\\1 = {{{self.origin!r}}}#",
+            module.with_name("artifacts.py"),
+        )
         settings = f"""LINEAR_CLIENT_ID=client
 LINEAR_CLIENT_SECRET={self.config.secret}
 LINEAR_WEBHOOK_SECRET={self.config.signing}
@@ -83,9 +93,18 @@ LINEAR_ACTOR_IDS=human
         return result.stdout
 
     async def ansi(self, *args):
-        if not hasattr(self, "pending"):
+        if not hasattr(self, "commands"):
             return await super().ansi(*args)
         return await self.admin("local", "ansi", *args)
+
+    async def stage_wait(self, trigger):
+        # This profile stages the wait with the mounted guest command.
+        self.assertEqual(self.executed, ["wait"], self.command_error)
+
+    async def answer(self, trigger):
+        if TURN["messages"](trigger)[0].get("mode") == "advice":
+            return {"body": "The CLI prints nothing for an empty list."}
+        return await super().answer(trigger)
 
     async def status(self, wait=False):
         async with asyncio.timeout(60):
@@ -100,10 +119,11 @@ LINEAR_ACTOR_IDS=human
                 await asyncio.sleep(0.2)
 
     async def activity(self, kind, thread="thread"):
-        post, _, _ = await asyncio.wait_for(self.received.get(), 300)
+        post, key, when = await asyncio.wait_for(self.received.get(), 300)
         self.assertEqual(post["content"]["type"], kind, self.command_error)
         self.assertEqual(post["agentSessionId"], thread)
         await self.status(wait=True)
+        return post["content"]["body"], key, when
 
     async def test_host(self):
         await self.diagnostic("runtime", "runtime", b"configure one default model")
@@ -122,18 +142,27 @@ LINEAR_ACTOR_IDS=human
             self.assertEqual(response.status, 200)
         await self.diagnostic("receiver", "running", b"liaison-listener disconnected")
         sudo("systemctl", "stop", RECEIVER)
-        await self.admin(
-            "receiver",
-            "ansi-linear",
-            "workflow",
-            "--apply",
+        self.base = CURRENT.resolve().name
+        mapping = (
             "--in-progress",
             "Building",
             "--in-review",
             "Ready to check",
             "--needs-input",
             "Blocked",
+            "--work-log",
+            "--sample-project",
+            "project",
+            "--sample-repo",
+            str(DATA / "sample.git"),
+            "--sample-base",
+            self.base,
         )
+        for action in ("--dry-run", "--apply"):
+            preview = await self.admin(
+                "receiver", "ansi-linear", "workflow", action, *mapping
+            )
+            self.assertIn(self.base.encode(), preview)
         sudo("systemctl", "start", RECEIVER)
         sudo("systemctl", "enable", "--now", RUNTIME)
         await self.status(wait=True)
@@ -160,9 +189,11 @@ LINEAR_ACTOR_IDS=human
         self.assertEqual(sockets.count(b":8787 "), 1)
         self.assertNotIn(f"pid={pid},".encode(), sockets)
         self.assertNotIn(b'"ansi-runtime"', sockets)
-        await self.delegate()
-        await self.activity("elicitation")
-        await self.waiting()
+        await self.ask()
+        self.assertEqual((await self.status())["work"]["parked"], 1)
+        self.issue["description"] = self.issue["description"].replace(
+            "Original brief", BRIEF_EDIT
+        )
         sudo("systemctl", "stop", RUNTIME, RECEIVER)
         sudo("install", "-d", "-m", "0700", "-o", "ansi-linear", DATA / "drill")
         backup, clone = DATA / "drill/backup", DATA / "drill/clone"
@@ -184,16 +215,31 @@ LINEAR_ACTOR_IDS=human
         self.assertEqual((await self.status())["work"]["pending_inbox"], 1)
         sudo("systemctl", "start", RUNTIME)
         await self.activity("response", "other")
-        await self.waiting()
+        self.assertEqual((await self.status())["work"]["parked"], 1)
         await self.deliver(reply(DECISION), "decision")
         await self.deliver(reply(DECISION), "decision")
-        await self.activity("response")
+        await self.activity("thought")
+        await self.review()
+        self.assertIn(BRIEF_EDIT, self.issue["description"])
+        self.assertEqual(len(self.puts), 1)
         await self.admin("receiver", "preflight", "running")
         self.assertEqual(self.executed, ["wait", "resume"], self.command_error)
         self.assertEqual(
-            self.turns, ["session:thread", "session:other", "prompt:decision"]
+            self.turns[:3], ["session:thread", "session:other", "prompt:decision"]
         )
-        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(len(self.calls), 6)
+        report = json.loads(await self.admin("local", "receipts"))
+        self.assertEqual((report["pending"], report["unresolved"]), (0, 0))
+        question, mention, decision = report["requests"]
+        self.assertNotEqual(question["thread"], mention["thread"])
+        self.assertEqual(question["thread"], decision["thread"])
+        self.assertTrue(decision["resumed"])
+        self.assertEqual(
+            [a["kind"] for a in decision["activities"]], ["thought", "response"]
+        )
+        sudo("systemctl", "disable", "--now", RUNTIME, RECEIVER)
+        await self.admin("receiver", "ansi-linear", "uninstall")
+        self.assertEqual((await self.status())["access"], "revoked")
 
 
 if __name__ == "__main__":

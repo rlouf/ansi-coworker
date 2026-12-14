@@ -9,26 +9,20 @@ from test_clarification import BRIEF, DECISION, Clarifications
 from test_runtime import TURN
 
 
-class Guest(Clarifications):
+class GuestTools:
+    brief = BRIEF
     # Allow for the release's cold kernel and OCI image preparation.
     start_timeout = activity_timeout = 600
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        del self.env["ANSI_SHELL_CONTROLLER"]
-        boot = self.root / "boot"
-        await asyncio.to_thread(guest_boot.prepare, boot)
-        self.env["MINIMAL_VM_KERNEL"] = str(boot / "vmlinuz")
-        self.env["MINIMAL_VM_INITRD"] = str(boot / "initramfs.cpio.gz")
-        measurements["linux_boot"] = "v0.10.0 with single-open virtio console"
-        self.filter_override = None  # The guest must stage the wait, never the SDK.
-        self.pending = {}
+        self.commands = {}
         self.executed = []
         self.command_error = None
 
     async def respond(self, trigger):
-        body = TURN["messages"](trigger)[0]["body"]
-        if body == BRIEF:
+        body = TURN["messages"](trigger)[0].get("body")
+        if body == self.brief:
             name, command, expected = "wait", "linear-turn --wait", None
         elif body == DECISION:
             name, command, expected = "resume", "linear-turn", DECISION
@@ -40,7 +34,7 @@ class Guest(Clarifications):
             " && test ! -e /etc/ansi-linear/receiver.env"
             " && test ! -e /var/lib/ansi-linear/state/bridge.sqlite && " + command
         )
-        self.pending[name] = (trigger, expected)
+        self.commands[name] = (trigger, expected)
         return self.chunk(
             tool_calls=[
                 {
@@ -60,7 +54,7 @@ class Guest(Clarifications):
         if last["role"] != "tool":
             return await super().model(request)
         name = last["tool_call_id"]
-        trigger, expected = self.pending[name]
+        trigger, expected = self.commands[name]
         if "exit 0" in last["content"] and (
             expected is None or expected in last["content"]
         ):
@@ -77,6 +71,18 @@ class Guest(Clarifications):
                     error = event["payload"]["result"]["error"]
                     self.command_error = f"{name} failed: {error['message'][:400]}"
         return await super().respond(trigger)
+
+
+class Guest(GuestTools, Clarifications):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        del self.env["ANSI_SHELL_CONTROLLER"]
+        boot = self.root / "boot"
+        await asyncio.to_thread(guest_boot.prepare, boot)
+        self.env["MINIMAL_VM_KERNEL"] = str(boot / "vmlinuz")
+        self.env["MINIMAL_VM_INITRD"] = str(boot / "initramfs.cpio.gz")
+        measurements["linux_boot"] = "v0.10.0 with single-open virtio console"
+        self.filter_override = None  # The guest must stage the wait, never the SDK.
 
     async def test_restart_releases_worker_and_later_followup_still_routes(self):
         try:

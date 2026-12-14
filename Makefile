@@ -10,7 +10,7 @@ test:
 	$(PYTHON) -m unittest discover -s tests -v
 	$(PYTHON) -m unittest discover -s examples/packing-list -v
 
-.PHONY: test-setup test-offline check-docs walkthrough test-runtime test-vm test-drafts smoke-live
+.PHONY: test-setup test-offline check-docs walkthrough test-runtime test-vm test-drafts smoke-live receipts
 test-setup:
 	uv sync --locked --extra live --extra runtime
 
@@ -37,6 +37,9 @@ test-drafts: version prepare-live
 
 smoke-live:
 	.venv/bin/python -I tests/live/smoke.py
+
+receipts:
+	@.venv/bin/python -I tests/live/receipts.py
 
 reset:
 	$(PYTHON) -m ansi_linear reset

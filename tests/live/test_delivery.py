@@ -12,6 +12,7 @@ from email.utils import formatdate
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import receipts
 from aiohttp import web
 from ansi import Runtime
 from evidence import observe
@@ -94,6 +95,19 @@ class Delivery(Example):
         self.assertEqual(len(held), 1)
         self.assertEqual(held[0]["status"], "held")
         self.assertEqual(held[0]["id"], key)
+        snapshot = receipts.snapshot(self.root)
+        self.assertEqual(snapshot["unresolved"], 1)
+        self.assertEqual(snapshot["pending"], 1)
+        first, later = snapshot["requests"]
+        self.assertEqual([a["kind"] for a in first["activities"]], ["thought"])
+        self.assertEqual(later["activities"], [])
+        for value in (
+            key,
+            post["content"]["body"],
+            *self.tokens[-1],
+            self.config.signing,
+        ):
+            self.assertNotIn(value, json.dumps(snapshot))
         for value in (post["content"]["body"], *self.tokens[-1], self.config.signing):
             self.assertNotIn(value, json.dumps(held))
         with self.assertRaises(ValueError):
@@ -107,6 +121,12 @@ class Delivery(Example):
             self.db, "SELECT 1 FROM outbox WHERE kind='response' AND remote IS NOT NULL"
         )
         self.assertEqual(self.cli(key)[0]["activity"], key)
+        snapshot = receipts.snapshot(self.root)
+        self.assertEqual(snapshot["unresolved"], 0)
+        first = snapshot["requests"][0]
+        self.assertEqual(
+            [a["kind"] for a in first["activities"]], ["thought", "response"]
+        )
         self.assertEqual(self.activity_reads, [key, key])
         self.assertEqual(len(self.calls), 3)
         self.assertEqual(

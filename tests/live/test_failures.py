@@ -8,7 +8,9 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import receipts
 from aiohttp import web
+from evidence import measurements
 from fixture import Example, event
 from test_delivery import wait_row
 from test_runtime import WORKSPACE, RuntimeExample
@@ -113,6 +115,14 @@ class RuntimeFailures(RuntimeExample):
             self.assertEqual(final["deliveries"]["pending"], 0)
             self.assertEqual(final["trace"][0]["effects"][-1]["activity"], key)
         self.assertEqual(len(self.calls), 2)
+        report = receipts.snapshot(self.root)
+        (request,) = report["requests"]
+        self.assertEqual(request["deliveries"], 3)
+        self.assertEqual(
+            [a["kind"] for a in request["activities"]], ["thought", "error"]
+        )
+        self.assertEqual(report["unresolved"], 0)
+        measurements["model_outage"] = report
 
     async def test_real_retry_succeeds_without_a_public_warning(self):
         self.crash = True
