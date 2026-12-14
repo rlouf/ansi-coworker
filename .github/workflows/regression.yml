@@ -44,6 +44,17 @@ jobs:
           echo "$PWD/ansi-bin" >> "$GITHUB_PATH"
       - run: make test-runtime
         if: matrix.profile == 'release'
+      - name: Verify the TLS route allowlist with a disposable CA
+        if: matrix.profile == 'guest'
+        run: |
+          (
+            cd "$RUNNER_TEMP"
+            curl -fsSL --retry 3 -o caddy.tar.gz https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz
+            echo '747df7ee74de188485157a383633a1a963fd9233b71fbb4a69ddcbcc589ce4e2cc82dacf5dbbe136cb51d17e14c59daeb5d9bc92487610b0f3b93680b2646546  caddy.tar.gz' | sha512sum -c -
+            tar -xzf caddy.tar.gz caddy
+          )
+          PATH="$RUNNER_TEMP:$PATH" PYTHONPATH=tests/live .venv/bin/python -m unittest -v host_proxy
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Check the real guest when hardware virtualization is available
         if: matrix.profile == 'guest'
         id: guest
@@ -65,6 +76,16 @@ jobs:
           else
             echo "::notice::Skipped guest execution. QEMU and usable KVM are required."
           fi
+      - name: Exercise installed services across a cold restart
+        if: steps.guest.outputs.ran == 'true' && runner.environment == 'github-hosted'
+        run: |
+          release=/opt/ansi-linear/releases/$(git rev-parse HEAD)
+          sudo install -d -o "$(id -un)" "$release"
+          deploy/build-release
+          sudo chown -R root:root "$release"
+          sudo "$release/deploy/install-host"
+          trap 'sudo journalctl --namespace=ansi-linear --no-pager -n 40' ERR
+          PATH="$PWD/.venv/bin:$PATH" .venv/bin/python tests/live/host_services.py
       - name: Check draft publication against local fixtures
         if: matrix.profile == 'release' && inputs.drafts
         run: |

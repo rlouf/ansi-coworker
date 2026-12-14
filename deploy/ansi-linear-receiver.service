@@ -1,0 +1,37 @@
+[Unit]
+Description=ansi Linear receiver
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/ansi-linear/state/RESTORE_PENDING
+
+[Service]
+Type=exec
+User=ansi-linear
+Group=ansi-linear
+PrivateDevices=yes
+InaccessiblePaths=/var/lib/ansi-linear/profile
+WorkingDirectory=/opt/ansi-linear/current
+EnvironmentFile=/etc/ansi-linear/host.env
+EnvironmentFile=/etc/ansi-linear/receiver.env
+ExecStartPre=/opt/ansi-linear/current/.venv/bin/python -I /opt/ansi-linear/current/deploy/preflight.py receiver
+ExecStart=/usr/bin/flock --shared --nonblock --no-fork /var/lib/ansi-linear/state/services.lock /opt/ansi-linear/current/.venv/bin/ansi-linear serve --port 8787
+Restart=always
+RestartSec=10
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadWritePaths=/var/lib/ansi-linear/state
+LogNamespace=ansi-linear
+
+[Install]
+WantedBy=multi-user.target

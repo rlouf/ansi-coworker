@@ -2,10 +2,15 @@
 
 import asyncio
 import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from evidence import measurements
 from fixture import event, reply
+from test_host import SNAPSHOT
 from test_runtime import TURN, WORKSPACE, RuntimeExample
 from test_workflow import Board
 
@@ -143,6 +148,51 @@ class Clarifications(Board, RuntimeExample):
             self.db.execute(
                 "SELECT event FROM inbox WHERE activity='decision'"
             ).fetchone()[0],
+        )
+
+    async def test_offline_restore_resumes_once_with_receiver_ahead_of_runtime(self):
+        async with self.runtime():
+            await self.delegate()
+            await self.activity("elicitation")
+            await self.waiting()
+        await self.client.close()
+        self.db.close()
+        scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        backup, clone = scratch / "backup", scratch / "clone"
+        report = SNAPSHOT["backup"](self.root, Path(self.env["HOME"]), backup)
+        self.assertEqual(report["parked"], 1)
+        self.assertEqual(SNAPSHOT["restore"](backup, clone), report)
+        self.assertEqual(report["delivery"], "disabled")
+        self.root = clone / "state"
+        self.env.update(
+            HOME=str(clone / "profile"), ANSI_LINEAR_STATE_DIR=str(self.root)
+        )
+        with (
+            patch.dict(os.environ, self.env),
+            self.assertRaisesRegex(ValueError, "offline"),
+        ):
+            state.directory()
+        self.assertEqual(len(self.calls), 2)
+
+        # Only the test clone is now active, with loopback credentials and no real provider.
+        (self.root / "RESTORE_PENDING").unlink()
+        self.db = state.connect(self.root)
+        self.addCleanup(self.db.close)
+        await self.start_receiver()
+        await self.deliver(reply(DECISION), "resume-once")
+        await self.deliver(reply(DECISION), "resume-once")
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inbox WHERE event IS NULL"
+            ).fetchone()[0],
+            1,
+        )
+        async with self.runtime():
+            await self.activity("response")
+        self.assertEqual(self.turns, ["session:thread", "prompt:decision"])
+        self.assertEqual(
+            [p["content"]["type"] for p in self.calls],
+            ["thought", "elicitation", "response"],
         )
 
     async def test_early_reply_burst_and_duplicate(self):

@@ -187,6 +187,8 @@ def directory():
         raise ValueError(
             "the state directory must be owned by this user with mode 0700"
         )
+    if (root / "RESTORE_PENDING").exists():
+        raise ValueError("restored store is offline. Inspect it with deploy/snapshot.py")
     return root
 
 

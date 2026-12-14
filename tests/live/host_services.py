@@ -1,0 +1,174 @@
+"""Destructive installation drill, only on the fresh GitHub-hosted guest job."""
+
+import asyncio
+import json
+import os
+import subprocess
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from fixture import reply
+from host_proxy import proxy
+from test_clarification import DECISION, Clarifications
+from vm import Guest
+
+CURRENT = Path("/opt/ansi-linear/current")
+ADMIN = CURRENT / "deploy/as-host"
+DATA = Path("/var/lib/ansi-linear")
+RECEIVER, RUNTIME = "ansi-linear-receiver", "ansi-linear-runtime"
+
+
+def sudo(*command, data=None, check=True):
+    return subprocess.run(
+        ["sudo", "-n", *command],
+        input=data,
+        stdout=subprocess.PIPE,
+        check=check,
+        timeout=100,
+    )
+
+
+class Services(Guest):
+    async def asyncSetUp(self):
+        if (
+            os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"
+            or os.getenv("GITHUB_ACTIONS") != "true"
+        ):
+            self.fail("Use only on the disposable hosted runner")
+        await Clarifications.asyncSetUp(self)
+        await self.client.close()
+        self.pending, self.executed, self.command_error = {}, [], None
+        self.filter_override = None
+        # Redirect only this throwaway Python installation. Production has no API override.
+        (module,) = CURRENT.glob(
+            ".venv/lib/python*/site-packages/ansi_linear/bridge/linear.py"
+        )
+        url = str(self.api.make_url("")).rstrip("/")
+        self.assertIn('API = "https://api.linear.app"', module.read_text())
+        sudo("sed", "-i", f"s|https://api.linear.app|{url}|g", module)
+        settings = f"""LINEAR_CLIENT_ID=client
+LINEAR_CLIENT_SECRET={self.config.secret}
+LINEAR_WEBHOOK_SECRET={self.config.signing}
+LINEAR_REDIRECT_URI={self.config.redirect}
+LINEAR_TEAM_ID=team
+LINEAR_ACTOR_IDS=human
+"""
+        sudo("tee", "/etc/ansi-linear/receiver.env", data=settings.encode())
+        models = Path(self.env["HOME"]) / ".ansi/models.toml"
+        sudo(
+            "install",
+            "-m",
+            "0600",
+            "-o",
+            "ansi-linear",
+            models,
+            DATA / "profile/.ansi/models.toml",
+        )
+        self.addCleanup(sudo, "systemctl", "stop", RECEIVER, RUNTIME)
+        self.client = await proxy(self, "127.0.0.1:8787")
+
+    async def admin(self, *args, check=True):
+        result = await asyncio.to_thread(sudo, ADMIN, *args, check=check)
+        return result.stdout
+
+    async def ansi(self, *args):
+        if not hasattr(self, "pending"):
+            return await super().ansi(*args)
+        return await self.admin("local", "ansi", *args)
+
+    async def status(self, wait=False):
+        async with asyncio.timeout(60):
+            while True:
+                report = json.loads(
+                    await self.admin("local", "ansi-linear", "health", check=False)
+                )
+                if not wait or not (
+                    report["alerts"] or report["deliveries"]["pending"]
+                ):
+                    return report
+                await asyncio.sleep(0.2)
+
+    async def activity(self, kind, thread="thread"):
+        post, _, _ = await asyncio.wait_for(self.received.get(), 300)
+        self.assertEqual(post["content"]["type"], kind)
+        self.assertEqual(post["agentSessionId"], thread)
+        await self.status(wait=True)
+
+    async def test_host(self):
+        await self.admin("runtime", "preflight", "runtime", "--probe-model")
+        sudo("systemctl", "enable", "--now", RECEIVER)
+        async with asyncio.timeout(20):
+            while (await self.client.get("/oauth/callback")).status != 400:
+                await asyncio.sleep(0.1)
+        link = await self.admin("receiver", "ansi-linear", "authorize")
+        params = parse_qs(urlsplit(link.decode().strip()).query)
+        self.challenge = params["code_challenge"][0]
+        async with self.client.get(
+            "/oauth/callback", params={"state": params["state"][0], "code": "fixture"}
+        ) as response:
+            self.assertEqual(response.status, 200)
+        sudo("systemctl", "stop", RECEIVER)
+        await self.admin(
+            "receiver",
+            "ansi-linear",
+            "workflow",
+            "--apply",
+            "--in-progress",
+            "Building",
+            "--in-review",
+            "Ready to check",
+            "--needs-input",
+            "Blocked",
+        )
+        sudo("systemctl", "start", RECEIVER)
+        sudo("systemctl", "enable", "--now", RUNTIME)
+        await self.status(wait=True)
+        await self.admin("receiver", "preflight", "running")
+        pid = (
+            sudo("systemctl", "show", RUNTIME, "-p", "MainPID", "--value")
+            .stdout.decode()
+            .strip()
+        )
+        env = sudo("cat", f"/proc/{pid}/environ").stdout
+        self.assertFalse(
+            self.config.secret.encode() in env or self.config.signing.encode() in env
+        )
+        for path in (
+            DATA / "state/bridge.sqlite",
+            "/etc/ansi-linear/receiver.env",
+            DATA / "profile/.ansi/models.toml",
+        ):
+            self.assertNotEqual(
+                sudo("-u", "nobody", "test", "-r", path, check=False).returncode, 0
+            )
+        sockets = sudo("ss", "-H", "-ltn").stdout
+        self.assertIn(b"127.0.0.1:8787", sockets)
+        self.assertEqual(sockets.count(b":8787 "), 1)
+        await self.delegate()
+        await self.activity("elicitation")
+        await self.waiting()
+        sudo("systemctl", "stop", RUNTIME, RECEIVER)
+        sudo("install", "-d", "-m", "0700", "-o", "ansi-linear", DATA / "drill")
+        backup, clone = DATA / "drill/backup", DATA / "drill/clone"
+        await self.admin("local", "snapshot", "backup", backup)
+        await self.admin("local", "snapshot", "restore", backup, clone)
+        copy = json.loads(await self.admin("local", "snapshot", "inspect", clone))
+        self.assertEqual((copy["parked"], copy["delivery"]), (1, "disabled"))
+        sudo("systemctl", "start", RECEIVER)
+        async with asyncio.timeout(15):
+            while (await self.status())["receiver"] != "running":
+                await asyncio.sleep(0.1)
+        await self.deliver(reply(DECISION), "decision")
+        await self.deliver(reply(DECISION), "decision")
+        self.assertEqual((await self.status())["work"]["pending_inbox"], 1)
+        sudo("systemctl", "start", RUNTIME)
+        await self.activity("response")
+        await self.admin("receiver", "preflight", "running")
+        self.assertEqual(self.executed, ["wait", "resume"], self.command_error)
+        self.assertEqual(self.turns, ["session:thread", "prompt:decision"])
+        self.assertEqual(len(self.calls), 3)
+
+
+if __name__ == "__main__":
+    unittest.main(defaultTest="Services.test_host", verbosity=2)

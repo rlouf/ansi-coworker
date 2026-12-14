@@ -1,0 +1,28 @@
+#!/bin/sh
+# From an unprivileged, reviewed checkout. Build in place so venv paths stay valid.
+set -eu
+[ "$(id -u)" != 0 ] && [ "$(uname -sm)" = "Linux x86_64" ] || {
+    echo 'Build as a non-root user on x86-64 Linux.' >&2
+    exit 1
+}
+rev=$(git rev-parse --verify HEAD)
+release=/opt/ansi-linear/releases/$rev
+[ -d "$release" ] && [ -z "$(ls -A "$release")" ] || {
+    echo "Expected a new empty directory at $release" >&2
+    exit 1
+}
+git archive -o "$release/source.tar" "$rev"
+cd "$release"
+tar -xf source.tar
+rm source.tar
+uv sync --locked --extra live --extra runtime --no-editable --no-managed-python \
+    --python /usr/bin/python3 --link-mode copy
+make prepare-live
+mkdir live/plugins bin
+curl -fsSL --retry 3 -o ansi.tgz \
+    https://github.com/rlouf/ansi/releases/download/v0.10.0/ansi-0.10.0-x86_64-unknown-linux-gnu.tar.gz
+echo '940bf6e87b2d0f093b8af3229ad7fc82e9bbcc24dc305dc88dbbc19864d1d2c2  ansi.tgz' | sha256sum -c -
+tar -xzf ansi.tgz -C bin
+rm ansi.tgz
+/usr/bin/python3 -I tests/live/guest_boot.py boot
+chmod -R u=rwX,go=rX .

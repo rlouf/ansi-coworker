@@ -1,0 +1,25 @@
+#!/bin/sh
+# Run a local administrative command under the service identity. Never source env files.
+set -eu
+role=${1:-}
+case "$role" in
+    runtime|receiver|local) ;;
+    *) echo "usage: as-host runtime|receiver|local COMMAND [ARG...]" >&2; exit 2 ;;
+esac
+shift
+unit=/opt/ansi-linear/current
+case "${1:-}" in
+    ansi-linear) shift; set -- "$unit/.venv/bin/ansi-linear" "$@" ;;
+    ansi) shift; set -- "$unit/bin/ansi" "$@" ;;
+    preflight|snapshot) script=$1; shift; set -- "$unit/.venv/bin/python" -I "$unit/deploy/$script.py" "$@" ;;
+    *) echo "expected ansi-linear, ansi, preflight or snapshot" >&2; exit 2 ;;
+esac
+if [ "$role" != local ]; then
+    set -- -p "EnvironmentFile=/etc/ansi-linear/$role.env" -- "$@"
+fi
+if [ "$role" = runtime ]; then
+    set -- -p SupplementaryGroups=kvm "$@"
+fi
+exec systemd-run --quiet --wait --collect --pipe -p User=ansi-linear -p UMask=0077 \
+    -p EnvironmentFile=/etc/ansi-linear/host.env \
+    --working-directory=/opt/ansi-linear/work/live "$@"

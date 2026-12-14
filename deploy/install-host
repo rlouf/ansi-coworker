@@ -1,0 +1,30 @@
+#!/bin/sh
+# First installation on a dedicated host. Leave services stopped for configuration.
+set -eu
+base=/opt/ansi-linear
+data=/var/lib/ansi-linear
+config=/etc/ansi-linear
+cd "$(dirname "$0")/.."
+[ "$(id -u)" = 0 ]
+[ "$(pwd -P)" = "$base/releases/$(basename "$PWD")" ]
+[ "$(stat -c %u .)" = 0 ]
+[ ! -e "$base/current" ] && [ ! -e "$base/work" ] && [ ! -e "$config" ] && [ ! -e "$data" ] || {
+    echo "Existing deployment. Follow the upgrade procedure." >&2
+    exit 1
+}
+getent group kvm >/dev/null
+useradd --system --user-group --home-dir "$data/profile" --no-create-home --shell /usr/sbin/nologin ansi-linear
+ln -s "$(pwd -P)" "$base/current"
+install -d -m 0755 "$base/work"
+cp -a live "$base/work/live"
+install -d -m 0755 "$data"
+install -d -o ansi-linear -g ansi-linear -m 0700 "$data/state" "$data/profile" "$data/profile/.ansi"
+install -d -m 0700 "$config"
+install -m 0600 deploy/host.env "$config/"
+install -m 0600 deploy/runtime.env.example "$config/runtime.env"
+install -m 0600 config/linear.env.example "$config/receiver.env"
+install -m 0644 deploy/*.service /etc/systemd/system/
+install -m 0644 deploy/journald@ansi-linear.conf /etc/systemd/
+systemd-analyze verify deploy/*.service
+systemctl daemon-reload
+deploy/as-host local ansi plugins install "$base/current/plugins/liaison-listener" --no-connect
