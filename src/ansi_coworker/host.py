@@ -27,7 +27,7 @@ def until(test, seconds, message):
         time.sleep(0.25)
 
 
-def command(*args, error, raw=False, allow_failure=False, **options):
+def command(*args, error, raw=False, allow_failure=False, explain=None, **options):
     try:
         process = subprocess.run(
             args,
@@ -37,7 +37,10 @@ def command(*args, error, raw=False, allow_failure=False, **options):
             stdin=subprocess.DEVNULL,
             **options,
         )
-        require(allow_failure or process.returncode == 0, error)
+        if process.returncode and not allow_failure:
+            if explain:
+                error = explain(json.loads(process.stdout)) + error
+            raise ValueError(error)
         return process.stdout.strip() if raw else json.loads(process.stdout)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, UnicodeError):
         raise ValueError(error) from None

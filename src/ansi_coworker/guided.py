@@ -144,6 +144,7 @@ def setup(target, args):
     services = managed.Services(target)
     if not services.running("runtime"):
         prerequisites.verify_model(target)
+        target.check_workspace(target.doctor_root())
     try:
         config = wizard.configure(
             target, args, None, lambda old: routing.choose(services, old)
