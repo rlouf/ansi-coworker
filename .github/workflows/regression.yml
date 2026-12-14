@@ -51,6 +51,15 @@ jobs:
           make check-docs
           make demo
           make test
+          # Only show sandbox diagnostics for a fixed, credential-free probe.
+          # Never expose stdout or stderr from a proposed change.
+          .venv/bin/python -I - <<'PY'
+          import subprocess, tempfile
+          from ansi_linear.bridge.packing import sandbox
+          with tempfile.TemporaryDirectory() as work:
+              subprocess.run([*sandbox(work), 'python3', '-c', 'import json, unittest'],
+                             cwd='/', env={}, check=True)
+          PY
           make walkthrough | tee "$RUNNER_TEMP/walkthrough.log"
           (
             cd "$RUNNER_TEMP"
