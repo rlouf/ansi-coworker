@@ -793,6 +793,74 @@ Restore the matching pair of backups before continuing. Keep this runtime
 dedicated to one installation. The local store retains history until you
 remove it, including keys needed to reject duplicate events.
 
+### Check a quiet thread
+
+The host can report a failed turn even when the model is down. It sends
+one `error` to the originating Linear thread after a permanent failure or
+exhausted retries. Intermediate attempts stay quiet. A question with a
+native wait, work handed to the specialist and a draft waiting for CI
+can all remain quiet until an event arrives.
+
+The five-second grace period starts **after queue completion**. It never
+limits a running model or a human decision. Before reporting a silent
+turn the listener catches up to the local journal and checks for a
+committed answer, a parked wait or a continuation. A missing reply
+after a restart uses the original deadline. Stop and access revocation
+withdraw pending work.
+
+With the host account and `ANSI_LINEAR_STATE_DIR` set, check the services
+and optionally trace a webhook. Use the exact `Linear-Delivery` header
+or prefix an `X-GitHub-Delivery` value with `github:`.
+
+```sh
+ansi-linear health
+ansi-linear health --delivery "$linear_delivery_id"
+ansi-linear health --delivery "github:$github_delivery_id"
+```
+
+The command reads SQLite and queries the local ansi socket once per
+check. It never contacts Linear, GitHub or the model. The JSON report
+omits prompts, model output, shell logs, credential values and private
+asset links. Keep IDs and timestamps private. Delivery tracing starts
+with requests received after the upgrade. Earlier versions stored
+deduplication keys without their request mappings.
+
+| Field | What to check |
+| --- | --- |
+| `listener` and `receiver` | Check the plugin installation, the dedicated runtime profile and the two processes. `last_event` can stay unchanged on a healthy idle host. A stale socket file alone never counts as a live listener. |
+| `journal` | Compare the local SQLite cursor, saved ansi consumer and head. Lag is the distance from the saved consumer to the head. A null value means the live cursor could not be read. Persistent growing lag warrants inspecting the listener. |
+| `work` and `incomplete` | Inspect unpublished inbox entries, running turns, local retry deadlines, parked waits, CI and pending silence checks. Wait for a scheduled retry. Answer a question in its original thread. |
+| `deliveries` and `unresolved_writes` | Check the oldest pending operation and its age in seconds. Use `ansi-linear deliveries` for the whole queue and [recheck a held operation](#recheck-one-operation) only after inspecting its destination. |
+| `terminal_failures` and `trace` | Follow the original input, matched reply, queue ID, attempts, terminal event and outbound effects. The trace includes linked worker and result turns. `sent` on an error records delivery of the failure message. |
+
+Summary lists show up to 25 entries. Use the exact delivery ID for a
+specific request. For a terminal model failure, repair the model or
+runtime first. Review any existing changes and then reply in the same
+thread. A delivery retry can recover a saved effect. It never starts a
+new model turn.
+
+### Alert the operator
+
+Run `ansi-linear health` from the host’s service monitor after startup
+and on its regular checks. Route exit code **1** and the `alerts` list
+to the operator independently of Linear. Exit code **0** means the
+check found no active alerts. Already reported failures remain available
+for diagnosis. A bad command or unknown delivery ID exits with **2**.
+
+- If the listener never started, check `(cd live && ansi plugins list)`,
+  the workspace path and the runtime service log. Restart the listener
+  through `ansi runtime serve` with the original profile and store.
+- For `access_revoked`, restore the app's team grant and authorize it
+  again. The access field reflects the last known grant. There is no
+  scheduled permission probe.
+- For `delivery_retrying`, inspect the saved operation and restore API
+  access. A queued error survives a receiver restart. For `delivery_held`,
+  verify the external outcome before acting. Avoid resubmitting the
+  original request to get a missing reply.
+- A stopped receiver cannot acknowledge new webhooks. After restoring
+  it, check provider delivery history for events that exhausted retries.
+  The local queue can recover only requests the host accepted.
+
 ### Find a blocked reply
 
 Use the host account with `ANSI_LINEAR_STATE_DIR` set. These commands

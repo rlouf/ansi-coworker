@@ -60,6 +60,23 @@ CREATE TABLE IF NOT EXISTS questions (
 CREATE TABLE IF NOT EXISTS executions (
     request TEXT PRIMARY KEY REFERENCES inbox, run TEXT, waiting INTEGER DEFAULT 0
 );
+-- Retain only causal IDs and host-defined dispositions, never model or provider errors.
+CREATE TABLE IF NOT EXISTS delivery_requests (
+    delivery TEXT PRIMARY KEY REFERENCES deliveries, request TEXT NOT NULL REFERENCES inbox
+);
+CREATE TABLE IF NOT EXISTS native_waits (
+    event TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES executions ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS turns (
+    request TEXT PRIMARY KEY REFERENCES inbox, phase TEXT NOT NULL,
+    queue_id TEXT, attempts INTEGER NOT NULL DEFAULT 0, retry_at REAL,
+    terminal TEXT, reason TEXT, deadline REAL
+);
+CREATE INDEX IF NOT EXISTS silent_deadlines ON turns(deadline) WHERE deadline IS NOT NULL;
+CREATE TABLE IF NOT EXISTS listener_state (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), phase TEXT NOT NULL,
+    socket TEXT NOT NULL, connected REAL, last_event REAL
+);
 CREATE TABLE IF NOT EXISTS thread_origins (
     thread TEXT PRIMARY KEY REFERENCES threads, created REAL NOT NULL
 );
@@ -190,7 +207,14 @@ def connect(root):
                     (q.handle IS NOT NULL AND q.reply IS NULL))""")
         if version < 2:
             migrate_deliveries(db)
-            db.execute("PRAGMA user_version=2")
+        if version < 3:
+            if "queued" not in {
+                r["name"] for r in db.execute("PRAGMA table_info(outbox)")
+            }:
+                db.execute("ALTER TABLE outbox ADD COLUMN queued REAL")
+                db.execute("""UPDATE outbox SET queued=CASE WHEN tries=0 THEN due ELSE
+                    (SELECT received FROM inbox i WHERE i.request=outbox.request) END""")
+            db.execute("PRAGMA user_version=3")
     return db
 
 
@@ -309,8 +333,8 @@ def pending(db, job):
 
 def enqueue(db, request, kind, body):
     db.execute(
-        """INSERT INTO outbox(id,request,kind,body,due,position,generation)
-           VALUES(?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM outbox),
+        """INSERT INTO outbox(id,request,kind,body,due,queued,position,generation)
+           VALUES(?,?,?,?,?,?5,(SELECT COALESCE(MAX(position),0)+1 FROM outbox),
                (SELECT d.generation FROM inbox i JOIN delegations d USING(thread) WHERE i.request=?2))
            ON CONFLICT(request,kind) DO NOTHING""",
         (str(uuid4()), request, kind, body, time.time()),

@@ -2,7 +2,7 @@
 
 ## Recorded local run
 
-All 133 tests in `make test-live` passed in groups on Linux with
+All 146 tests in `make test-live` passed in groups on Linux with
 Python 3.12 and the [pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
 The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
@@ -10,8 +10,8 @@ shortened event bodies based on the [webhook schema](https://github.com/linear/l
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **10 ms**. The first `thought` reached the stand-in for
-Linear in **11 ms** from the same start, rounded to milliseconds. The
+to HTTP 200 was **7 ms**. The first `thought` reached the stand-in for
+Linear in **8 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
@@ -40,6 +40,34 @@ uninstall, tampered and stale events, wrong identity, duplicate deliveries,
 a failed storage transaction, a failed post, restart before dispatch, an
 early follow-up, a matched wait, an active stop with another thread queued,
 and the same issue ID in a second organization.
+
+## Terminal failures and quiet turns
+
+The 13 [failure tests](../tests/live/test_failures.py) also passed on
+stock ansi v0.10.0. They exercise the
+[operator report](linear.md#check-a-quiet-thread) against a real runtime
+and controlled outages on loopback. Run them separately from the checkout
+after `make prepare-live` with the host PATH set as in the setup guide.
+
+```sh
+uv run --locked --extra live --extra runtime python -m unittest discover -s tests/live -p test_failures.py -v
+```
+
+| Fault or control | Observed outcome |
+| --- | --- |
+| Model endpoint returned HTTP 503 through three queue attempts | Two scheduled retries stayed quiet. One dead letter queued one host-authored error for the original thread. |
+| Linear token endpoint returned HTTP 503 while that error was pending | Health exited with code 1 and reported the original operation. Restarting the receiver delivered the saved error without the model. A webhook redelivery and runtime restart produced no extra activity. |
+| Model recovered for the second attempt | The thread received one answer and no error. |
+| Temporary agent completed with its output declaration removed | The listener recovered the five-second deadline after a restart. The thread received one error even with the model unavailable. |
+| A deadline expired before a committed update replayed | The listener caught up with the journal and delivered only the saved reply. |
+| A native wait, worker handoff, pending answer, Stop or revoked access | No false report. A failed specialist generated a host error without another liaison turn. |
+
+The tests inject diagnostic text into model, HTTP and journal failures
+and check that neither the activity nor the operator report exposes it.
+Another test resolves an uncertain error by its exact activity UUID and
+verifies that recovery starts no work. The GitHub tests trace repeated
+deliveries to one request and a CI check through the worker and final
+handoff.
 
 ## Interrupted delivery
 

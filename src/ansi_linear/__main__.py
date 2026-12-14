@@ -67,6 +67,12 @@ def main() -> None:
         "uninstall", help="revoke Linear credentials with the receiver stopped"
     )
     commands.add_parser("listen", help="run the trusted ansi plugin listener")
+    health = commands.add_parser(
+        "health", help="check the listener, local journal and pending work"
+    )
+    health.add_argument(
+        "--delivery", help="trace one Linear delivery ID or github:DELIVERY_ID"
+    )
     deliveries = commands.add_parser(
         "deliveries", help="inspect pending deliveries or recover one held operation"
     )
@@ -143,6 +149,11 @@ def main() -> None:
     args = parser.parse_args()
     root = Path.cwd()
     try:
+        if args.command == "health":
+            from .bridge.health import run
+
+            run(args)
+            return
         if args.command == "deliveries":
             from .bridge.recovery import run
 

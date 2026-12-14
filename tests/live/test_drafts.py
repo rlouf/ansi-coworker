@@ -15,7 +15,7 @@ from test_github_feedback import GitHubDeliveries
 from test_patch import DECISION, SOURCE, TESTS, PatchExample
 from test_stop import stop
 
-from ansi_linear.bridge import drafts, github, packing, state
+from ansi_linear.bridge import drafts, github, health, packing, state
 
 REPO = "example/sandbox"
 URL = f"https://github.com/{REPO}/pull/42"
@@ -243,6 +243,9 @@ class Drafts(PatchExample):
             await self.ask()
             await self.decide()
             await self.wait_for_ci()
+            status = await health.snapshot(self.db, self.root)
+            self.assertEqual(status["work"]["waiting_ci"], 1)
+            self.assertFalse(status["terminal_failures"])
             self.assertEqual(
                 self.writes_gh, [drafts.BRANCH, drafts.COMMIT, drafts.PULL]
             )
@@ -281,6 +284,12 @@ class Drafts(PatchExample):
         await self.post("check_run", check)
         async with self.runtime():
             await self.ready()
+            trace = health.trace(self.db, "github:first")
+            self.assertEqual(
+                [item["mode"] for item in trace], ["delegate", "worker", "result"]
+            )
+            self.assertIn("response", [op["kind"] for op in trace[-1]["effects"]])
+            self.assertNotIn(TOKEN, str(trace))
             self.assertEqual(len(self.finished), 1)
             self.assertTrue(self.finished[0]["passed"])
             self.assertIn("check_run_id=900", self.issue["description"])

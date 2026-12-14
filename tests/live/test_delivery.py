@@ -284,7 +284,7 @@ class Checkpoint(Example):
             """)
         for _ in range(2):
             with closing(state.connect(old)) as db:
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
                 self.assertEqual(
                     db.execute("SELECT seq FROM checkpoint").fetchone()[0], 9
                 )

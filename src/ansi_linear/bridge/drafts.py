@@ -401,6 +401,10 @@ def accept(db, config, delivery, event):
                     ("github:" + delivery,),
                 ).rowcount:
                     return False
+                db.execute(
+                    "INSERT INTO delivery_requests SELECT ?,request FROM outbox WHERE id=?",
+                    ("github:" + delivery, row["work"]),
+                )
                 if db.execute(
                     "INSERT OR IGNORE INTO check_events VALUES(?,?,?,?,?,?)",
                     (repo_id, run_id, row["work"], number, head, run["conclusion"]),

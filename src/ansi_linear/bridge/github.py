@@ -250,7 +250,7 @@ def accept(db, config, kind, delivery, event):
         # The delivery header is outside the HMAC. Also deduplicate the signed
         # feedback identity, including across unwatch and a later re-watch.
         key = f"github:{gh.repo.lower()}:{kind}:{feedback_id}"
-        if not db.execute(
+        inserted = db.execute(
             """INSERT OR IGNORE INTO inbox(request,thread,actor,mode,body,received)
                VALUES (?,?,?,'github',?,?)""",
             (
@@ -260,7 +260,11 @@ def accept(db, config, kind, delivery, event):
                 body,
                 time.time(),
             ),
-        ).rowcount:
+        ).rowcount
+        db.execute(
+            "INSERT INTO delivery_requests VALUES(?,?)", ("github:" + delivery, key)
+        )
+        if not inserted:
             return False
         db.execute(
             "INSERT INTO github_feedback(request,watch,metadata) VALUES(?,?,?)",

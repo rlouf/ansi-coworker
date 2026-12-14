@@ -163,7 +163,8 @@ def accept(db, config, delivery, event):
             "INSERT OR IGNORE INTO deliveries VALUES(?)", (identifier(delivery),)
         ).rowcount:
             return
-        record(db, config, app, event)
+        if key := record(db, config, app, event):
+            db.execute("INSERT INTO delivery_requests VALUES(?,?)", (delivery, key))
 
 
 def record(db, config, app, event):
@@ -213,7 +214,7 @@ def record(db, config, app, event):
         return
     if stop:
         retire(db, thread, actor=actor, activity=activity)
-        return
+        return "stop:" + thread
     if not isinstance(body, str) or not body.strip():
         raise web.HTTPBadRequest()
     # Leave space for the envelope in the pinned SDK's 9P write.
@@ -228,9 +229,14 @@ def record(db, config, app, event):
         (key, thread, actor, body, activity, time.time()),
     ).rowcount
     if not inserted:
-        return
+        if db.execute(
+            "SELECT 1 FROM inbox WHERE request=? AND thread=? AND actor=?",
+            (key, thread, actor),
+        ).fetchone():
+            return key
+        return None
     if not created and github.command(db, config.github, key, thread, actor, body):
-        return
+        return key
     projects.receive(db, config, key, thread, actor, body, created)
     if created:
         if (when := timestamp(session.get("createdAt"))) is not None:
@@ -238,3 +244,4 @@ def record(db, config, app, event):
         workflow.candidate(db, event, thread, actor, app["app"])
         db.execute("UPDATE threads SET started=1 WHERE thread=?", (thread,))
         enqueue(db, key, "thought", "I’ll review the request and reply here.")
+    return key

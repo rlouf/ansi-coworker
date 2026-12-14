@@ -15,7 +15,7 @@ from aiohttp.test_utils import TestServer
 from fixture import Example, event, reply
 from test_runtime import RuntimeExample
 
-from ansi_linear.bridge import github, linear_policy, read_policy
+from ansi_linear.bridge import github, health, linear_policy, read_policy
 
 COMMENT = "issue_comment"
 INLINE = "pull_request_review_comment"
@@ -176,6 +176,10 @@ class FeedbackTest(GitHubDeliveries, Example):
         await self.post(data=data, delivery="first")
         await self.post(data=data, delivery="different")
         (row,) = self.queued()
+        for delivery in ("github:first", "github:different"):
+            (trace,) = health.trace(self.db, delivery)
+            self.assertEqual(trace["request"], row["request"])
+            self.assertNotIn(data["comment"]["body"], str(trace))
         self.assertEqual(row["actor"], "github:71")
         self.assertEqual(row["thread"], "thread")
         self.assertIn(
