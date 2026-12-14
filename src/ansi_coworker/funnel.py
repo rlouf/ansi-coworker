@@ -127,6 +127,31 @@ def check(target, redirect):
     return True
 
 
+def supports_socket():
+    try:
+        result = subprocess.run(
+            ["tailscale", "funnel", "--help"],
+            env=environment(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and b"unix:" in result.stdout
+
+
+def available(target):
+    """Recommend Funnel only on a signed-in device with an available route."""
+    try:
+        redirect = address()
+        return configured(target, redirect) or supports_socket()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def setup(target):
     ui.heading("Tailscale Funnel")
     if sys.platform == "darwin":
@@ -144,19 +169,7 @@ def setup(target):
         "Funnel persists across reboots. Stopping ansi closes its private socket but leaves Funnel configured."
     )
     if not ready:
-        try:
-            help_text = subprocess.run(
-                ["tailscale", "funnel", "--help"],
-                env=environment(),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                timeout=10,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            raise ValueError(INSTALL) from None
-        require(help_text.returncode == 0 and b"unix:" in help_text.stdout, INSTALL)
+        require(supports_socket(), INSTALL)
         ui.note(
             "Tailscale may ask for approval to enable HTTPS and allow Funnel for all tailnet members."
         )

@@ -34,16 +34,17 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def api(auth, path, body=None):
+def api(auth, path, body=None, *, method=None):
     request = Request(
         API + path,
         headers={
-            "Authorization": "Bearer " + auth,
+            **({"Authorization": "Bearer " + auth} if auth else {}),
             "Accept": "application/vnd.github+json",
             "Content-Type": "application/json",
             "User-Agent": "ansi-coworker",
         },
         data=None if body is None else json.dumps(body).encode(),
+        method=method,
     )
     try:
         with build_opener(NoRedirect).open(request, timeout=20) as response:
@@ -90,26 +91,7 @@ class App:
         private_file(path)
 
     def jwt(self):
-        private_file(Path(self.key))
-        now = int(time.time())
-        payload = json.dumps({"iss": self.id, "iat": now - 60, "exp": now + 540})
-        data = (
-            encoded(b'{"alg":"RS256","typ":"JWT"}') + b"." + encoded(payload.encode())
-        )
-        try:
-            signed = subprocess.run(
-                ["openssl", "dgst", "-sha256", "-sign", self.key, "-passin", "pass:"],
-                input=data,
-                capture_output=True,
-                timeout=10,
-                check=True,
-                env={"PATH": os.environ["PATH"]},
-            ).stdout
-        except (OSError, subprocess.SubprocessError):
-            raise GitHubError(
-                "Check OpenSSL and the GitHub App's private key."
-            ) from None
-        return (data + b"." + encoded(signed)).decode()
+        return app_jwt(self.id, self.key)
 
     def verify(self):
         info = api(self.jwt(), f"/app/installations/{self.installation}")
@@ -151,3 +133,22 @@ class App:
             isinstance(token, str) and token, "Could not obtain an installation token."
         )
         return token
+
+
+def app_jwt(app_id, key):
+    private_file(Path(key))
+    now = int(time.time())
+    payload = json.dumps({"iss": app_id, "iat": now - 60, "exp": now + 540})
+    data = encoded(b'{"alg":"RS256","typ":"JWT"}') + b"." + encoded(payload.encode())
+    try:
+        signed = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", key, "-passin", "pass:"],
+            input=data,
+            capture_output=True,
+            timeout=10,
+            check=True,
+            env={"PATH": os.environ["PATH"]},
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        raise GitHubError("Check OpenSSL and the GitHub App's private key.") from None
+    return (data + b"." + encoded(signed)).decode()

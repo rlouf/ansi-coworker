@@ -111,18 +111,13 @@ class Config:
         )
 
 
-def authorize(db, config):
+def authorization_request(config):
+    """Build a PKCE challenge without granting access to the receiver."""
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     digest = hashlib.sha256(verifier.encode()).digest()
     challenge = base64.urlsafe_b64encode(digest).decode().rstrip("=")
-    with transaction(db):
-        db.execute("DELETE FROM authorization")
-        db.execute(
-            "INSERT INTO authorization VALUES(?,?,?)",
-            (state, verifier, time.time() + 600),
-        )
-    return "https://linear.app/oauth/authorize?" + urlencode(
+    url = "https://linear.app/oauth/authorize?" + urlencode(
         {
             "client_id": config.client,
             "redirect_uri": config.redirect,
@@ -134,6 +129,18 @@ def authorize(db, config):
             "code_challenge_method": "S256",
         }
     )
+    return url, state, verifier
+
+
+def authorize(db, config):
+    url, state, verifier = authorization_request(config)
+    with transaction(db):
+        db.execute("DELETE FROM authorization")
+        db.execute(
+            "INSERT INTO authorization VALUES(?,?,?)",
+            (state, verifier, time.time() + 600),
+        )
+    return url
 
 
 class Uncertain(Exception):
@@ -311,6 +318,24 @@ class Linear:
             raise Failure()
         return result["data"]
 
+    async def exchange(self, code, verifier):
+        return await self.tokens(
+            grant_type="authorization_code",
+            code=code,
+            redirect_uri=self.config.redirect,
+            code_verifier=verifier,
+        )
+
+    async def identity(self, access, team_id):
+        result = await self.graphql(access, IDENTITY, team=team_id)
+        viewer = result.get("viewer") or {}
+        org = (viewer.get("organization") or {}).get("id")
+        app = viewer.get("id")
+        team = (result.get("team") or {}).get("id")
+        if not org or not app or team != team_id:
+            raise Failure()
+        return org, app, team
+
     async def install(self, state, code):
         async with self.lock:
             with transaction(self.db):
@@ -321,25 +346,14 @@ class Linear:
                 ).fetchone()
             if not row or not code:
                 raise Failure()
-            tokens = await self.tokens(
-                grant_type="authorization_code",
-                code=code,
-                redirect_uri=self.config.redirect,
-                code_verifier=row[0],
-            )
+            tokens = await self.exchange(code, row[0])
             # A revocation or a newer authorization can invalidate the callback
             # during either network round trip. The consumed nonce is single use.
             if not self.db.execute(
                 "SELECT 1 FROM authorization WHERE state=?", (state,)
             ).fetchone():
                 raise Failure()
-            result = await self.graphql(tokens[0], IDENTITY, team=self.config.team)
-            viewer = result.get("viewer") or {}
-            org = (viewer.get("organization") or {}).get("id")
-            app = viewer.get("id")
-            team = (result.get("team") or {}).get("id")
-            if not org or not app or team != self.config.team:
-                raise Failure()
+            org, app, team = await self.identity(tokens[0], self.config.team)
             with transaction(self.db):
                 if not self.db.execute(
                     "DELETE FROM authorization WHERE state=?", (state,)

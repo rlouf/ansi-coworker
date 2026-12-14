@@ -1,0 +1,445 @@
+"""Real loopback callbacks, disposable profiles and simulated provider replies."""
+
+import asyncio
+import html
+import io
+import json
+import re
+import time
+import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+from urllib.parse import parse_qs, urlsplit
+
+import test_setup
+from aiohttp import ClientSession, UnixConnector
+from aiohttp.test_utils import TestServer
+from test_setup import ORIGIN, OTHER, OWNER, SECRET, SIGNING, TEAM
+
+from ansi_coworker import (
+    control,
+    directory,
+    funnel,
+    github_setup,
+    managed,
+    manifest,
+    routing,
+    ui,
+    wizard,
+)
+from ansi_coworker.bridge import linear
+from ansi_coworker.github_app import App
+
+REDIRECT = ORIGIN + wizard.CALLBACK
+HOOK = ORIGIN + "/webhooks/github"
+SIGN = "fixture webhook secret value"
+END = {"hasNextPage": False, "endCursor": None}
+USER = {
+    "id": OWNER,
+    "active": True,
+    "app": False,
+    "name": "Operator",
+    "displayName": "tester",
+}
+
+
+class Browser(unittest.IsolatedAsyncioTestCase):
+    async def test_linear_callback_only_accepts_current_state_once(self):
+        result = asyncio.get_running_loop().create_future()
+        async with (
+            TestServer(directory.callback_app("good", result)) as server,
+            ClientSession() as client,
+        ):
+            url = str(server.make_url(wizard.CALLBACK))
+            for query in (
+                "?code=a",
+                "?state=bad&code=x",
+                "?state=good&state=bad&code=x",
+            ):
+                response = await client.get(url + query)
+                self.assertEqual(response.status, 400)
+                self.assertFalse(result.done())
+            self.assertEqual(
+                (await client.post(server.make_url("/webhooks/linear"))).status, 404
+            )
+            self.assertEqual((await client.get(url + "?state=good&code=x")).status, 200)
+            self.assertEqual(await result, "x")
+            self.assertEqual((await client.get(url + "?state=good&code=x")).status, 400)
+
+    async def test_private_link_pkce_and_socket_are_temporary(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "callback.sock"
+            config = directory.Credentials("client", SECRET, REDIRECT)
+            api = linear.Linear(None, config, None)
+            link = asyncio.get_running_loop().create_future()
+            with (
+                patch.object(routing, "socket_path", return_value=path),
+                patch.object(ui, "private_link", side_effect=link.set_result),
+                patch.object(
+                    api, "tokens", return_value=("access", "refresh", 42)
+                ) as exchange,
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                task = asyncio.create_task(directory.authorize(None, api))
+                url = await asyncio.wait_for(link, 2)
+                query = parse_qs(urlsplit(url).query)
+                self.assertEqual(query["actor"], ["app"])
+                async with (
+                    ClientSession(connector=UnixConnector(path=str(path))) as http,
+                    http.get(
+                        "http://localhost/oauth/callback",
+                        params={"state": query["state"][0], "code": "test"},
+                    ) as response,
+                ):
+                    self.assertEqual(response.status, 200)
+                self.assertEqual(
+                    await asyncio.wait_for(task, 2), ("access", "refresh", 42)
+                )
+                self.assertTrue(exchange.call_args.kwargs["code_verifier"])
+                self.assertNotIn(query["state"][0], out.getvalue())
+                self.assertFalse(path.exists())
+
+    async def test_directory_follows_pages_and_omits_inactive_people_and_apps(self):
+        def page(nodes, page_info=END):
+            return {
+                "team": {"id": TEAM, "members": {"nodes": nodes, "pageInfo": page_info}}
+            }
+
+        first = page(
+            [dict(USER, active=False), dict(USER, app=True)],
+            {"hasNextPage": True, "endCursor": "second"},
+        )
+        api = AsyncMock()
+        api.graphql.side_effect = [first, page([USER])]
+        self.assertEqual(
+            await directory.directory(api, "access", TEAM), {OWNER: "Operator (tester)"}
+        )
+        self.assertEqual(api.graphql.call_args.kwargs["after"], "second")
+        api.graphql.side_effect = [first, first]
+        with self.assertRaises(linear.Failure):
+            await directory.directory(api, "access", TEAM)
+        api.graphql.side_effect = [{"team": {"id": OTHER}}]
+        with self.assertRaises(linear.Failure):
+            await directory.directory(api, "access", TEAM)
+
+    async def test_github_browser_form_is_private_and_never_contains_keys(self):
+        link = asyncio.get_running_loop().create_future()
+        with (
+            patch.object(ui, "private_link", side_effect=link.set_result),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            task = asyncio.create_task(manifest.register("example", HOOK))
+            url = await asyncio.wait_for(link, 2)
+            async with ClientSession() as client:
+                async with client.get(
+                    url, headers={"Host": "remote.example"}
+                ) as response:
+                    self.assertEqual(response.status, 404)
+                async with client.get(url) as response:
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    page = await response.text()
+                action = re.search('action="([^"]+)"', page)[1]
+                self.assertTrue(
+                    action.startswith(
+                        "https://github.com/organizations/example/settings/apps/new?"
+                    )
+                )
+                nonce = parse_qs(urlsplit(action).query)["state"][0]
+                form = json.loads(html.unescape(re.search('value="([^"]+)"', page)[1]))
+                self.assertFalse(form["public"])
+                self.assertEqual(form["hook_attributes"]["url"], HOOK)
+                self.assertEqual(form["default_permissions"], manifest.PERMISSIONS)
+                self.assertEqual(form["default_events"], manifest.EVENTS)
+                self.assertNotIn("secret", page)
+                callback = form["redirect_url"]
+                for params in (
+                    {"state": "bad", "code": "a"},
+                    {"state": nonce, "code": "../../"},
+                ):
+                    self.assertEqual(
+                        (await client.get(callback, params=params)).status, 400
+                    )
+                    self.assertFalse(task.done())
+                self.assertEqual(
+                    (
+                        await client.get(
+                            callback, params={"state": nonce, "code": "xyz"}
+                        )
+                    ).status,
+                    200,
+                )
+            self.assertEqual(await asyncio.wait_for(task, 2), "xyz")
+            self.assertNotIn(nonce, output.getvalue())
+
+
+class Connections(unittest.TestCase):
+    def setUp(self):
+        fixture = self.fixture = test_setup.Setup()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.target = fixture.target
+        self.output = self.enterContext(redirect_stdout(io.StringIO()))
+
+    def tearDown(self):
+        for value in (SECRET, SIGNING, SIGN):
+            self.assertNotIn(value, self.output.getvalue())
+
+    def first(self, approve):
+        target = self.target
+        grant = ("access", "refresh", time.time() + 300)
+        api = linear.Linear
+
+        async def graphql(access, query, **kw):
+            if query == directory.TEAMS:
+                return {
+                    "teams": {
+                        "nodes": [{"id": TEAM, "name": "Example", "key": "EX"}],
+                        "pageInfo": END,
+                    }
+                }
+            if query == linear.IDENTITY:
+                return {
+                    "viewer": {"id": "app", "organization": {"id": "org"}},
+                    "team": {"id": TEAM},
+                }
+            self.assertEqual(query, directory.MEMBERS)
+            return {"team": {"id": TEAM, "members": {"nodes": [USER], "pageInfo": END}}}
+
+        with (
+            wizard.locked(target),
+            patch.object(directory, "authorize", return_value=grant),
+            patch.object(api, "graphql", side_effect=graphql),
+            patch.object(wizard, "hidden", side_effect=[SECRET, SIGNING]),
+            patch(
+                "click.termui.visible_prompt_func",
+                side_effect=["client", "", "1", "y" if approve else "n"],
+            ),
+        ):
+            return wizard.configure(
+                target, SimpleNamespace(command="setup"), None, lambda _: REDIRECT
+            )
+
+    def test_confirm_before_activating_named_accounts(self):
+        self.assertIsNone(self.first(False))
+        self.assertFalse(self.target.receiver.exists())
+        self.assertFalse((self.target.state / "bridge.sqlite").exists())
+        self.assertEqual(self.first(True).actors, {OWNER})
+        self.assertIn("Operator (tester)", self.output.getvalue())
+        with managed.database(self.target) as db:
+            self.assertTrue(managed.authorized(db))
+        self.assertNotIn("refresh", self.target.receiver.read_text())
+        self.assertFalse(self.target.draft.exists())
+
+    def test_dashboard_and_check_do_not_reauthorize_or_contact_providers(self):
+        self.first(True)
+        with (
+            patch.object(linear.Linear, "graphql", side_effect=AssertionError),
+            patch.object(directory, "authorize", side_effect=AssertionError),
+            patch.object(routing, "probe", side_effect=AssertionError),
+        ):
+            for command in ("setup", "configure"):
+                output = self.fixture.cli(command, answers=[""])
+                self.assertIn("Operator (tester)", output)
+                self.assertIn("Start the agent", output)
+                self.assertIn("Change who can use ansi", output)
+            self.fixture.cli("setup", "--check")
+
+    def test_stale_receiver_offers_reload_without_stopping_the_tunnel(self):
+        target = self.target
+        self.first(True)
+        services = managed.Services(target)
+        wizard.save(services.record("receiver"), '{"config":"older"}')
+        with (
+            patch.object(managed.Services, "running", return_value=True),
+            patch.object(managed.Services, "stop") as stop,
+            patch.object(managed.Services, "receiver") as receiver,
+            patch.object(managed.Services, "runtime") as runtime,
+            patch.object(wizard, "confirm", side_effect=[False, True]),
+        ):
+            current = control.inspect(target)
+            self.assertIn("reload", current.plan())
+            self.assertNotIn("test", current.plan())
+            control.apply(target, current, "reload")
+            stop.assert_not_called()
+            control.apply(target, current, "reload")
+            self.assertEqual(
+                [call.args[0] for call in stop.call_args_list], ["receiver", "runtime"]
+            )
+            receiver.assert_called_once()
+            runtime.assert_called_once()
+
+    def test_grant_cannot_replace_an_existing_installation(self):
+        config = self.first(True)
+        grant = directory.Grant(
+            "client",
+            "other",
+            "other",
+            TEAM,
+            ("new", "new", time.time() + 60),
+            {TEAM: "team", OWNER: "user"},
+        )
+        write = Mock()
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            grant.activate(self.target, config, write)
+        write.assert_not_called()
+
+    def test_editor_requires_consent_and_updates_the_allowed_list(self):
+        config = self.first(True)
+        services = managed.Services(self.target)
+        before = self.target.receiver.read_bytes()
+        with (
+            patch.object(
+                directory, "installed", return_value={OWNER: "Alice", OTHER: "Bob"}
+            ),
+            patch(
+                "click.termui.visible_prompt_func", side_effect=["2", "n", "1,2", "y"]
+            ),
+        ):
+            directory.permissions(services, config)
+            self.assertEqual(before, self.target.receiver.read_bytes())
+            directory.permissions(services, config)
+        self.assertEqual(managed.settings(self.target)[1].actors, {OWNER, OTHER})
+
+    def test_signed_receipt_does_not_follow_another_route_or_secret(self):
+        with patch.object(routing, "github_ping", return_value=True):
+            self.assertTrue(
+                routing.check_github(REDIRECT, SIGN, target=self.prepared())
+            )
+        self.assertIn("checked", routing.last_check(self.target, REDIRECT, SIGN))
+        self.assertNotIn(SIGN, (self.target.state / "github-route.checked").read_text())
+        self.assertIn(
+            "needs verification", routing.last_check(self.target, REDIRECT, SECRET)
+        )
+        self.assertIn(
+            "needs verification",
+            routing.last_check(self.target, "https://other.example.org", SIGN),
+        )
+
+    def prepared(self):
+        self.fixture.install_grant()
+        return self.target
+
+    def test_manifest_recovers_after_registration_without_another_key(self):
+        target = self.prepared()
+        config = managed.settings(target)[1]
+        response = {
+            "id": 35,
+            "slug": "test-agent",
+            "pem": "-----BEGIN PRIVATE KEY-----\nfixture",
+            "webhook_secret": SIGN,
+        }
+        with (
+            patch.object(manifest, "api", return_value=response) as post,
+            patch.object(manifest, "register", return_value="one-use-code"),
+            patch.object(manifest, "app_jwt", return_value="jwt"),
+            patch(
+                "click.termui.visible_prompt_func", side_effect=["", "", "y", "", "n"]
+            ),
+        ):
+            post.side_effect = [response, []]
+            with self.assertRaisesRegex(ValueError, "Resume"):
+                manifest.create(target, config)
+            self.assertEqual(
+                post.call_args_list[0].args[1],
+                "/app-manifests/one-use-code/conversions",
+            )
+        marker = manifest.pending(target)
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+        with (
+            patch.object(manifest, "api", return_value=[{"app_id": 35, "id": 237}]),
+            patch.object(manifest, "register", side_effect=AssertionError),
+            patch.object(manifest, "app_jwt", return_value="jwt"),
+            patch("click.termui.visible_prompt_func", return_value=""),
+        ):
+            app, sign = manifest.create(target, config)
+        self.assertEqual(app.installation, "237")
+        self.assertEqual(sign, SIGN)
+        self.assertEqual(
+            (target.state / "github-app-35.pem").stat().st_mode & 0o777, 0o600
+        )
+        with (
+            patch.object(manifest, "api", return_value=[{"app_id": 35, "id": 237}]),
+            patch.object(manifest, "register", side_effect=AssertionError),
+            patch.object(manifest, "app_jwt", return_value="jwt"),
+            patch.object(
+                App,
+                "verify",
+                return_value=({"login": "someone", "type": "User", "id": 19}, 3),
+            ),
+            patch.object(github_setup.github_host, "prepare"),
+            patch.object(github_setup.Connection, "runtime", return_value={}),
+            patch.object(github_setup.host, "command", return_value={}),
+            patch("click.termui.visible_prompt_func", side_effect=["", "", "y"]),
+        ):
+            github_setup.setup(target)
+        self.assertFalse(marker.exists())
+        saved = github_setup.load(target)
+        self.assertEqual(saved.repo, "someone/*")
+        self.assertEqual(saved.signing, SIGN)
+        self.assertEqual(saved.app, app)
+        self.assertEqual(saved.reviewer, "19")
+
+    def test_feedback_repair_checks_consent_and_never_posts_a_signing_secret(self):
+        target = self.prepared()
+        config = managed.settings(target)[1]
+        app = App("35", "237", "unused")
+        gh = github_setup.Connection("example/*", "", SIGN, app, "14")
+        current = SimpleNamespace(
+            config=config, github=gh, receiver=True, expired=False
+        )
+        with (
+            patch.object(App, "jwt", return_value="jwt"),
+            patch.object(control, "api", return_value={"url": "old"}) as api,
+            patch.object(wizard, "confirm", return_value=False),
+            self.assertRaises(ValueError),
+        ):
+            control.verify_feedback(target, current, repair=True)
+        self.assertEqual(api.call_count, 1)
+        with (
+            patch.object(App, "jwt", return_value="jwt"),
+            patch.object(
+                control,
+                "api",
+                side_effect=[
+                    {"url": "old"},
+                    {"url": HOOK},
+                    {"events": manifest.EVENTS},
+                ],
+            ) as api,
+            patch.object(wizard, "confirm", return_value=True),
+            patch.object(routing, "github_ping", return_value=True),
+        ):
+            control.verify_feedback(target, current, repair=True)
+            self.assertEqual(api.call_args_list[1].args[2], {"url": HOOK})
+            self.assertEqual(api.call_args_list[1].kwargs["method"], "PATCH")
+
+    def test_funnel_recommendation_is_read_only(self):
+        with (
+            patch.object(
+                funnel, "address", return_value="https://test.ts.net/oauth/callback"
+            ),
+            patch.object(funnel, "configured", return_value=False),
+            patch.object(funnel, "supports_socket", return_value=True),
+            patch.object(funnel, "sudo") as sudo,
+        ):
+            self.assertTrue(funnel.available(self.target))
+            sudo.assert_not_called()
+
+    def test_failed_grant_check_does_not_skip_github(self):
+        t = self.prepared()
+        inspection = control.inspect(t)
+        from dataclasses import replace
+
+        gh = github_setup.Connection("owner/repo", "token")
+        with (
+            patch.object(directory, "installed", side_effect=ValueError("reconnect")),
+            patch.object(
+                github_setup, "verify_account", return_value=("u", "repo")
+            ) as verify,
+        ):
+            self.assertFalse(control.verify(t, replace(inspection, github=gh)))
+            verify.assert_awaited_once()

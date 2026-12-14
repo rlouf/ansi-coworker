@@ -306,7 +306,7 @@ class Installation:
             f"Install ansi-runtime and ansi-shell-guest alongside ansi v{bootstrap.ANSI_VERSION}.",
         )
 
-    def check(self, *, model=True):
+    def checks(self, *, model=True):
         checks = (
             ("Private storage", self.paths),
             ("Workspace and plugins", self.inspect),
@@ -318,21 +318,22 @@ class Installation:
         )
         if model:
             checks += (("Default model", lambda: host.model(False, self.ansi)),)
-        ok = True
         for title, check in checks:
             try:
-                check()
+                result = check()
             except ValueError as exc:
-                ui.warn(f"{title} — {exc}")
+                yield title, False, str(exc)
             except (OSError, KeyError, TypeError):
-                ui.warn(
-                    f"{title} — Check the profile, file permissions and installed versions."
+                yield (
+                    title,
+                    False,
+                    "Check the profile, file permissions and installed versions.",
                 )
             else:
-                ui.ok(title)
-                continue
-            ok = False
-        return ok
+                yield title, True, result or ""
+
+    def check(self, *, model=True):
+        return ui.report(self.checks(model=model))
 
     def resources(self):
         return (

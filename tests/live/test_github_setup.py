@@ -106,7 +106,7 @@ class GitHubSetup(unittest.TestCase):
         with (
             patch(
                 "click.termui.visible_prompt_func",
-                side_effect=["?", "", "41", "317", str(key), "y", "y"],
+                side_effect=["?", "3", "41", "317", str(key), "y", "y"],
             ),
             patch.object(wizard, "hidden", return_value=HOOK),
             patch.object(

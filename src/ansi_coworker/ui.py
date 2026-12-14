@@ -49,6 +49,12 @@ def banner(title, *details):
             note(line)
 
 
+def private_link(url):
+    """Single-use browser links must never be copied into redirected output."""
+    with open("/dev/tty", "w") as terminal:
+        print(url, file=terminal)
+
+
 def section(title, step=None):
     out = console()
     label = Text.assemble((f"{step}/5  " if step else "", ACCENT), (title, "bold"))
@@ -198,3 +204,12 @@ def countdown():
     finally:
         if inline:
             out.control(clear)
+
+
+def report(checks):
+    passed = True
+    for name, success, detail in checks:
+        text = f"{name} — {detail}" if detail else name
+        (ok if success else warn)(text)
+        passed &= success
+    return passed

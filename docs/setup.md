@@ -132,6 +132,11 @@ URL on the same Linear OAuth app with the URLs from the new tunnel.
 
 ## Choose a public endpoint
 
+Setup checks the local Tailscale status, Unix socket support and current
+routes. It recommends Funnel when those checks pass. Press Enter to take
+the recommendation or choose a different endpoint. Publishing always
+requires your approval.
+
 | Choice | How it works |
 | --- | --- |
 | [Tailscale Funnel](#tailscale-funnel) | A stable public `https://<device>.<tailnet>.ts.net` URL. Requires Tailscale on the host and permission to use Funnel. No domain or separate proxy needed. |
@@ -176,7 +181,8 @@ explicitly enable PR feedback in the wizard.
    needed. Keep the device and tailnet names unchanged to retain the URL.
 
 Tailscale remembers the route across reboots, even if you interrupt setup.
-Only the setup probe or the running receiver listens on that socket.
+Only the setup probe, temporary authorization callback or running receiver
+listens on that socket.
 `./ansi-coworker stop` closes the receiver and leaves the Funnel in place.
 `./ansi-coworker start` checks the route before starting the agent again.
 
@@ -193,23 +199,23 @@ endpoint and update both URLs in Linear.
    Copy both URLs shown in the terminal. Enable Agent session events,
    Issues and Permission changes. Keep OAuth app revocation enabled.
    See the [event checklist](quickstart.md#register-the-app).
-2. Enter the OAuth client ID. Use **Copy ID** for the test team and
-   each allowed human, starting with yourself. Separate multiple UUIDs
-   with commas. Enter the client secret and the separate webhook signing
-   secret with echo disabled. When you resume setup with the same app,
-   the wizard reuses saved secrets. Changing a tunnel URL alone does
-   not require a new signing secret.
-3. Review the proposed changes. Applying prepares the verified guest boot files,
-   a private copy of the live sample and the trusted [listener](../plugins/liaison-listener/plugin.yaml).
-   Review [its host command](../src/ansi_coworker/bridge/listener.py) first.
-   It shares the receiver's SQLite store, including tokens. Setup runs
-   `ansi doctor` before activating the receiver settings.
-4. Approve background startup. Open the private one-use browser link
-   within ten minutes. Authorize the app for the selected team. Linear
-   requests `read,write,app:assignable,app:mentionable` for app identity,
-   activities, mentions and delegation. Press Enter after the browser
-   confirms installation. An expired link can be regenerated in place.
-   The receiver checks the app and team before starting the runtime.
+2. Enter the OAuth client ID, the client secret and the separate webhook
+   signing secret. The terminal hides both secrets. Reuse the saved secrets
+   when changing URLs on the same app.
+3. Open the private one-use link within ten minutes. As an admin, authorize
+   the app for the team you want. Linear requests
+   `read,write,app:assignable,app:mentionable` for app identity, activities,
+   mentions and delegation. The temporary callback only accepts the current
+   authorization. Return to the terminal when the browser says to.
+4. Choose a team by number, then select active people by name. Enter one
+   or more numbers separated by commas. Include yourself for the test.
+   Check the names before you apply. Setup verifies the app and team, prepares
+   the guest boot files, private workspace and trusted [listener](../plugins/liaison-listener/plugin.yaml),
+   and runs `ansi doctor` before saving your grant. Review the listener's
+   [host command](../src/ansi_coworker/bridge/listener.py) first. It shares
+   the receiver's SQLite store, including tokens. Approve background startup
+   separately. If you cancel before applying, authorize again on the next
+   run. Remove the app in Linear if you no longer want it installed.
 5. Open a test issue on that team and start the optional conversation check.
    You have two minutes per step, including the time ansi takes to reply.
    - **Post a new comment.** Type `@ansi` and select the agent from the
@@ -225,7 +231,15 @@ you post, check that the app has the **current** webhook URL and **Agent
 session events** enabled. If Linear reports HTTP 401, check the signing
 secret and the host clock. For HTTP 403, check the app’s team access and
 the allowed user IDs. After a timeout, run `./ansi-coworker status`, then
-`./ansi-coworker setup` for fresh codes. Leave a working tunnel running.
+choose **Test a conversation in Linear** in `./ansi-coworker setup` for fresh
+codes. Leave a working tunnel running.
+
+The wizard reads the team directory during setup and when you edit access.
+It stores the verified IDs in `receiver.env` and display names in the private
+`linear-names.json` file. An older installation can show ID suffixes until
+you update access. For `--prepare-only` or unattended configuration, use
+**Copy ID** in Linear for the team and each allowed person, then authorize
+after starting the receiver as in the [manual guide](quickstart.md#connect-a-test-team).
 
 For board changes and project creation, see [adapt the agent](adapt.md).
 
@@ -238,12 +252,43 @@ in the existing checkout. You can keep the agent and tunnel running.
 ./ansi-coworker setup --github
 ```
 
-Choose **GitHub App** to work on code, or **Read-only** to answer questions
+Choose a GitHub App to work on code, or **Personal token** to answer questions
 about one repository. Review who can use ansi in your Linear team. Those
 users can share repository content with the model and the people reading
 the issue. Creating branches and PRs can trigger GitHub Actions.
 
 ### Install a GitHub App
+
+1. Choose **Register a GitHub App in your browser**. Press Enter for your
+   own account or type your organization login. Leave PR feedback on to
+   receive comments, inline comments and submitted reviews on linked PRs.
+2. Review the permissions and the webhook address. Approve registration
+   and open the private link on the setup computer. Over SSH, first forward
+   the port printed in the terminal using the displayed `-L` option.
+   The link expires in ten minutes.
+3. Choose **Continue to GitHub**. Review the prefilled private app and
+   approve creation. GitHub generates the App key and webhook secret. The
+   wizard exchanges the one-use code and stores the key as
+   `github-app-<id>.pem` in your private state directory. Keep this file.
+4. Follow the installation link, choose **All repositories** or **Only
+   select repositories** in GitHub and return to the terminal. Press
+   Enter to discover the installation. Verify the owner and repository
+   count. The account owner can give PR feedback by default. For an
+   organization, choose one trusted GitHub username.
+5. Apply the connection. When the receiver is running, the wizard tests
+   the public route with a valid signature and a deliberately altered
+   request. Check a real delivery on your next linked draft.
+
+Creating the App in GitHub is separate from activating it locally. If
+you pause after the key is saved, choose registration again to resume with
+`github-app.pending`. Declining activation keeps the registration and key.
+To abandon it, delete the unused App in GitHub before removing its private
+key and pending registration from local state.
+
+### Use an existing GitHub App
+
+Choose **Use an existing GitHub App** to reuse a key or register the App
+manually. This also works without forwarding an SSH port.
 
 1. [Create a GitHub App](https://github.com/settings/apps/new) for your
    account or organization. Use a unique name and your GitHub profile or
@@ -267,7 +312,9 @@ the issue. Creating branches and PRs can trigger GitHub Actions.
    installations ansi follows the account owner. For an organization, enter
    the GitHub username whose feedback should wake ansi.
 
-Review and approve the settings. The wizard downloads the official GitHub MCP
+### What applying GitHub access does
+
+For both registration methods, the wizard downloads the official GitHub MCP
 Server v2.3.0, checks its checksum and builds a private [ansi runtime](runtime.md#build-ansi-with-mcp-call-hooks).
 The first build needs Git and Rust 1.91+ and takes several minutes. App
 authentication uses OpenSSL. The App profile uses the bundled coding workspace
@@ -323,14 +370,14 @@ only enables updates in Linear. See [PR routing](linear.md#watch-a-pull-request)
 Already using the App with signed feedback? After updating the checkout,
 restart the receiver and runtime to load the new agent and webhook handler.
 You can reapply the saved settings with `./ansi-coworker setup --github`
-by choosing **Change access, credentials or PR events**, selecting **GitHub
-App** and reusing your credentials and webhook secret. This keeps the tunnel
+by choosing **Change access, credentials or PR events**, selecting **Use an
+existing GitHub App** and reusing your credentials and webhook secret. This keeps the tunnel
 running. The wizard reuses the private runtime and keeps the previous
 coding workspace on disk.
 
 ### Read-only access
 
-Choose **Read-only** and enter one `owner/repo`. Create a fine-grained
+Choose **Personal token** and enter one `owner/repo`. Create a fine-grained
 personal access token for just that repository with read access to Contents,
 Issues and Pull requests. Paste it at the hidden prompt. For optional PR
 feedback, configure a repository webhook with the URL and secret from
@@ -339,7 +386,11 @@ After the first answer, reply `watch PR #42` with the actual number.
 
 ### Manage GitHub
 
-Check the ping in Recent Deliveries. If you use your own proxy, enable both
+For an App, choose **Verify PR feedback** in `./ansi-coworker setup` to
+compare the registered webhook URL and events with this installation.
+You can approve an update to a stale URL. A successful signed route check
+shows when the receiver was reachable. Confirm GitHub delivery separately
+under **Recent Deliveries**. If you use your own proxy, enable both
 GitHub blocks in the Caddy template. If an older Quick Tunnel blocks the
 webhook, run `./ansi-coworker stop` and repeat setup, then update both Linear
 URLs and the GitHub webhook URL.
@@ -359,12 +410,13 @@ install, run `cd ~/ansi-coworker` first.
 | Command | Effect |
 | --- | --- |
 | `./ansi-coworker status` | Inspect local processes, access, listener health and recent activity. A missing or mismatched Funnel or temporary tunnel returns a failing exit code. |
-| `./ansi-coworker doctor` | Probe the model, public routes and local health. The model check can incur a charge. |
+| `./ansi-coworker setup --check` | Inspect the host, saved connections and process status locally without contacting the providers. |
+| `./ansi-coworker doctor` | Check the live model, receiver, listener, HTTPS, Linear grant and configured GitHub access and feedback. The model check can incur a charge. |
 | `./ansi-coworker stop` | Stop this installation's receiver, runtime and temporary tunnel. Keep Funnel, credentials, authorization, workspace and journal. |
 | `./ansi-coworker uninstall` | Stop the guided installation and [disconnect Linear](#disconnect-linear). |
 | `./ansi-coworker start` | Start an authorized installation with a valid endpoint. Repeated starts reuse the processes. |
-| `./ansi-coworker setup` | Resume setup. If the tunnel expires with services still running, run `./ansi-coworker stop` first. Update **both** URLs in Linear when the hostname changes. |
-| `./ansi-coworker configure` | Edit one setting. For example, use `./ansi-coworker configure --only actor_ids` to replace the entire list of permitted people. Enter keeps the old value. Stop and restart to apply changes. |
+| `./ansi-coworker setup` | Resume setup or see the current installation. Choose a repair, start or stop services, test a conversation or check connections without a model request. Update **both** URLs in Linear when the hostname changes. |
+| `./ansi-coworker configure` | Choose **Change who can use ansi** to replace the allowed list by name and reload active services on approval. Use `--only actor_ids` for manual UUID entry. Restart after manual changes. |
 
 The background processes are independent of the terminal. Reboot or
 a host policy that kills user processes at logout can stop them.

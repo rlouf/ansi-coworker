@@ -4,11 +4,13 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import socket
 import ssl
 import time
+from contextlib import asynccontextmanager, nullcontext, suppress
 from http.client import HTTPConnection, HTTPException
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
@@ -172,6 +174,39 @@ async def check_routes(http, origin, token, body, signature, *, linear_only=Fals
                 )
 
 
+@asynccontextmanager
+async def temporary_site(app, path):
+    """Serve only setup routes. Never replace the active receiver's Unix socket."""
+    from .bridge import state
+
+    with state.channel(path.parent, "writer") if path else nullcontext():
+        runner = web.AppRunner(app, access_log=None)
+        await runner.setup()
+        bound = None
+        try:
+            site = (
+                web.UnixSite(runner, str(path))
+                if path
+                else web.TCPSite(runner, "127.0.0.1", 8787)
+            )
+            try:
+                await site.start()
+            except OSError:
+                raise ValueError(
+                    "Cannot bind setup. Check the private socket or free 127.0.0.1:8787."
+                ) from None
+            if path:
+                bound = path.lstat()
+            yield
+        finally:
+            await runner.cleanup()
+            # asyncio before 3.13 leaves the socket behind.
+            if bound:
+                with suppress(FileNotFoundError):
+                    if os.path.samestat(bound, path.lstat()):
+                        path.unlink()
+
+
 async def probe(target, redirect, active):
     from . import github_setup
 
@@ -180,50 +215,37 @@ async def probe(target, redirect, active):
     token = None if active else secrets.token_hex(16)
     body = json.dumps({"probe": secrets.token_hex(16)}).encode()
     signature = hmac.digest(secrets.token_bytes(32), body, hashlib.sha256).hex()
-    runner = None
     path = socket_path(target, redirect)
-    try:
-        if not active:
-            runner = web.AppRunner(probe_app(token, body, signature), access_log=None)
-            await runner.setup()
-            if path:
-                site = web.UnixSite(runner, str(path))
-            else:
-                site = web.TCPSite(runner, "127.0.0.1", 8787)
+    site = (
+        nullcontext()
+        if active
+        else temporary_site(probe_app(token, body, signature), path)
+    )
+    async with (
+        site,
+        ClientSession(timeout=ClientTimeout(total=5), auto_decompress=False) as http,
+    ):
+        deadline = time.monotonic() + (30 if path and not active else 0)
+        while True:
             try:
-                await site.start()
-            except OSError:
+                await check_routes(
+                    http,
+                    origin,
+                    token,
+                    body,
+                    signature,
+                    linear_only=bool(path) and not (connection and connection.signing),
+                )
+                return
+            except (ssl.SSLError, ClientError, TimeoutError, ValueError) as error:
+                if time.monotonic() < deadline:
+                    await asyncio.sleep(1)
+                    continue
+                if isinstance(error, ValueError):
+                    raise
                 raise ValueError(
-                    "Cannot bind the probe. Check the private socket or free 127.0.0.1:8787."
+                    "HTTPS verification failed. Check DNS, TLS certificates and port 443."
                 ) from None
-        async with ClientSession(
-            timeout=ClientTimeout(total=5), auto_decompress=False
-        ) as http:
-            deadline = time.monotonic() + (30 if path and not active else 0)
-            while True:
-                try:
-                    await check_routes(
-                        http,
-                        origin,
-                        token,
-                        body,
-                        signature,
-                        linear_only=bool(path)
-                        and not (connection and connection.signing),
-                    )
-                    return
-                except (ssl.SSLError, ClientError, TimeoutError, ValueError) as error:
-                    if time.monotonic() < deadline:
-                        await asyncio.sleep(1)
-                        continue
-                    if isinstance(error, ValueError):
-                        raise
-                    raise ValueError(
-                        "HTTPS verification failed. Check DNS, TLS certificates and port 443."
-                    ) from None
-    finally:
-        if runner:
-            await runner.cleanup()
 
 
 async def github_ping(redirect, signing):
@@ -247,13 +269,35 @@ async def github_ping(redirect, signing):
         return True
 
 
-def check_github(redirect, signing):
+def last_check(target, redirect, signing):
+    from .install import private_file
+
+    receipt = target.state / "github-route.checked"
+    private_file(receipt)
+    if (
+        receipt.exists()
+        and receipt.read_text()
+        == hmac.digest(signing.encode(), redirect.encode(), "sha256").hex()
+    ):
+        return "Route checked " + time.strftime(
+            "%Y-%m-%d %H:%M UTC", time.gmtime(receipt.stat().st_mtime)
+        )
+    return "Route needs verification"
+
+
+def check_github(redirect, signing, *, target):
+    receipt = target.state / "github-route.checked"
     try:
         if asyncio.run(github_ping(redirect, signing)):
+            wizard.save(
+                receipt,
+                hmac.digest(signing.encode(), redirect.encode(), "sha256").hex(),
+            )
             ui.ok("Signed GitHub webhook reached the receiver")
-            return
+            return True
     except (ClientError, TimeoutError):
         pass
+    receipt.unlink(missing_ok=True)
     ui.warn("GitHub reads are available, but the webhook check failed.")
     if temporary(redirect):
         ui.note(
@@ -263,6 +307,7 @@ def check_github(redirect, signing):
         ui.note(
             "Check POST /webhooks/github in your HTTPS proxy, then retry setup --github."
         )
+    return False
 
 
 def verify(target, redirect, *, active=False):
@@ -295,9 +340,13 @@ def choose(services, previous):
 
     while not redirect:
         ui.heading("How should Linear reach this computer?")
-        ui.note(
-            "Linear sends events to a public HTTPS address. Choose how to provide it."
-        )
+        recommended = funnel.available(services.target)
+        if recommended:
+            ui.ok("Tailscale detected. Use Funnel for a stable public address.")
+        else:
+            ui.note(
+                "Linear needs a public HTTPS address. For a quick trial with test data, choose 2. Use 3 if you already have a domain and proxy."
+            )
         choice = ui.menu(
             "Public endpoint",
             [
@@ -317,6 +366,7 @@ def choose(services, previous):
                     "Choose your own hostname if you control DNS and a reverse proxy. Setup provides a Caddy template.",
                 ),
             ],
+            default="1" if recommended else None,
         )
         if choice == "1":
             try:
