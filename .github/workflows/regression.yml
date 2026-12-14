@@ -72,7 +72,7 @@ jobs:
             echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  lint.tgz' | sha256sum -c -
             tar -xzf lint.tgz actionlint
           )
-          "$RUNNER_TEMP/actionlint" -shellcheck="" .github/workflows/regression.yml config/packing-ci.yml
+          "$RUNNER_TEMP/actionlint" .github/workflows/regression.yml config/packing-ci.yml
       - run: make test-runtime
         if: matrix.profile == 'release'
       - name: Verify the TLS route allowlist with a disposable CA
@@ -122,11 +122,15 @@ jobs:
         if: matrix.profile == 'release' && inputs.drafts
         run: make test-drafts
       - name: Scan tracked files and test evidence before upload
-        if: matrix.profile == 'release' || steps.guest.outputs.ran == 'true'
+        id: scan
+        if: ${{ !cancelled() && (matrix.profile == 'release' || steps.guest.outputs.ran == 'true') }}
         run: |
           scan=$(mktemp -d)
           git archive HEAD | tar -xf - -C "$scan"
-          cp -R .state/test-results "$scan/reports"
+          mkdir "$scan/reports"
+          if [ -d .state/test-results ]; then
+            cp -R .state/test-results/. "$scan/reports/"
+          fi
           if [ -f "$RUNNER_TEMP/walkthrough.log" ]; then
             cp "$RUNNER_TEMP/walkthrough.log" "$scan/reports/"
           fi
@@ -136,7 +140,7 @@ jobs:
           tar -xzf gitleaks.tgz gitleaks
           ./gitleaks dir --redact --no-banner "$scan"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.profile == 'release' || steps.guest.outputs.ran == 'true'
+        if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
         with:
           name: regression-${{ matrix.profile }}
           include-hidden-files: true

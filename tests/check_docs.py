@@ -16,7 +16,7 @@ from ansi_linear.sample import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config"
-FENCE = re.compile(r"^ *\x60{3}(\w*)\n(.*?)^ *\x60{3} *$", re.MULTILINE | re.DOTALL)
+FENCE = re.compile(r"^ *```(\w*)\n(.*?)^ *``` *$", re.MULTILINE | re.DOTALL)
 LINK = re.compile(r'\]\(<?([^\s)>]+)>?\)|(?:src|href)="([^"]+)"')
 RECEIVER = {
     "LINEAR_CLIENT_ID": "client",
@@ -90,24 +90,23 @@ class PublicExamples(unittest.TestCase):
         env = dict(entries)
         self.assertEqual(len(entries), len(env))
         self.assertEqual(
-            env.pop("LINEAR_REDIRECT_URI"), "https://ansi.example.org/oauth/callback"
+            env["LINEAR_REDIRECT_URI"], "https://ansi.example.org/oauth/callback"
         )
         self.assertEqual(
             set(env),
             set(RECEIVER)
             | {
                 "LINEAR_PROJECT_CREATOR_IDS",
+                "LINEAR_REDIRECT_URI",
                 "GITHUB_WEBHOOK_SECRET",
                 "ANSI_LINEAR_GITHUB_REPO",
             },
         )
-        self.assertFalse(any(env.values()), "Leave credentials and team IDs blank")
-        with patch.dict(
-            os.environ,
-            RECEIVER
-            | {"LINEAR_REDIRECT_URI": "https://ansi.example.org/oauth/callback"},
-            clear=True,
-        ):
+        self.assertFalse(
+            any(value for key, value in env.items() if key != "LINEAR_REDIRECT_URI"),
+            "Leave credentials and team IDs blank",
+        )
+        with patch.dict(os.environ, env | RECEIVER, clear=True):
             settings = Config.load()
             self.assertFalse(settings.project_creators)
             self.assertIsNone(settings.github)

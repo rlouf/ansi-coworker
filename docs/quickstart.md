@@ -92,7 +92,7 @@ make prepare-live
 mkdir -p "$ANSI_LINEAR_STATE_DIR" "$ANSI_LINEAR_WORKSPACE/plugins"
 cp -R live/agents live/ansi.toml live/events live/reference live/skills "$ANSI_LINEAR_WORKSPACE/"
 (cd live && ansi plugins install ../plugins/liaison-listener --no-connect)
-install -m 600 config/linear.env.example "$ANSI_LINEAR_STATE_DIR/receiver.env"
+test -e "$ANSI_LINEAR_STATE_DIR/receiver.env" || install -m 600 config/linear.env.example "$ANSI_LINEAR_STATE_DIR/receiver.env"
 ```
 
 Expect `installed liaison-listener` in the dedicated profile. No read
@@ -164,7 +164,7 @@ once. Adapt the model ID to one available to your account.
 
 ```sh
 mkdir -p "$HOME/.ansi"
-install -m 600 config/models.toml.example "$HOME/.ansi/models.toml"
+test -e "$HOME/.ansi/models.toml" || install -m 600 config/models.toml.example "$HOME/.ansi/models.toml"
 python3 -I tests/live/guest_boot.py "$HOME/.local/share/ansi-linear/boot-v0.10.0"
 ```
 
@@ -178,8 +178,8 @@ export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-linear/boot-v0.10.0/vmlinuz"
 export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-linear/boot-v0.10.0/initramfs.cpio.gz"
 cd "$ANSI_LINEAR_WORKSPACE"
 export ANSI_SHELL_WORKSPACE_ROOT="$(dirname "$PWD")"
-ansi doctor
-ansi models doctor liaison
+ansi doctor &&
+ansi models doctor liaison &&
 ansi runtime serve
 ```
 
@@ -277,11 +277,12 @@ Use **Stop** in the agent session to cancel that thread. Typing “stop”
 is ordinary text. Remove the delegation to withdraw authority. See
 [what cancellation covers](linear.md#stop-a-thread-or-revoke-access).
 
-For a missing or failed answer, run these in **C**. Use the exact
-`Linear-Delivery` from the webhook record.
+For a missing or failed answer, run these in **C**. Replace the placeholder
+with the exact `Linear-Delivery` from the webhook record.
 
 ```sh
 ansi-linear health
+linear_delivery_id=REPLACE_WITH_DELIVERY_ID
 ansi-linear health --delivery "$linear_delivery_id"
 ansi-linear deliveries
 ```

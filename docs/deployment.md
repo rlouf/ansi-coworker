@@ -126,9 +126,16 @@ your DNS name. The admin API is disabled, so use restart to apply changes.
 sudo install -m 0644 deploy/Caddyfile /etc/caddy/Caddyfile
 sudoedit /etc/caddy/Caddyfile
 sudo caddy validate --config /etc/caddy/Caddyfile
-sudo systemctl enable --now ansi-linear-receiver
 sudo systemctl enable caddy
 sudo systemctl restart caddy
+```
+
+For the [foreground quickstart](quickstart.md#authorize-and-start), return
+to terminal A now. For a systemd installation, start the receiver and
+generate its authorization link.
+
+```sh
+sudo systemctl enable --now ansi-linear-receiver
 sudo "$admin" receiver ansi-linear authorize
 ```
 
