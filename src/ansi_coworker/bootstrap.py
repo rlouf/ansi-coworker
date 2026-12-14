@@ -17,6 +17,11 @@ DIGESTS = {
     "aarch64": "07a4ced5d7adbb1117901168824b1ba6374a9aa5b4e1013f6936fe166ae5d01d",
 }
 LINUX = {
+    "github-mcp-server": (
+        "github/github-mcp-server/releases/download/v2.3.0/github-mcp-server_Linux_x86_64.tar.gz",
+        "c420926e6a59bf29b18eb80c36f0f48fafb733c3c008bb1d487c294f4d3c6fd7",
+        ("github-mcp-server",),
+    ),
     "uv": (
         "astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz",
         "a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5",
@@ -34,6 +39,11 @@ LINUX = {
     ),
 }
 MACOS = {
+    "github-mcp-server": (
+        "github/github-mcp-server/releases/download/v2.3.0/github-mcp-server_Darwin_arm64.tar.gz",
+        "dbe8322b27ab50af8e378e0ceebabb98512ac481e498bd5d239d95a8c2a8a93e",
+        ("github-mcp-server",),
+    ),
     "uv": (
         "astral-sh/uv/releases/download/0.13.9/uv-aarch64-apple-darwin.tar.gz",
         "5aeca67f2283f75235de40d0bd9c0a5bbc5fce23b6d48b3bf9fa1b2db08382ca",

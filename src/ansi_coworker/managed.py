@@ -19,6 +19,8 @@ from pathlib import Path
 from . import funnel, host, mac_service, routing, ui, wizard
 from .bridge import health
 from .bridge.linear import Config
+from .github_setup import check_receiver
+from .github_setup import load as github_connection
 from .host import require, until
 from .install import private_file
 
@@ -204,6 +206,12 @@ class Services:
             )
             values, config = settings(target)
             env = local_env(target)
+            connection = github_connection(target)
+            if connection:
+                check_receiver(values)
+            if connection and connection.signing:
+                env.update(connection.values())
+                env["ANSI_LINEAR_GITHUB_WEBHOOK"] = "1"
             env.update(
                 {
                     k: v
@@ -245,10 +253,11 @@ class Services:
                 ui.busy(
                     "Starting the runtime and listener. The first VM boot can take a few minutes…"
                 )
+                connection = github_connection(target)
                 self.launch(
                     "runtime",
                     ["ansi", "runtime", "serve"],
-                    target.runtime_env(),
+                    connection.runtime(target) if connection else target.runtime_env(),
                     target.workspace,
                 )
 
@@ -273,6 +282,9 @@ class Services:
 def status(target):
     services = Services(target)
     _, config = settings(target)
+    if connection := github_connection(target):
+        events = "owner feedback on" if connection.signing else "PR feedback off"
+        print(f"  GitHub   {connection.repo} (read only, {events})")
     if funnel.check(target, config.redirect):
         print(f"  Tailscale Funnel   {config.redirect.removesuffix(wizard.CALLBACK)}")
     expired = routing.expired(services, config.redirect)

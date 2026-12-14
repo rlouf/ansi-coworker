@@ -77,6 +77,7 @@ class Installation:
         self.boot = self.data / f"boot-v{bootstrap.ANSI_VERSION}"
         self.plugin = self.home / ".ansi/plugins" / LISTENER
         self.receiver = self.state / "receiver.env"
+        self.github = self.state / "github.env"
         self.runtime = self.state / "runtime.env"
         self.profile = self.home / ".ansi/models.toml"
         self.draft = self.state / "setup.pending"

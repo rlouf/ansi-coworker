@@ -123,7 +123,8 @@ URL on the same Linear OAuth app with the URLs from the new tunnel.
 | Temporary Cloudflare Quick Tunnel | For test data. After explicit consent the wizard installs the pinned cloudflared client and opens a public `trycloudflare.com` URL. Cloudflare terminates TLS and can see the authorization callback and webhook contents. No domain is needed. The URL lasts only as long as that tunnel. [Cloudflare terms](https://www.cloudflare.com/website-terms/) apply. |
 | Permanent HTTPS hostname | Enter an existing origin such as `https://ansi.example.org`. Use the default HTTPS port without a path. Point your reverse proxy at `127.0.0.1:8787` using the generated `~/.local/state/ansi-coworker/Caddyfile` as a template. The wizard leaves your DNS, certificates and running proxy under your control. See [HTTPS deployment](deployment.md#configure-https-and-authorize). |
 
-Publish only GET `/oauth/callback` and POST `/webhooks/linear`. Keep the
+Publish GET `/oauth/callback` and POST `/webhooks/linear`. Add POST
+`/webhooks/github` only for [PR feedback](#connect-github). Keep the
 port and runtime private. For a tunnel, the target is a private Unix
 socket. Setup checks the TLS certificate, callback, signed request
 bytes, delivery headers and blocked paths before collecting app secrets.
@@ -134,7 +135,8 @@ temporary URL, check outbound Cloudflare access or switch to your own host.
 
 Linear needs an address reachable from the public internet. **Funnel makes
 the two Linear routes public.** Tailscale Serve alone limits access to your
-tailnet. Both guided tunnels keep the optional GitHub webhook closed.
+tailnet. Both guided tunnels keep the GitHub webhook closed until you
+explicitly enable PR feedback in the wizard.
 
 1. On macOS, use the [open-source Tailscale daemon](https://tailscale.com/kb/1065/macos-variants)
    for Unix socket support. If you're using the App Store or standalone
@@ -210,12 +212,58 @@ secret and the host clock. For HTTP 403, check the app’s team access and
 the allowed user IDs. After a timeout, run `./ansi-coworker status`, then
 `./ansi-coworker setup` for fresh codes. Leave a working tunnel running.
 
-The wizard sets up Linear. To add GitHub, follow the separate instructions
-for [repository reads](linear.md#connect-github), [PR comments and
-reviews](linear.md#watch-a-pull-request) or [draft PR publishing](draft-pr.md).
-The guided tunnels only accept Linear requests. GitHub webhooks need a
-separate HTTPS route. For board changes and project creation, see
-[adapt the agent](adapt.md).
+For board changes and project creation, see [adapt the agent](adapt.md).
+
+## Connect GitHub
+
+Choose **Connect GitHub** at the end of setup, or run the following command
+in the existing checkout. You can keep the agent and tunnel running.
+
+```sh
+./ansi-coworker setup --github
+```
+
+1. Enter one repository as `owner/name`. Make sure the model provider and
+   people reading the Linear thread may see its code and review content.
+2. Use the wizard’s link to create a fine-grained personal access token.
+   Select the repository owner, **Only select repositories**, and that one
+   repository. Grant **Read-only** access to **Contents**, **Issues** and
+   **Pull requests**. Paste the token at the hidden prompt. The wizard checks
+   the signed-in user and checks access to the repository, commits, issues
+   and PRs. An organization may need to approve the token first.
+3. Optionally enable PR feedback. Save a separate random secret in your
+   password manager for the webhook and enter it at the hidden prompt.
+   Repository reads alone need no webhook.
+4. Review the settings. With permission the wizard downloads GitHub MCP
+   Server v2.3.0, verifies its checksum and builds the [pinned ansi host](runtime.md#build-ansi-with-mcp-call-hooks)
+   with both permission hooks. The first build needs Git and Rust 1.91+
+   and may take several minutes. On macOS, the wizard offers Homebrew
+   installation if Rust is missing. This private runtime uses your existing
+   model and journal. It keeps the GitHub plugin out of your personal
+   ansi profile. Applying settings restarts active services, so let any
+   ongoing work finish first.
+5. In a new Linear comment, select **@ansi** from the mention menu and
+   ask it to explain the repository’s README and link to it. Try asking
+   which files changed on an open PR.
+
+For **PR feedback**, use the wizard’s GitHub link and payload URL. Choose
+`application/json`, paste the same webhook secret and keep SSL verification
+enabled. Select **Issue comments**, **Pull request review comments** and
+**Pull request reviews**. Verify the ping in Recent Deliveries. If you run
+your own proxy, enable both GitHub blocks in the Caddy template. If an
+older Quick Tunnel blocks the webhook, run `./ansi-coworker stop` and repeat
+setup, then update both Linear URLs and the GitHub payload URL.
+
+Reply `watch PR #42` in the Linear thread with the actual PR number. After
+confirmation, new comments, inline comments and submitted reviews from the
+connected account wake ansi on that linked PR. Replies stay in Linear.
+Use `unwatch PR #42` to stop. See [PR routing](linear.md#watch-a-pull-request).
+
+Run `./ansi-coworker setup --github` again to change repositories, rotate
+credentials or disconnect. The wizard keeps GitHub credentials in a private
+`github.env` next to `receiver.env`. Remove the webhook and revoke the token
+on GitHub when you disconnect. The integration only reads repositories.
+The [Linux packing-list demo](draft-pr.md) has a separate publishing setup.
 
 ## Manage the installation
 

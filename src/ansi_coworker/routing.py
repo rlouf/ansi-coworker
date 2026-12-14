@@ -1,4 +1,4 @@
-"""Select the public origin and prove that only the two Linear routes work."""
+"""Select the public origin and check the allowed provider routes."""
 
 import asyncio
 import hashlib
@@ -55,7 +55,7 @@ def tunnel(services):
     wizard.save(
         config,
         f"""ingress:
-  - path: ^/(oauth/callback|webhooks/linear)$
+  - path: ^/(oauth/callback|webhooks/linear|webhooks/github)$
     service: {service}
   - service: http_status:404
 """,
@@ -157,7 +157,7 @@ async def check_routes(http, origin, token, body, signature, *, linear_only=Fals
             if status == 404:
                 require(
                     response.status in (404, 405),
-                    f"Block {method} {path}. Publish only the two Linear routes.",
+                    f"Block {method} {path}. Publish only the configured provider routes.",
                 )
             elif token:
                 require(
@@ -173,6 +173,9 @@ async def check_routes(http, origin, token, body, signature, *, linear_only=Fals
 
 
 async def probe(target, redirect, active):
+    from . import github_setup
+
+    connection = github_setup.load(target) if active else None
     origin = redirect.removesuffix(CALLBACK)
     token = None if active else secrets.token_hex(16)
     body = json.dumps({"probe": secrets.token_hex(16)}).encode()
@@ -205,7 +208,8 @@ async def probe(target, redirect, active):
                         token,
                         body,
                         signature,
-                        linear_only=bool(path),
+                        linear_only=bool(path)
+                        and not (connection and connection.signing),
                     )
                     return
                 except (ssl.SSLError, ClientError, TimeoutError, ValueError) as error:
@@ -220,6 +224,45 @@ async def probe(target, redirect, active):
     finally:
         if runner:
             await runner.cleanup()
+
+
+async def github_ping(redirect, signing):
+    body = json.dumps({"probe": secrets.token_hex(16)}).encode()
+    headers = {
+        "X-GitHub-Event": "ping",
+        "X-GitHub-Delivery": "setup",
+        "X-Hub-Signature-256": "sha256="
+        + hmac.digest(signing.encode(), body, hashlib.sha256).hex(),
+        "Content-Type": "application/json",
+    }
+    async with ClientSession(timeout=ClientTimeout(total=5)) as http:
+        url = redirect.removesuffix(CALLBACK) + "/webhooks/github"
+        # A proxy can return a generic 200 for unrecognized paths.
+        for data, status in ((body + b" ", 401), (body, 200)):
+            async with http.post(
+                url, data=data, headers=headers, allow_redirects=False
+            ) as response:
+                if response.status != status:
+                    return False
+        return True
+
+
+def check_github(redirect, signing):
+    try:
+        if asyncio.run(github_ping(redirect, signing)):
+            ui.ok("Signed GitHub webhook reached the receiver")
+            return
+    except (ClientError, TimeoutError):
+        pass
+    ui.warn("GitHub reads are available, but the webhook check failed.")
+    if temporary(redirect):
+        ui.note(
+            "For an older tunnel, run ./ansi-coworker stop and repeat setup. Update both Linear URLs and the GitHub webhook URL."
+        )
+    else:
+        ui.note(
+            "Check POST /webhooks/github in your HTTPS proxy, then retry setup --github."
+        )
 
 
 def verify(target, redirect, *, active=False):

@@ -282,6 +282,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
                 ) as response:
                     self.assertEqual(response.status, 200)
         await expect("Two deliveries confirmed", timeout=130)
+        await expect("Connect GitHub now? [y/N] ", "n")
         self.assertEqual(await asyncio.wait_for(process.wait(), 10), 0)
         self.assertEqual(self.answers, ["thread", "thread"])
         await self.command("start")

@@ -187,6 +187,10 @@ or post a reply.
 
 ## Connect GitHub
 
+For an existing wizard installation, run
+[`./ansi-coworker setup --github`](setup.md#connect-github).
+The following instructions cover manual installations.
+
 Start with [the pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
 Install the official [GitHub MCP Server v2.3.0](https://github.com/github/github-mcp-server/releases/tag/v2.3.0)
 as `github-mcp-server` on the runtime host's `PATH`. Verify the downloaded

@@ -44,9 +44,11 @@ if that directory already exists.
    Reply to ansi in the same thread with the second prompt. The wizard
    checks that both answers reached Linear.
 
-**GitHub is optional.** After setup you can enable [repository reads](docs/linear.md#connect-github),
-[PR comments and reviews](docs/linear.md#watch-a-pull-request) or
-[draft PR publishing](docs/draft-pr.md) separately.
+5. **Connect GitHub (optional).** Give ansi read-only access to one repository.
+   Ask about the code from Linear or link a PR to follow your comments and reviews.
+   If you already connected Linear, run [`./ansi-coworker setup --github`](docs/setup.md#connect-github)
+   to jump straight to this step. [Draft PR publishing](docs/draft-pr.md) is a
+   separate Linux sample.
 
 To pause, press Ctrl-C. To resume, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
 Already running ansi-linear? [Upgrade your existing installation](docs/setup.md#upgrade-from-ansi-linear).

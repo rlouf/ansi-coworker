@@ -269,7 +269,13 @@ def run(args):
                 {"path": socket} if socket else {"host": "127.0.0.1", "port": args.port}
             )
             web.run_app(
-                application(root, db, config, linear_only=bool(socket)),
+                application(
+                    root,
+                    db,
+                    config,
+                    linear_only=bool(socket)
+                    and os.getenv("ANSI_LINEAR_GITHUB_WEBHOOK") != "1",
+                ),
                 **address,
                 access_log=None,
             )
