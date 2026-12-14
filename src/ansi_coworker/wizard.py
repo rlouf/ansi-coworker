@@ -63,6 +63,11 @@ def arguments(commands):
             group.add_argument("--only", choices=FIELDS, help="prompt for one setting")
         else:
             group.add_argument(
+                "--github",
+                action="store_true",
+                help="connect or change GitHub for an existing Linear installation",
+            )
+            group.add_argument(
                 "--prepare-only",
                 action="store_true",
                 help="prepare files for manual startup",
@@ -533,9 +538,18 @@ def run(args, checkout):
         and not args.prepare_only
         and sys.stdin.isatty()
     )
+    if guided and args.github:
+        from .github_setup import setup as connect_github
+
+        ui.banner("GitHub")
+        installation.paths()
+        installation.binaries()
+        with locked(installation):
+            connect_github(installation)
+        return
     ui.banner("Setup" if args.command == "setup" else "Settings")
     if guided:
-        ui.note("Connect one Linear team. Set up GitHub separately if you need it.")
+        ui.note("Connect one Linear team, then optionally add GitHub.")
         ui.note(
             "Ctrl-C pauses setup. Your answers are saved privately on this computer."
         )

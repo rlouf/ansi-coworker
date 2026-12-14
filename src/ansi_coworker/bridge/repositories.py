@@ -1,0 +1,300 @@
+"""Host Git operations. Only bare Git data and explicitly submitted blobs live here."""
+
+import base64
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from urllib.parse import urlencode
+from uuid import uuid4
+
+from ..github_app import api, check
+from . import github, state
+
+BLOCK = 192 * 1024
+MAX_EDIT = 24 * 1024 * 1024
+
+
+def git(root, *args, data=b"", token=None, output=subprocess.PIPE):
+    # No inherited credentials, shell, local/global filters, submodules or hooks.
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(root),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ALLOW_PROTOCOL": "https",
+        "GIT_AUTHOR_NAME": "ansi-coworker",
+        "GIT_AUTHOR_EMAIL": "ansi-coworker@users.noreply.github.com",
+        "GIT_COMMITTER_NAME": "ansi-coworker",
+        "GIT_COMMITTER_EMAIL": "ansi-coworker@users.noreply.github.com",
+    }
+    if token:
+        auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        env.update(
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraHeader",
+            GIT_CONFIG_VALUE_0="Authorization: Basic " + auth,
+        )
+    result = subprocess.run(
+        [
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "http.followRedirects=false",
+            *args,
+        ],
+        cwd=root,
+        env=env,
+        input=data,
+        stderr=subprocess.DEVNULL,
+        stdout=output,
+        timeout=120,
+        check=False,
+    )
+    check(
+        result.returncode == 0,
+        "Git failed. Check access, branch rules and the selected changes.",
+    )
+    return (result.stdout or b"").strip().decode()
+
+
+def remote(repo):
+    return f"https://github.com/{repo}.git"
+
+
+def identity(token, repo):
+    info = api(token, f"/repos/{repo}")
+    check(
+        info["full_name"].casefold() == repo.casefold()
+        and type(info["id"]) is int
+        and info["id"] > 0,
+        "The repository moved. Check the destination in GitHub.",
+    )
+    return info["id"], info["default_branch"]
+
+
+def clone(app, repo, path, offset):
+    """One immutable snapshot per request and repo, outside every guest mount."""
+    if not path.exists():
+        check(offset == 0, "Restart the checkout.")
+        token = app.token(repo)
+        repo_id, base = identity(token, repo)
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            stage = Path(tmp)
+            git(
+                stage,
+                "clone",
+                "--bare",
+                "--no-tags",
+                "--depth=1",
+                "--single-branch",
+                "--",
+                remote(repo),
+                "objects.git",
+                token=token,
+            )
+            bare = stage / "objects.git"
+            check(
+                git(bare, "symbolic-ref", "HEAD") == "refs/heads/" + base,
+                "The default branch changed. Retry the checkout.",
+            )
+            parent = git(bare, "rev-parse", "--verify", "HEAD^{commit}")
+            with (stage / "source").open("wb") as stream:
+                git(bare, "archive", "--format=tar.gz", parent, output=stream)
+            (stage / "metadata").write_text(json.dumps([repo_id, base, parent]))
+            stage.rename(path)
+    repo_id, base, parent = json.loads((path / "metadata").read_text())
+    with (path / "source").open("rb") as stream:
+        stream.seek(offset)
+        chunk = stream.read(BLOCK)
+        return {
+            "sha": parent,
+            "base": base,
+            "data": base64.b64encode(chunk).decode(),
+            "more": bool(stream.read(1)),
+        }
+
+
+def upload(path, offset, data):
+    chunk = base64.b64decode(data, validate=True)
+    check(
+        0 < len(chunk) <= 32768 and offset + len(chunk) <= MAX_EDIT,
+        "The selected files exceed the upload limit.",
+    )
+    with (path / "submission").open("wb" if offset == 0 else "r+b") as stream:
+        check(stream.seek(0, 2) == offset, "Restart the submission.")
+        stream.write(chunk)
+    return {"received": offset + len(chunk)}
+
+
+def commit(path, parent, digest, title, description):
+    raw = (path / "submission").read_bytes()
+    check(hashlib.sha256(raw).hexdigest() == digest, "Incomplete submission. Retry.")
+    changes = json.loads(raw)
+    check(isinstance(changes, list) and changes, "Select the files to publish.")
+    bare = path / "objects.git"
+    git(bare, "read-tree", parent)
+    index = bytearray()
+    for name, mode, content in changes:
+        check(
+            isinstance(name, str)
+            and name.isprintable()
+            and len(name) <= 4096
+            and "\\" not in name
+            and not any(
+                part.casefold() in ("", ".", "..", ".git") for part in name.split("/")
+            )
+            and not name.casefold().startswith(".github/workflows/")
+            and mode in ("100644", "100755", "0"),
+            "Only regular files outside .git and Actions workflows can be changed.",
+        )
+        oid = (
+            "0" * 40
+            if mode == "0"
+            else git(
+                bare,
+                "hash-object",
+                "-w",
+                "--stdin",
+                data=base64.b64decode(content, validate=True),
+            )
+        )
+        index.extend(f"{mode} {oid}\t{name}\0".encode())
+    git(bare, "update-index", "-z", "--index-info", data=index)
+    tree = git(bare, "write-tree")
+    check(tree != git(bare, "rev-parse", parent + "^{tree}"), "No changes to publish.")
+    return git(
+        bare,
+        "commit-tree",
+        tree,
+        "-p",
+        parent,
+        data=f"{title}\n\n{description}\n".encode(),
+    )
+
+
+def pull_request(token, repo, job, active):
+    """Recover a lost POST response without creating a second PR."""
+    owner = repo.split("/")[0]
+    branch = job["branch"]
+    endpoint = f"/repos/{repo}/pulls"
+    query = urlencode({"head": f"{owner}:{branch}", "state": "all"})
+    matches = api(token, endpoint + "?" + query)
+    check(isinstance(matches, list) and len(matches) <= 1, "Ambiguous pull request.")
+    if matches:
+        pr = matches[0]
+    else:
+        active()
+        pr = api(
+            token,
+            endpoint,
+            {
+                "title": job["title"],
+                "body": job["description"],
+                "head": branch,
+                "base": job["base"],
+                "draft": True,
+            },
+        )
+    check(
+        pr["head"]["sha"] == job["head"]
+        and pr["head"]["ref"] == branch
+        and pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == job["repo_id"]
+        and pr["base"]["ref"] == job["base"]
+        and pr["state"] == "open"
+        and pr["draft"] is True
+        and type(pr["number"]) is int
+        and pr["number"] > 0,
+        "The pull request changed. Inspect it in GitHub.",
+    )
+    return pr["number"]
+
+
+def publish(db, app, request, repo, path, args, active):
+    title, description = args["title"], args["description"]
+    check(
+        isinstance(title, str)
+        and title.isprintable()
+        and title.strip()
+        and len(title) <= 200
+        and isinstance(description, str)
+        and len(description) <= 8000,
+        "Check the PR title and description.",
+    )
+    job = db.execute(
+        "SELECT * FROM repo_changes WHERE request=?", (request,)
+    ).fetchone()
+    if job and job["number"]:
+        return {"url": github.draft_url(db, request)}
+    repo_id, base, parent = json.loads((path / "metadata").read_text())
+    if not job:
+        head = commit(path, parent, args["digest"], title, description)
+        branch = "ansi/" + uuid4().hex
+        # Freeze the exact bytes and destination before crossing the network.
+        db.execute(
+            "INSERT INTO repo_changes VALUES(?,?,?,?,?,?,?,?,NULL)",
+            (request, repo_id, base, parent, branch, head, title, description),
+        )
+        job = db.execute(
+            "SELECT * FROM repo_changes WHERE request=?", (request,)
+        ).fetchone()
+    active()
+    token = app.token(repo, write=True)
+    check(
+        identity(token, repo) == (job["repo_id"], job["base"]) == (repo_id, base)
+        and parent == job["parent"],
+        "The repository or branch changed. Start a fresh request.",
+    )
+    bare = path / "objects.git"
+    ref = "refs/heads/" + job["branch"]
+    existing = git(bare, "ls-remote", "--refs", remote(repo), ref, token=token)
+    if existing:
+        check(existing == f"{job['head']}\t{ref}", "The branch changed. Check GitHub.")
+    else:
+        active()
+        # The empty expected value enforces creation only, even if a ref races us.
+        git(
+            bare,
+            "push",
+            "--force-with-lease=" + ref + ":",
+            remote(repo),
+            f"{job['head']}:{ref}",
+            token=token,
+        )
+    number = pull_request(token, repo, job, active)
+    with state.transaction(db):
+        row = active()
+        db.execute(
+            "UPDATE repo_changes SET number=? WHERE request=?", (number, request)
+        )
+        if os.getenv("ANSI_GITHUB_FEEDBACK_USER", "0") != "0":
+            github.change_watch(db, repo, number, row["thread"], row["actor"], "watch")
+    return {"url": github.draft_url(db, request), "sha": job["head"]}
+
+
+def cleanup(root, db):
+    """Retain unfinished clones across restarts. Completed receipts live in SQLite."""
+    cache = root / "git"
+    if not cache.is_dir():
+        return
+    active = {
+        hashlib.sha256(row[0].encode()).hexdigest()
+        for row in db.execute(
+            "SELECT request FROM work_items WHERE finished=0 AND stopped=0 AND event IS NOT NULL"
+        )
+    }
+    for path in cache.iterdir():
+        if path.name not in active and re.fullmatch("[0-9a-f]{64}", path.name):
+            try:
+                with (path / "lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    shutil.rmtree(path)
+            except OSError:
+                continue

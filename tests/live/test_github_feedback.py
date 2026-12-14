@@ -105,6 +105,35 @@ class GitHubDeliveries:
 
 
 class FeedbackTest(GitHubDeliveries, Example):
+    async def test_app_matches_both_installation_and_qualified_watch(self):
+        await self.client.close()
+        self.config = replace(
+            self.config,
+            github=github.GitHub(
+                "sample/*", secrets.token_hex(), 71, installation="817"
+            ),
+        )
+        await self.start_receiver()
+        for thread, repo in (("first", "repo"), ("second", "other")):
+            await self.deliver(event(thread))
+            await self.activity("thought", thread)
+            await self.deliver(
+                reply(f"watch PR sample/{repo}#42", activity=thread, thread=thread)
+            )
+            self.assertIn("Watching", (await self.activity("response", thread))[0])
+        await self.post(data=dict(feedback(), installation={"id": 818}))
+        await self.post(data=dict(feedback(uid=77), installation={"id": 817}))
+        self.assertFalse(self.queued())
+        for repo in ("repo", "other"):
+            data = feedback()
+            data["installation"] = {"id": 817}
+            data["repository"]["full_name"] = "sample/" + repo
+            await self.post(data=data)
+        self.assertEqual(
+            {(r["thread"], r["watched_repo"]) for r in self.queued()},
+            {("first", "sample/repo"), ("second", "sample/other")},
+        )
+
     async def test_no_verified_owner_blocks_github_but_keeps_linear_online(self):
         await self.client.close()
         self.owner = None

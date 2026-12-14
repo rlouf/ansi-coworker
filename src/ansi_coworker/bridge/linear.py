@@ -26,6 +26,12 @@ IDENTITY = """query Installation($team: String!) {
     viewer { id organization { id } }
     team(id: $team) { id }
 }"""
+SOURCE = """query GitSource($thread: String!) {
+  agentSession(id: $thread) {
+    id creator { id } issue { id team { id } }
+    sourceComment { id body user { id } }
+  }
+}"""
 ACTIVITY = """mutation Send($input: AgentActivityCreateInput!) {
     agentActivityCreate(input: $input) { success agentActivity { id } }
 }"""
@@ -52,6 +58,7 @@ class Config:
     actors: frozenset[str]
     project_creators: frozenset[str] = frozenset()
     github: GitHub | None = None
+    git_installation: str = ""
 
     @classmethod
     def load(cls, env=None):
@@ -100,6 +107,7 @@ class Config:
             actors,
             creators,
             github,
+            env.get("GITHUB_APP_INSTALLATION_ID", ""),
         )
 
 

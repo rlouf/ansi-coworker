@@ -90,6 +90,15 @@ CREATE TABLE IF NOT EXISTS github_feedback (
     watch INTEGER REFERENCES github_watches ON DELETE SET NULL, metadata TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS feedback_by_watch ON github_feedback(watch);
+CREATE TABLE IF NOT EXISTS repo_grants (
+    request TEXT PRIMARY KEY REFERENCES inbox, installation TEXT NOT NULL,
+    repo TEXT NOT NULL COLLATE NOCASE
+);
+CREATE TABLE IF NOT EXISTS repo_changes (
+    request TEXT PRIMARY KEY REFERENCES repo_grants, repo_id INTEGER NOT NULL,
+    base TEXT NOT NULL, parent TEXT NOT NULL, branch TEXT NOT NULL UNIQUE,
+    head TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, number INTEGER
+);
 CREATE TABLE IF NOT EXISTS outbox (
     id TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
     kind TEXT NOT NULL, body TEXT NOT NULL, remote TEXT,
@@ -337,6 +346,11 @@ def retire(db, thread, *, actor=None, activity=None):
     body = (
         "I’ve stopped work in this thread. Pending replies and changes were canceled."
     )
+    if db.execute(
+        "SELECT 1 FROM repo_changes JOIN inbox USING(request) WHERE thread=? AND number IS NULL",
+        (thread,),
+    ).fetchone():
+        body += " A branch or draft PR may already have reached GitHub. Check before retrying."
     for (effect,) in db.execute(
         """SELECT DISTINCT effect FROM pending_writes JOIN outbox USING(id)
         JOIN inbox USING(request) WHERE thread=?""",

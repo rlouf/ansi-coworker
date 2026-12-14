@@ -6,7 +6,7 @@ import time
 from contextlib import closing
 from types import SimpleNamespace
 
-from . import managed, prerequisites, routing, ui, wizard
+from . import github_setup, managed, prerequisites, routing, ui, wizard
 from .bridge import linear, state
 from .host import require
 
@@ -66,7 +66,15 @@ def connect(services, config):
             f"Linear app …{identity['app'][-6:]} connected to team …{identity['team'][-6:]}"
         )
         github = "Configured" if config.github else "Off"
-        if config.github and routing.socket_path(target, config.redirect):
+        if connection := github_setup.load(target):
+            github = "Configured" if connection.signing else "Off"
+            if connection.signing:
+                ui.value(
+                    "GitHub webhook URL",
+                    config.redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
+                )
+                routing.check_github(config.redirect, connection.signing)
+        elif config.github and routing.socket_path(target, config.redirect):
             github = "Off · this tunnel only accepts Linear"
         ui.rows(
             [
@@ -214,6 +222,13 @@ def setup(target, args):
         raise
     ui.ok("Agent running")
     conversation(target)
+    if not target.github.exists() and not config.github:
+        ui.section("Optional   GitHub")
+        ui.note(
+            "Connect a GitHub App to work across repositories, or enable read-only access."
+        )
+        if wizard.confirm("Connect GitHub now?"):
+            github_setup.setup(target)
     ui.section("Your coworker is running")
     ui.rows(
         [("Check status", "./ansi-coworker status"), ("Stop", "./ansi-coworker stop")]
@@ -222,10 +237,4 @@ def setup(target, args):
         ui.warn(
             "Stopping this tunnel expires both Linear URLs. Repeat setup to renew them."
         )
-    ui.heading("Optional   GitHub")
-    ui.note("For repository reads and PR feedback, see docs/linear.md.")
-    if routing.socket_path(target, config.redirect):
-        ui.note(
-            "This tunnel only receives Linear events. PR webhooks need a separate HTTPS route."
-        )
-    ui.note("For draft PR publishing, see docs/draft-pr.md.")
+    ui.note("Manage GitHub later with ./ansi-coworker setup --github.")

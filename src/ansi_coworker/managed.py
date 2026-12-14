@@ -19,6 +19,8 @@ from pathlib import Path
 from . import funnel, host, mac_service, routing, ui, wizard
 from .bridge import health
 from .bridge.linear import Config
+from .github_setup import check_receiver
+from .github_setup import load as github_connection
 from .host import require, until
 from .install import private_file
 
@@ -204,6 +206,12 @@ class Services:
             )
             values, config = settings(target)
             env = local_env(target)
+            connection = github_connection(target)
+            if connection:
+                check_receiver(values)
+                env.update(connection.receiver())
+                if connection.signing:
+                    env["ANSI_LINEAR_GITHUB_WEBHOOK"] = "1"
             env.update(
                 {
                     k: v
@@ -245,11 +253,13 @@ class Services:
                 ui.busy(
                     "Starting the runtime and listener. The first VM boot can take a few minutes…"
                 )
+                connection = github_connection(target)
+                env = connection.runtime(target) if connection else target.runtime_env()
                 self.launch(
                     "runtime",
                     ["ansi", "runtime", "serve"],
-                    target.runtime_env(),
-                    target.workspace,
+                    env,
+                    Path(env["ANSI_LINEAR_WORKSPACE"]),
                 )
 
             def ready():
@@ -273,6 +283,10 @@ class Services:
 def status(target):
     services = Services(target)
     _, config = settings(target)
+    if connection := github_connection(target):
+        events = "owner feedback on" if connection.signing else "PR feedback off"
+        access = "clone and open drafts" if connection.app else "read only"
+        print(f"  GitHub   {connection.repo} ({access}, {events})")
     if funnel.check(target, config.redirect):
         print(f"  Tailscale Funnel   {config.redirect.removesuffix(wizard.CALLBACK)}")
     expired = routing.expired(services, config.redirect)

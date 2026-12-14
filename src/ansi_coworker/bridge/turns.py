@@ -83,6 +83,10 @@ def report(db, row, reason):
             "Once it’s fixed, reply in this thread to continue. Check any existing "
             "changes before repeating a request."
         )
+    from .github import draft_url
+
+    if url := draft_url(db, key):
+        message = f"I opened a draft PR at {url}. The final summary was interrupted."
     state.enqueue(db, key, "error", message)
     LOG.error("Turn ended without a reply (%s). Check ansi-coworker health.", reason)
 

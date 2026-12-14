@@ -11,7 +11,16 @@ from pathlib import Path
 
 from ansi import ProtocolError, Runtime
 
-from . import cancellation, checkpoints, projects, questions, state, turns
+from . import (
+    cancellation,
+    checkpoints,
+    github,
+    projects,
+    questions,
+    repositories,
+    state,
+    turns,
+)
 from .packing_list import patches
 
 logger = logging.getLogger(__name__)
@@ -40,6 +49,7 @@ SELECT i.*, org, team, EXISTS (
 FROM work_items i JOIN installation
 WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
 AND i.mode IN ('advice','delegate','github','worker','result')
+AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request=i.request AND o.kind='git.source' AND o.remote IS NULL)
 AND NOT EXISTS (SELECT 1 FROM blocked_threads b WHERE b.thread=i.thread)
 -- Serialize revisions behind their correlated result, even during a restart.
 AND (i.mode IN ('worker','result') OR (
@@ -107,6 +117,12 @@ async def publish(db, runtime, row):
             payload["sample_patch"] = phase
         if repo := os.getenv("ANSI_LINEAR_GITHUB_REPO"):
             payload["github_repo"] = repo
+            if repo.endswith("/*"):
+                grant = db.execute(
+                    "SELECT repo FROM repo_grants WHERE request=?", (row["request"],)
+                ).fetchone()
+                if grant:
+                    payload["pr_target"] = grant["repo"]
         if row["activity"]:
             payload["activity_id"] = row["activity"]
             if row["mode"] == "delegate":
@@ -252,6 +268,8 @@ def collect(db, event):
         ):
             return False
         outcome = data.get("outcome")
+        if (url := github.draft_url(db, request)) and url not in data["body"]:
+            data["body"] = f"Draft PR {url}\n\n" + data["body"][:7700]
         if row["mode"] == "delegate" and outcome == "question":
             if not db.execute(
                 "SELECT 1 FROM questions WHERE request=?", (request,)
@@ -331,6 +349,7 @@ async def bridge(root, db, runtime, sock):
         async with lock:
             await patches.schedule(db, root, group, tests)
             await cancellation.drain(db, runtime, root)
+            repositories.cleanup(root, db)
             while row := db.execute(NEXT).fetchone():
                 # Only request a transition when this turn is runnable. The
                 # receiver verifies delegation and holds the app credentials.

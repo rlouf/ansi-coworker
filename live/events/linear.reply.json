@@ -69,6 +69,7 @@
         "delegate"
       ]
     },
+    "pr_target": {"type": "string", "minLength": 1},
     "github_repo": {
       "type": "string",
       "minLength": 1

@@ -19,6 +19,7 @@ sys.path[:0] = [str(HERE), str(ROOT / "src")]
 RESTART = "test_restart_releases_worker_and_later_followup_still_routes"
 RUNTIME = [
     "test_runtime.RuntimeTest",
+    "test_repositories.GitMounted",
     "test_clarification.Clarifications",
     "test_workflow.WorkflowTests",
     "test_work_log.Milestones",
@@ -100,7 +101,10 @@ def run(profile):
         names = {
             "walkthrough": ["walkthrough.PackingList"],
             "runtime": RUNTIME,
-            "vm": [f"vm.Guest.{RESTART}"],
+            "vm": [
+                f"vm.Guest.{RESTART}",
+                "vm.GitGuest.test_real_guest_checkout_and_draft",
+            ],
             "drafts": ["test_drafts.Drafts"],
         }
         suite = unittest.defaultTestLoader.loadTestsFromNames(names[profile])

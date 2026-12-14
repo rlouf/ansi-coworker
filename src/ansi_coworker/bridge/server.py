@@ -1,6 +1,7 @@
 """Loopback HTTP receiver and durable agent activity writer."""
 
 import asyncio
+import json
 import logging
 import os
 import random
@@ -12,7 +13,7 @@ from dataclasses import replace
 from aiohttp import ClientSession, ClientTimeout, web
 
 from . import checkpoints, github, projects, state, workflow
-from .linear import Config, Failure, Linear, Uncertain, authorize
+from .linear import SOURCE, Config, Failure, Linear, Uncertain, authorize
 from .packing_list import drafts, patches
 from .webhooks import accept, identifier, signed_json, verify
 
@@ -30,9 +31,48 @@ ORDER BY q.due>?1, CASE WHEN q.due<=?1 THEN q.kind!='thought' END, q.due, q.posi
 """
 
 
+async def git_source(linear, row):
+    """Only grant a draft for the session creator's actual source comment."""
+    db = linear.db
+    install, source = json.loads(row["body"])
+    text = None
+    try:
+        if install == linear.config.git_installation:
+            data = await linear.graphql(
+                await linear.access(), SOURCE, thread=row["thread"]
+            )
+            session = data["agentSession"]
+            comment = session["sourceComment"]
+            actor = db.execute(
+                "SELECT actor FROM inbox WHERE request=?", (row["request"],)
+            ).fetchone()[0]
+            if (
+                session["id"] == row["thread"]
+                and session["issue"]["id"] == row["issue"]
+                and session["issue"]["team"]["id"] == linear.config.team
+                and comment["id"] == source
+                and comment["user"]["id"] == session["creator"]["id"] == actor
+            ):
+                text = comment["body"]
+    except (Failure, KeyError, TypeError):
+        # A direct reply can still authorize a draft when a lookup fails.
+        pass
+    with state.transaction(db):
+        if db.execute(
+            "SELECT 1 FROM delivery_queue WHERE id=?", (row["id"],)
+        ).fetchone():
+            github.grant(db, row["request"], install, text)
+            db.execute(
+                "UPDATE outbox SET remote='checked',sent=? WHERE id=?",
+                (time.time(), row["id"]),
+            )
+
+
 async def deliver(linear, row):
     db = linear.db
-    if row["kind"].startswith("board."):
+    if row["kind"] == "git.source":
+        await git_source(linear, row)
+    elif row["kind"].startswith("board."):
         await workflow.dispatch(linear, row)
     elif row["kind"] == "work_log":
         await checkpoints.dispatch(linear, row)
@@ -269,7 +309,13 @@ def run(args):
                 {"path": socket} if socket else {"host": "127.0.0.1", "port": args.port}
             )
             web.run_app(
-                application(root, db, config, linear_only=bool(socket)),
+                application(
+                    root,
+                    db,
+                    config,
+                    linear_only=bool(socket)
+                    and os.getenv("ANSI_LINEAR_GITHUB_WEBHOOK") != "1",
+                ),
                 **address,
                 access_log=None,
             )

@@ -187,6 +187,11 @@ or post a reply.
 
 ## Connect GitHub
 
+For an existing wizard installation, run
+[`./ansi-coworker setup --github`](setup.md#connect-github). Select **GitHub
+App** to clone, edit and open drafts across installed repositories.
+The following instructions cover manual read-only installations.
+
 Start with [the pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
 Install the official [GitHub MCP Server v2.3.0](https://github.com/github/github-mcp-server/releases/tag/v2.3.0)
 as `github-mcp-server` on the runtime host's `PATH`. Verify the downloaded
@@ -246,15 +251,17 @@ PR's changed files.
 ## Watch a pull request
 
 After [starting a Linear thread](#ask-and-follow-up), reply with the exact
-text `watch PR #42`, replacing 42 with the PR number. Once ansi confirms
+text `watch PR owner/repo#42`, using your repository and PR number.
+The single-repository connection also accepts `watch PR #42`. Once ansi confirms
 the watch, the connected GitHub user's new comments, inline comments and
 submitted reviews wake the same issue session automatically. No GitHub
 mention is needed. The agent summarizes the feedback in that thread with a
-link to GitHub. Reply `unwatch PR #42` there to stop. The commands work
+link to GitHub. Reply `unwatch PR owner/repo#42` there to stop. The commands work
 on follow-ups from allowed Linear users. A link in the issue description,
 a model response or text on GitHub cannot subscribe a thread.
-With owner feedback enabled, a [draft created by this installation](draft-pr.md)
-automatically links to its originating thread.
+With owner feedback enabled, drafts opened through the GitHub App
+automatically link to their originating threads. The [Linux packing-list
+example](draft-pr.md) also supports automatic linking.
 
 ### Configure the optional webhook
 
