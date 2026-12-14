@@ -7,31 +7,41 @@ over a task, open **Assignee** and pick **ansi** as the delegate. You stay
 the assignee. If ansi asks a question, reply in that thread when you're
 ready, even after a restart. You decide when to close the issue.
 
-On a dedicated x86-64 Ubuntu 24.04 host with KVM, Git and Python 3, run
-this in a private terminal as a regular user.
+## Interactive setup
+
+Run this in a private terminal as a regular user on a dedicated x86-64
+Ubuntu 24.04 host with KVM, curl, Git and Python 3. Have your model API
+key and Linear workspace admin access ready.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-linear/main/install.sh | sh
 ```
 
-The [installer](install.sh) clones `main` into `~/ansi-linear` and opens
-the setup wizard. It leaves existing directories alone. To choose another
-location or review the code first, run these commands instead.
+The [installer](install.sh) clones the repository into `~/ansi-linear`
+and starts the [wizard](docs/setup.md) in the same terminal. It stops
+if that directory already exists.
 
-```sh
-git clone https://github.com/rlouf/ansi-linear.git
-cd ansi-linear
-./ansi-linear setup
-```
+1. **Check the host and choose a model.** The wizard checks KVM and asks
+   before installing missing tools. Keep your existing ansi model or
+   configure OpenAI or Anthropic. The optional model check may incur a charge.
+2. **Choose how Linear reaches ansi.** Use a temporary Cloudflare tunnel
+   for testing without a domain, or supply your own HTTPS hostname.
+3. **Connect Linear.** Create a [Linear agent app](docs/setup.md#connect-linear)
+   and copy the redirect and webhook URLs from the terminal into its settings.
+   Choose a team and who can use ansi. Review the settings, approve background
+   startup and open the authorization link in a browser on any computer.
+4. **Try a conversation.** If you opt in, the wizard gives you a question
+   to ask **@ansi** in a test issue and a follow-up to post in the same
+   thread. It checks that both replies reached Linear.
 
-Bring a model API key and Linear workspace admin access. The
-[wizard](docs/setup.md) offers a temporary Cloudflare tunnel for testing
-or your existing HTTPS hostname. It guides app registration, starts the
-agent and checks your first conversation. See [the offline demo](#try-it-offline)
-for a walkthrough without accounts or KVM.
+To pause, press Ctrl-C. To resume, run `cd ~/ansi-linear && ./ansi-linear setup`.
+You can also [try the offline demo](#try-it-offline) without accounts or KVM.
 
-Here’s a shortened conversation from the local packing-list example.
-Names, links and IDs are omitted.
+## Example conversation
+
+By default, ansi answers questions about the included packing-list CLI.
+The second half of this example uses the optional
+[tested patch workflow](docs/linear.md#deliver-a-tested-patch).
 
 > **You** · @ansi What does packlist print with no arguments?
 >
@@ -70,20 +80,28 @@ issues. Only the receiver writes to Linear.
 | --- | --- | --- |
 | [Replay the conversation](#try-it-offline) | Git, Make, Python 3.11+ | Scripted events and replies. No accounts, network after cloning or API fees. |
 | [Run real ansi locally](#verify-a-change-locally) | Linux, uv, ansi v0.10.0, Git and Bubblewrap | A real restart, tests and a reviewable diff with a scripted model and local APIs. No keys or provider charges. |
-| [Connect a Linear test team](#set-up-the-host) | Linear admin access, a model and a persistent Linux host with KVM | Real replies and optional private patches. Budget for hosting, model usage and your Linear plan. No GitHub integration required. |
+| [Connect a Linear test team](#interactive-setup) | Linear admin access, a model and a persistent Linux host with KVM | Real replies and optional private patches. Budget for hosting, model usage and your Linear plan. No GitHub integration required. |
 | [Publish a draft PR](docs/draft-pr.md) | The connected installation, a disposable GitHub repository, publishing credential and signed check webhook | Creates branches and draft PRs. GitHub Actions minutes and storage may cost extra. Merging stays with you. |
 
-## Set up the host
+## Manage the agent
 
-After a curl install, run `cd ~/ansi-linear` first.
-Run `./ansi-linear setup` again to resume. Use `./ansi-linear status`
-to check the receiver and listener, `./ansi-linear configure` to edit
-one setting and `./ansi-linear stop` to stop the processes the wizard
-started. Stopping a temporary tunnel expires its URL. See the
-[setup guide](docs/setup.md) for restart instructions, unattended TOML
-configuration and the [systemd deployment](docs/deployment.md) for reboot recovery.
+Run these commands from `~/ansi-linear` as the user who ran setup.
+
+| Command | What it does |
+| --- | --- |
+| `./ansi-linear status` | Check the receiver, listener and recent activity. |
+| `./ansi-linear configure` | Change a setting, such as who can ask ansi to work. |
+| `./ansi-linear stop` | Stop the agent and any temporary tunnel. |
+| `./ansi-linear start` | Restart the agent if its public URL is still valid. |
+
+Stopping a temporary tunnel expires its URL. Run `./ansi-linear setup`
+to get a new one and update both URLs in Linear. See the
+[setup guide](docs/setup.md) for unattended configuration and the
+[systemd deployment](docs/deployment.md) for automatic startup after a reboot.
 
 ## Try it offline
+
+For the offline demo, skip the installer and use a local checkout.
 
 ```sh
 git clone https://github.com/rlouf/ansi-linear.git
