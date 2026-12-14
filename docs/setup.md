@@ -96,11 +96,11 @@ Run commands from the same checkout as the same user.
 
 | Command | Effect |
 | --- | --- |
-| `./ansi-linear status` | Inspect local process ownership, access, listener health and the latest request and reply times. |
+| `./ansi-linear status` | Inspect local processes, access, listener health and recent activity. A missing or mismatched temporary tunnel returns a failing exit code. |
 | `./ansi-linear doctor` | Probe the model, public routes and local health. The model check can incur a charge. |
 | `./ansi-linear stop` | Stop only the tunnel, receiver and runtime launched by this installation. Keep credentials, authorization, workspace and journal. |
 | `./ansi-linear start` | Start an authorized installation with a valid endpoint. Repeated starts reuse the processes. |
-| `./ansi-linear setup` | Resume setup or reconnect after a tunnel expires. Update **both** URLs in Linear when the hostname changes. |
+| `./ansi-linear setup` | Resume setup. If the tunnel expires with services still running, run `./ansi-linear stop` first. Update **both** URLs in Linear when the hostname changes. |
 | `./ansi-linear configure` | Edit one setting. For example, use `./ansi-linear configure --only actor_ids` to replace the entire list of permitted people. Enter keeps the old value. Stop and restart to apply changes. |
 
 The background processes are independent of the terminal. Reboot or

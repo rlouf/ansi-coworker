@@ -14,10 +14,10 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from . import host, wizard
+from . import host, routing, wizard
 from .bridge import health
 from .bridge.linear import Config
-from .host import require
+from .host import require, until
 from .install import private_file
 
 ROLES = ("tunnel", "receiver", "runtime")
@@ -53,16 +53,6 @@ def authorized(db):
     return bool(
         db.execute("SELECT 1 FROM installation WHERE access IS NOT NULL").fetchone()
     )
-
-
-def until(test, seconds, message):
-    deadline = time.monotonic() + seconds
-    while True:
-        result = test()
-        if result:
-            return result
-        require(time.monotonic() < deadline, message)
-        time.sleep(0.25)
 
 
 class Services:
@@ -244,6 +234,8 @@ class Services:
 
 def status(target):
     services = Services(target)
+    _, config = settings(target)
+    expired = routing.expired(services, config.redirect)
     for role in ROLES:
         if role != "tunnel" or services.record(role).exists():
             print(f"  {role}   {'running' if services.running(role) else 'stopped'}")
@@ -270,7 +262,8 @@ def status(target):
             )
     if info["alerts"]:
         print("  " + ", ".join(info["alerts"]))
-        print("  Run ./ansi-linear setup to reconnect.")
+    if expired or info["alerts"]:
+        print(routing.RENEW if expired else "  Run ./ansi-linear setup to reconnect.")
         raise SystemExit(1)
 
 
@@ -285,21 +278,15 @@ def run(command, target):
                 services.stop(role)
             print("  Credentials, workspace and journal retained.")
             return
-        from . import routing
-
         _, config = settings(target)
-        quick = routing.temporary(config.redirect)
-        require(
-            not quick or routing.current(services) == config.redirect,
-            "The temporary URL has expired. Use ./ansi-linear setup to renew it.",
-        )
+        require(not routing.expired(services, config.redirect), routing.RENEW)
         require(target.check(), "Fix the host checks above, then retry.")
         if command == "doctor":
             host.model(True, target.ansi)
             routing.verify(target, config.redirect, active=True)
             return status(target)
         try:
-            services.receiver(tunnel=quick)
+            services.receiver(tunnel=routing.temporary(config.redirect))
             services.runtime()
         except BaseException:
             services.rollback()

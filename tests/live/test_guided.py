@@ -201,6 +201,35 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             self.services.stop("runtime")
             send.assert_not_called()
 
+    def test_status_checks_the_configured_tunnel_even_without_a_record(self):
+        values = {
+            wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)
+        }
+        with (
+            closing(state.connect(self.target.state)),
+            patch.object(
+                managed.health,
+                "snapshot",
+                return_value={
+                    "access": "enabled",
+                    "listener": {"status": "connected"},
+                    "alerts": [],
+                },
+            ),
+        ):
+            wizard.save(self.target.receiver, wizard.render("", values))
+            managed.status(self.target)  # Permanent ingress needs no tunnel.
+            values["LINEAR_REDIRECT_URI"] = QUICK
+            wizard.save(self.target.receiver, wizard.render("", values))
+            for current in (None, QUICK.replace("new", "old")):
+                with patch.object(routing, "current", return_value=current):
+                    with self.assertRaises(SystemExit) as result:
+                        managed.status(self.target)
+                    self.assertEqual(result.exception.code, 1)
+                    self.assertIn(routing.RENEW, self.output.getvalue())
+            with patch.object(routing, "current", return_value=QUICK):
+                managed.status(self.target)
+
     def test_private_socket_receiver_starts_once_and_stops_cleanly(self):
         settings = {
             wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)

@@ -14,9 +14,12 @@ from http.client import HTTPConnection, HTTPException
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 from . import bootstrap, wizard
-from .host import require
-from .managed import until
+from .host import require, until
 
+RENEW = (
+    "The temporary tunnel has expired. Run ./ansi-linear stop, then "
+    "./ansi-linear setup and update both URLs in Linear."
+)
 WEBHOOK = "/webhooks/linear"
 CALLBACK = wizard.CALLBACK
 DOMAIN = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
@@ -30,6 +33,10 @@ def current(services):
     if services.running("tunnel"):
         return json.loads(services.record("tunnel").read_text()).get("redirect")
     return None
+
+
+def expired(services, redirect):
+    return temporary(redirect) and current(services) != redirect
 
 
 def tunnel(services):
@@ -214,12 +221,12 @@ def verify(target, redirect, *, active=False):
 def choose(services, previous):
     active = services.running("receiver")
     redirect = previous
-    if not previous or (temporary(previous) and current(services) != previous):
+    if not previous or expired(services, previous):
         if previous:
             print(
                 "  The temporary URL expired. Update BOTH URLs in your Linear app after this step."
             )
-            require(not active, "Run ./ansi-linear stop before renewing the tunnel.")
+            require(not active, RENEW)
         print(
             "\n  1  Temporary Cloudflare Quick Tunnel for testing, no domain required"
         )

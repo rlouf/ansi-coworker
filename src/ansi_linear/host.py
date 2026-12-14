@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from contextlib import closing
 
 from .bootstrap import ANSI_VERSION
@@ -14,6 +15,16 @@ from .bootstrap import ANSI_VERSION
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def until(test, seconds, message):
+    deadline = time.monotonic() + seconds
+    while True:
+        result = test()
+        if result:
+            return result
+        require(time.monotonic() < deadline, message)
+        time.sleep(0.25)
 
 
 def command(*args, error, raw=False, allow_failure=False, **options):
