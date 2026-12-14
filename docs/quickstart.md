@@ -16,6 +16,12 @@ util-linux and Bubblewrap with `--disable-userns` and working unprivileged
 user namespaces. The [sandbox](../src/ansi_linear/bridge/packing.py) refuses
 to run proposed code directly on the host.
 
+On Ubuntu 24.04, AppArmor can prevent Bubblewrap from setting up its
+private network namespace. If the sandbox probe fails, ask the host
+administrator to review Ubuntu's `bwrap-userns-restrict` profile in
+`apparmor-profiles`. The [hosted test](../.github/workflows/regression.yml)
+loads it on a disposable runner. Keep system-wide restrictions enabled.
+
 Install the matching CLI, runtime and guest together. Use a fresh directory.
 Stop if the SHA-256 check fails.
 

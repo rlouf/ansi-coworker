@@ -47,7 +47,12 @@ jobs:
         run: |
           set -o pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends bubblewrap util-linux
+          sudo apt-get install -y --no-install-recommends bubblewrap util-linux apparmor-profiles
+          # Ubuntu's packaged profile lets Bubblewrap set up a namespace while
+          # denying capabilities to the sandboxed child. Keep host restrictions on.
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1 ]; then
+            sudo apparmor_parser --add /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          fi
           make check-docs
           make demo
           make test
