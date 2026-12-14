@@ -128,17 +128,16 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         self.env.setdefault("UV_CACHE_DIR", str(Path.home() / ".cache/uv"))
 
         # Keep production URLs fixed. Redirect only this disposable checkout.
-        def substitute(module, old, new):
-            file = self.checkout / "src/ansi_linear" / module
+        def substitute(file, old, new):
             content = file.read_text()
             self.assertEqual(content.count(old), 1)
             file.write_text(content.replace(old, new))
 
         local = str(api.make_url("/")).rstrip("/")
-        substitute("bridge/linear.py", "https://api.linear.app", local)
-        substitute("prerequisites.py", "https://api.openai.com", local)
+        source = self.checkout / "src/ansi_linear"
+        substitute(source / "bridge/linear.py", "https://api.linear.app", local)
         substitute(
-            "routing.py",
+            source / "routing.py",
             "http, redirect.removesuffix(CALLBACK),",
             f'http, "{public._base_url.origin()}",',
         )
@@ -182,12 +181,17 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
                 await process.stdin.drain()
             return output
 
+        await expect("Provider [1/2] > ", "2")
+        await expect("Model ID [gpt-4.1] > ", "scripted")
+        await expect("OPENAI_API_KEY (hidden) > ", self.model)
+        await expect("private host profile? [y/N] ", "y")
+        # ansi init supplies the endpoint. Redirect its generated profile
+        # while the wizard is parked at the explicit model probe prompt.
+        await expect("billable request? [y/N] ")
+        substitute(home / ".ansi/models.toml", "https://api.openai.com", local)
+        process.stdin.write(b"y\n")
+
         for prompt, answer in (
-            ("Provider [1/2] > ", "2"),
-            ("Model ID [gpt-4.1] > ", "scripted"),
-            ("OPENAI_API_KEY (hidden) > ", self.model),
-            ("private host profile? [y/N] ", "y"),
-            ("billable request? [y/N] ", "y"),
             ("Public endpoint [1/2] > ", "2"),
             ("Public HTTPS origin > ", "https://ansi.example.org"),
             ("HTTPS are ready > ", ""),
