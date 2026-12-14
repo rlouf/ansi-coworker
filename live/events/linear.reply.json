@@ -34,6 +34,19 @@
       "type": "string",
       "minLength": 1
     },
+    "prior": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "from": {"enum": ["human", "ansi"]},
+          "body": {"type": "string"}
+        },
+        "required": ["from", "body"],
+        "additionalProperties": false
+      }
+    },
+    "prior_incomplete": {"type": "boolean"},
     "mode": {
       "enum": [
         "advice",

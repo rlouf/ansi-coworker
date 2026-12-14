@@ -202,7 +202,10 @@ def changes(board, issue, action):
         return None
     if action == "board.needs_input" and label and label not in issue["labelIds"]:
         patch["addedLabelIds"] = [label]
-    elif action == "board.ready" and board["owned_label"] in issue["labelIds"]:
+    elif (
+        action in ("board.ready", "board.resumed")
+        and board["owned_label"] in issue["labelIds"]
+    ):
         patch["removedLabelIds"] = [board["owned_label"]]
     return patch
 
@@ -266,7 +269,9 @@ async def execute(linear, job):
             or (update.get("issue") or {}).get("id") != row["issue"]
         ):
             raise Failure()
-    if "addedLabelIds" in patch or (action == "board.ready" and row["owned_label"]):
+    if "addedLabelIds" in patch or (
+        action in ("board.ready", "board.resumed") and row["owned_label"]
+    ):
         owned = row["needs_input"] if "addedLabelIds" in patch else None
         linear.db.execute(
             "UPDATE delegations SET owned_label=? WHERE generation=?", (owned, grant)

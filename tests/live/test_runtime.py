@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import runpy
 import signal
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +24,7 @@ from fixture import (
 from ansi_linear.bridge.listener import NEXT
 
 WORKSPACE = Path(__file__).resolve().parents[2] / "live"
+TURN = runpy.run_path(str(WORKSPACE / "skills/answer/bin/linear-turn"))
 
 
 class RuntimeExample(Example):
@@ -33,9 +35,10 @@ class RuntimeExample(Example):
             text = "ready"
         else:
             trigger = json.loads(content[content.index('{"id":') :])
-            if trigger["payload"]["agent_session_id"] == "plugins":
+            payload = TURN["messages"](trigger)[0]
+            if payload["agent_session_id"] == "plugins":
                 self.mounted = json.dumps(data["messages"])
-            self.turns.append(trigger["payload"]["request_id"])
+            self.turns.append(payload["request_id"])
             answer = await self.answer(trigger)
             text = json.dumps(answer)
         chunk = {
@@ -76,6 +79,35 @@ class RuntimeExample(Example):
             self.assertTrue(payload["can_propose_project"])
             answer["project"] = PROJECT
         return answer
+
+    async def stage_wait(self, trigger, **overrides):
+        """Use the skill's filter and ansi's real wait action without booting a VM."""
+        from ansi import Runtime
+
+        status = json.loads(await self.ansi("runtime", "status", "--json"))
+        async with Runtime.connect("unix://" + status["socket"]) as runtime:
+            ns = runtime.namespace
+            for actor in await ns.list(""):
+                if not actor.startswith("p-"):
+                    continue
+                current = json.loads(await ns.read(f"{actor}/events/trigger.json"))
+                if current.get("id") != trigger["id"]:
+                    continue
+                self.assertEqual(
+                    await ns.read(f"{actor}/bin/linear-turn"),
+                    (WORKSPACE / "skills/answer/bin/linear-turn").read_bytes(),
+                )
+                arm = TURN["wait_for"](TURN["messages"](current)[0])
+                arm[0]["where"].update(overrides)
+                result = json.loads(
+                    await ns.call(
+                        f"{actor}/.actions/events/wait/call", {"input": {"all": arm}}
+                    )
+                )
+                self.assertTrue(result["ok"], result)
+                self.assertTrue(result["result"]["staged"])
+                return
+        self.fail("No mounted actor for this input")
 
     async def asyncSetUp(self):
         await super().asyncSetUp()

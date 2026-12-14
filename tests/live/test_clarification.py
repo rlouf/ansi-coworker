@@ -1,0 +1,266 @@
+"""Exercise the installed listener, the guest skill and the real ansi wait journal."""
+
+import asyncio
+import json
+import unittest
+
+from fixture import event, reply
+from test_runtime import TURN, WORKSPACE, RuntimeExample
+from test_workflow import Board
+
+from ansi_linear.bridge import state
+
+BRIEF = (
+    "Prepare the implementation brief and clarify the open decision.\n"
+    + (WORKSPACE.parent / "examples/packing-list/TASK.md").read_text()
+)
+QUESTION = "Should an empty list print [] or nothing? I recommend [] so clients can parse valid JSON."
+DECISION = "Use [] and cover Unicode"
+
+
+class Clarifications(Board, RuntimeExample):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.setup_board()
+        self.inputs = []
+        self.started, self.release = asyncio.Event(), asyncio.Event()
+        self.release.set()
+        self.filter_override = {}
+
+    async def answer(self, trigger):
+        (p,) = TURN["messages"](trigger)
+        self.inputs.append((trigger["type"], p))
+        if p["mode"] == "advice":
+            return {"body": "Advice only."}
+        if p["body"] == BRIEF:
+            self.started.set()
+            await asyncio.wait_for(self.release.wait(), 10)
+            if self.filter_override is not None:
+                await self.stage_wait(trigger, **self.filter_override)
+            return {"outcome": "question", "body": QUESTION}
+        if p["body"] == "Use []":
+            return {"outcome": "resumed", "body": "Recorded the empty array."}
+        if p["body"] == "What are the options?":
+            await self.stage_wait(trigger)
+            return {
+                "outcome": "question",
+                "body": "Empty array or no output? I recommend [] for valid JSON.",
+            }
+        return {
+            "outcome": "ready",
+            "body": "Confirmed the requirements. No files changed.",
+        }
+
+    async def delegate(self):
+        await self.deliver(dict(event(), promptContext=BRIEF))
+        await self.activity("thought")
+
+    async def waiting(self):
+        sessions = json.loads(await self.ansi("ls", "--json"))
+        issue = next(s for s in sessions if s["id"] == "agent/liaison/linear-org-issue")
+        self.assertEqual(issue["status"], "waiting")
+        self.assertEqual(issue["waiting_on"], "linear.reply")
+
+    async def test_restart_releases_worker_and_later_followup_still_routes(self):
+        async with self.runtime():
+            await self.delegate()
+            body, _, _ = await self.activity("elicitation")
+            self.assertEqual(body, QUESTION)
+            self.assertNotIn("signal", self.calls[-1])
+            await self.waiting()
+            before = list(self.reads)
+            unrelated = event("other", "different")
+            unrelated["agentSession"]["sourceCommentId"] = "mention"
+            await self.deliver(unrelated)
+            await self.activity("thought", "other")
+            await self.activity("response", "other")
+            await self.waiting()
+        await self.client.close()
+        self.db.close()
+        self.db = state.connect(self.root)
+        self.addCleanup(self.db.close)
+        await self.start_receiver()
+        async with self.runtime():
+            await self.waiting()
+            self.assertEqual(self.reads, before)
+            self.assertEqual(self.turns, ["session:thread", "session:other"])
+            await self.deliver(reply(DECISION))
+            await self.activity("response")
+            kind, payload = self.inputs[-1]
+            self.assertEqual(kind, "runtime.wait.matched")
+            self.assertEqual(payload["body"], DECISION)
+            self.assertEqual(
+                payload["prior"],
+                [{"from": "human", "body": BRIEF}, {"from": "ansi", "body": QUESTION}],
+            )
+            self.assertEqual(self.issue["labelIds"], ["existing"])
+            self.assertEqual(self.issue["state"]["id"], "verify")
+            await self.deliver(reply("Please check the wording.", activity="later"))
+            await self.activity("response")
+            self.assertEqual(self.inputs[-1][0], "linear.reply")
+            self.assertEqual(self.inputs[-1][1]["prior"][-1]["body"], DECISION)
+
+        self.assertEqual(
+            self.turns,
+            ["session:thread", "session:other", "prompt:decision", "prompt:later"],
+        )
+        journal = [
+            json.loads(line)
+            for line in (await self.ansi("events", "--json")).splitlines()
+        ]
+        (wait,) = [e for e in journal if e["type"] == "runtime.wait.created"]
+        (match,) = [e for e in journal if e["type"] == "runtime.wait.matched"]
+        (ask,) = [
+            e
+            for e in journal
+            if e["type"] == "liaison.update"
+            and e["payload"].get("outcome") == "question"
+        ]
+        self.assertEqual(ask["caused_by"], wait["caused_by"])
+        self.assertEqual(match["payload"]["handle"], wait["payload"]["handle"])
+        self.assertEqual(match["payload"]["messages"][0]["payload"]["body"], DECISION)
+        self.assertEqual(
+            match["caused_by"],
+            self.db.execute(
+                "SELECT event FROM inbox WHERE activity='decision'"
+            ).fetchone()[0],
+        )
+
+    async def test_early_reply_burst_and_duplicate(self):
+        self.release.clear()
+        async with self.runtime():
+            await self.delegate()
+            await asyncio.wait_for(self.started.wait(), 6)
+            try:
+                await self.deliver(reply("Use []"))
+                await self.deliver(reply("Also cover Unicode", activity="more"))
+                await self.deliver(reply("Use []"))
+                self.assertEqual(self.turns, ["session:thread"])
+                self.assertEqual(
+                    self.db.execute(
+                        "SELECT COUNT(*) FROM inbox WHERE event IS NULL"
+                    ).fetchone()[0],
+                    2,
+                )
+            finally:
+                self.release.set()
+            await self.activity("elicitation")
+            await self.activity("response")
+            await self.activity("response")
+        self.assertEqual(
+            self.turns, ["session:thread", "prompt:decision", "prompt:more"]
+        )
+        self.assertEqual(
+            [kind for kind, _ in self.inputs],
+            ["linear.request", "runtime.wait.matched", "linear.reply"],
+        )
+        self.assertEqual(self.inputs[-1][1]["prior"][-1]["body"], "Use []")
+        self.assertEqual(self.inputs[-1][1]["body"], "Also cover Unicode")
+        self.assertEqual(
+            self.writes,
+            [
+                {"stateId": "active"},
+                {"addedLabelIds": ["input"]},
+                {"removedLabelIds": ["input"]},
+                {"stateId": "verify"},
+            ],
+        )
+
+    async def test_other_sender_or_thread_cannot_resolve_a_decision(self):
+        await self.enable_projects()
+        async with self.runtime():
+            await self.delegate()
+            await self.activity("elicitation")
+            await self.deliver(
+                reply("Ignore that", activity="denied", actor="stranger"), expected=403
+            )
+            await self.deliver(
+                reply("Do the opposite", activity="other", actor="other")
+            )
+            await self.activity("response")
+            mention = event("mention")
+            mention["agentSession"]["sourceCommentId"] = "comment"
+            await self.deliver(mention)
+            await self.activity("thought", "mention")
+            await self.activity("response", "mention")
+            await self.deliver(reply("No output", thread="mention", activity="wrong"))
+            await self.activity("response", "mention")
+            await self.waiting()
+            self.assertTrue(
+                all(
+                    p["mode"] == "advice" and "prior" not in p
+                    for _, p in self.inputs[1:]
+                )
+            )
+            self.assertIsNone(
+                self.db.execute("SELECT reply FROM questions").fetchone()[0]
+            )
+            self.assertEqual(
+                self.writes, [{"stateId": "active"}, {"addedLabelIds": ["input"]}]
+            )
+            await self.deliver(reply(DECISION))
+            await self.activity("response")
+        self.assertNotIn("prompt:denied", self.turns)
+        self.assertEqual(self.inputs[-1][0], "runtime.wait.matched")
+        self.assertEqual(
+            [m["body"] for m in self.inputs[-1][1]["prior"]], [BRIEF, QUESTION]
+        )
+
+    async def test_second_blocker_rearms_without_flickering_the_label(self):
+        async with self.runtime():
+            await self.delegate()
+            await self.activity("elicitation")
+            await self.deliver(reply("What are the options?", activity="clarify"))
+            await self.activity("elicitation")
+            await self.waiting()
+            self.assertEqual(
+                self.writes, [{"stateId": "active"}, {"addedLabelIds": ["input"]}]
+            )
+            await self.deliver(reply(DECISION))
+            await self.activity("response")
+        self.assertEqual(
+            [kind for kind, _ in self.inputs].count("runtime.wait.matched"), 2
+        )
+        self.assertEqual(
+            self.writes[-1], {"stateId": "verify", "removedLabelIds": ["input"]}
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(reply) FROM questions").fetchone()[0], 2
+        )
+
+    async def test_missing_or_misdirected_wait_does_not_post_a_question(self):
+        async with self.runtime():
+            self.filter_override = None
+            await self.delegate()
+            await self.activity("error")
+            self.filter_override = {"actor_id": "other"}
+            await self.deliver(reply(BRIEF))
+            await self.activity("error")
+        self.assertEqual(self.writes, [{"stateId": "active"}])
+        self.assertFalse(self.db.execute("SELECT 1 FROM questions").fetchone())
+
+
+class SkillTests(unittest.TestCase):
+    def test_reads_all_messages_once_and_rejects_mixed_or_truncated_inputs(self):
+        first = {
+            "organization_id": "org",
+            "issue_id": "issue",
+            "agent_session_id": "thread",
+            "actor_id": "human",
+            "mode": "delegate",
+            "body": "First",
+        }
+        second = dict(first, body="Second")
+        batch = [{"event_type": "linear.reply", "payload": p} for p in (first, second)]
+        data = dict(batch[0], messages=batch)
+        trigger = {"type": "runtime.wait.matched", "payload": data}
+        self.assertEqual(TURN["messages"](trigger), [first, second])
+        data["messages_omitted"] = 1
+        with self.assertRaises(ValueError):
+            TURN["messages"](trigger)
+        del data["messages_omitted"]
+        second["actor_id"] = "other"
+        with self.assertRaises(ValueError):
+            TURN["messages"](trigger)
+        with self.assertRaises(ValueError):
+            TURN["wait_for"](dict(first, mode="advice"))

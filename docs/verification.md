@@ -3,15 +3,15 @@
 ## Recorded local run
 
 `make test-live` ran on Linux with Python 3.12 and the
-[pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks). All 60
+[pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks). All 67
 tests passed. The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
 shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
 No event in this test came from a customer workspace.
 
 With the runtime **stopped**, elapsed time from sending a signed create
-to HTTP 200 was **6 ms**. The first `thought` reached the stand-in for
-Linear in **7 ms** from the same start, rounded to milliseconds. The
+to HTTP 200 was **19 ms**. The first `thought` reached the stand-in for
+Linear in **27 ms** from the same start, rounded to milliseconds. The
 [receiver tests](../tests/live/test_receiver.py) enforce the five-second
 HTTP and ten-second activity limits. Timing includes local persistence and
 loopback HTTP. It excludes public network and Linear API latency.
@@ -117,6 +117,21 @@ the two delegated turns move the issue. Other cases include duplicate
 handoffs, a lost mutation response, Stop during verification, removal of
 the delegate, terminal states and a pre-existing blocker label.
 
+## Clarification and restart
+
+[Clarification tests](../tests/live/test_clarification.py) use the JSON
+export task to verify that the question and wait share a completed attempt
+in the ansi journal. They check the mounted helper and invoke the same
+wait action over 9P with its filter. The guest shell stays disabled.
+
+While the first issue waited, another issue received an answer. The tests
+restarted the runtime and receiver, reopened SQLite and delivered a signed
+free-text prompt. The model received one `runtime.wait.matched` turn with
+the original brief, question and reply. A later follow-up arrived once as
+`linear.reply`. Other cases cover two early replies, a repeated delivery,
+another sender, another thread, a second decision and a missing or
+misdirected wait.
+
 ## Live verification still needed
 
 Run the [test-team walkthrough](linear.md#ask-and-follow-up) with an
@@ -193,4 +208,6 @@ the returned URL, team and lead. Test Cancel before approving a draft.
    after the walkthrough.
 
 The receiver never initiates delegation. Run the mutation above only
-from the human's test client.
+from the human's test client. Then run the [restart walkthrough](linear.md#answer-a-question-after-a-restart)
+with the real app and model. Verify the guest can run `linear-turn`, the
+thread shows a free-text question, and the reply resumes it exactly once.

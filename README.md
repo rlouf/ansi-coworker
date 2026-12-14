@@ -10,6 +10,7 @@ so you can verify the answer yourself.
 | --- | --- |
 | [Connect a test team](docs/linear.md) | Install an app with its own icon and identity. Signed webhooks wake ansi. The agent answers in the original thread with read-only access to the sample. |
 | [Delegate a question](docs/linear.md#enable-delegated-board-updates) | Preview your team's workflow and opt in. Picking ansi as delegate can move work to In Progress and return an answer for review. A separate mention leaves the board alone. |
+| [Answer later](docs/linear.md#answer-a-question-after-a-restart) | Delegate the JSON export brief, let ansi ask about empty output, restart it and reply in the original thread without another mention. |
 | [Connect Linear reads](docs/linear.md#connect-linear-reads) | Look up issues, comments, projects, teams and documents through this repository’s [read-only plugin](plugins/linear-reads/plugin.yaml) and Linear’s hosted MCP server. |
 | [Connect GitHub](docs/linear.md#connect-github) | Inspect one repository through [github-reads](plugins/github-reads/plugin.yaml) and GitHub’s official MCP server. Requires a read token. |
 | [Watch a pull request](docs/linear.md#watch-a-pull-request) | Reply `watch PR #42` in a Linear agent thread. The connected GitHub user's comments, inline comments and submitted reviews wake ansi. Summaries go back to that thread. |

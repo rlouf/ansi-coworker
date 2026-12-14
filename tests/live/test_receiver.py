@@ -7,10 +7,30 @@ from urllib.parse import parse_qs, urlsplit
 from aiohttp import ClientSession
 from fixture import Example, event
 
-from ansi_linear.bridge import linear, listener, server, state, webhooks
+from ansi_linear.bridge import linear, listener, questions, server, state, webhooks
 
 
 class ReceiverTest(Example):
+    async def test_long_brief_stays_in_the_inbox_when_reply_context_is_full(self):
+        original = "a" * 47000
+        await self.deliver(dict(event(), promptContext=original))
+        await self.activity("thought")
+        self.db.execute(
+            "UPDATE inbox SET mode='delegate', attempt='turn', event='input', finished=1"
+        )
+        later = event(prompt="later")
+        later["agentActivity"]["content"]["body"] = "b" * 47000
+        await self.deliver(later)
+        row = self.db.execute("SELECT * FROM inbox WHERE activity='later'").fetchone()
+        self.assertEqual(
+            questions.prior_context(self.db, row),
+            {"prior": [], "prior_incomplete": True},
+        )
+        self.assertEqual(
+            self.db.execute("SELECT body FROM inbox WHERE event='input'").fetchone()[0],
+            original,
+        )
+
     async def test_uninstall_and_private_state(self):
         await self.client.close()
         await server.uninstall(self.db, self.config)
@@ -191,6 +211,7 @@ class ReceiverTest(Example):
         await self.deliver(event())
         await self.activity("thought")
         self.db.execute("UPDATE inbox SET event='evt'")
+        # A match with no committed question cannot authorize a reply.
         self.assertFalse(
             listener.collect(
                 self.db,
@@ -201,14 +222,16 @@ class ReceiverTest(Example):
                     "caused_by": "evt",
                     "id": "resumed",
                     "cursor": 1,
+                    "payload": {"event_type": "linear.reply", "handle": "unknown"},
                 },
             )
         )
+        self.assertIsNone(self.db.execute("SELECT matched FROM inbox").fetchone()[0])
         attempt = {
             "type": "runtime.attempt.completed",
             "source": "ansi",
             "session_id": "agent/liaison/linear-org-issue",
-            "caused_by": "resumed",
+            "caused_by": "evt",
             "id": "turn",
             "cursor": 2,
         }

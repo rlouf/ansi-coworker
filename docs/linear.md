@@ -432,6 +432,7 @@ Upgrade the receiver, listener, agent and event schemas together.
 | Mention, GitHub feedback or uncertain origin | Advice only. No board change. |
 | A verified handoff reaches a running listener | Backlog or Todo moves to In Progress. |
 | A decision blocks the answer | Ask in the same thread. Stay In Progress and add the configured label if absent. |
+| A reply clears the last blocker and work continues | Stay In Progress. Remove the label only if this delegation added it. |
 | A complete answer is ready | Move to In Review and remove only a blocker label this handoff added. |
 | The delegating human requests a revision in the same thread | Move from In Review back to In Progress. |
 | A person accepts, closes or cancels | Leave the human's choice in place. |
@@ -463,6 +464,50 @@ It leaves file edits and final acceptance to a human.
 
 See the [picker and API checks](verification.md#verify-delegation-in-a-test-team)
 before enabling this on real work.
+
+## Answer a question after a restart
+
+After [enabling delegation](#enable-delegated-board-updates) in a test team,
+create a Todo issue with this brief and choose ansi in the assignee picker.
+
+> Prepare an implementation brief for the packing list's JSON export in
+> TASK.md. Ask me about empty output before writing the brief. Include test
+> cases and leave the files unchanged.
+
+1. Expect a question in the agent thread about printing `[]` or nothing.
+   The issue stays In Progress. From `live/`, run `ansi ls` and look for a
+   session waiting on `linear.reply`. It holds no worker while you decide.
+2. Ask a separate question in a new mention. It should get its own answer.
+   Stop and restart `ansi runtime serve` in the same workspace with the
+   same profile. Keep the receiver's state directory and ansi journal.
+3. As the person who delegated the issue, reply **Use `[]` and cover
+   Unicode** in the original agent thread. Free text works without a new
+   mention. Check that the brief includes both requirements, the issue
+   moves to In Review and the optional blocker label is gone if ansi added it.
+4. Ask for a revision in that thread. It should reach the same session once.
+   The example produces a brief for review. File editing is a separate step.
+
+### How replies resume work
+
+The [answer skill](../live/skills/answer/SKILL.md) runs
+[`linear-turn --wait`](../live/skills/answer/bin/linear-turn) before
+returning a blocking question. The helper uses Python 3 in the default
+ansi guest. It stages a single `linear.reply` wait filtered by organization,
+issue, agent session, sender and delegated mode. ansi commits the wait
+and structured question together. The receiver posts one `elicitation`.
+No recurring timer, model call or Linear query keeps the wait alive.
+
+The listener stores early replies in SQLite while the previous turn
+finishes. It publishes each distinct prompt once in order. A matching
+reply resumes the wait. Later replies use the regular subscription. The
+same issue can have several conversation threads, but only one delegated
+decision waits at a time. A follow-up question can start a fresh wait.
+
+On restart, the listener includes the original request, questions and
+previous replies from the same authorized person and delegated thread.
+If the history would exceed the SDK's message limit, the listener keeps
+the full record locally and marks the excerpt incomplete. The agent
+can ask for a concise restatement of any missing details.
 
 ## Create a Linear project
 

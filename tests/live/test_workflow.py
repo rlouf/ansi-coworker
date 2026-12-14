@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from aiohttp import web
 from fixture import Example, event, reply
-from test_runtime import RuntimeExample
+from test_runtime import TURN, RuntimeExample
 
 from ansi_linear.bridge import server, workflow
 
@@ -183,7 +183,7 @@ class WorkflowTests(Board, RuntimeExample):
         self.on_answer = None
 
     async def answer(self, trigger):
-        p = trigger["payload"]
+        p = TURN["messages"](trigger)[0]
         self.modes.append((p["agent_session_id"], p["mode"]))
         if self.on_answer:
             self.on_answer()
@@ -191,6 +191,8 @@ class WorkflowTests(Board, RuntimeExample):
         result = {"body": "Checked the sample."}
         if self.outcome:
             result["outcome"] = self.outcome
+        if self.outcome == "question":
+            await self.stage_wait(trigger)
         return result
 
     async def ask(self, thread="thread", kind="response", **session):
@@ -225,7 +227,7 @@ class WorkflowTests(Board, RuntimeExample):
         )
 
     async def test_needs_input_and_independent_thread(self):
-        self.outcome = "needs_input"
+        self.outcome = "question"
         async with self.runtime():
             await self.ask(kind="elicitation")
             self.assertEqual(self.issue["labelIds"], ["existing", "input"])
@@ -246,7 +248,7 @@ class WorkflowTests(Board, RuntimeExample):
 
     async def test_preserve_manual_label_and_retry_lost_response(self):
         self.issue["labelIds"].append("input")
-        self.outcome = "needs_input"
+        self.outcome = "question"
         self.lose_response = True
         async with self.runtime():
             await self.ask(kind="elicitation")

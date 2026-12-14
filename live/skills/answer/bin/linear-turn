@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Read this turn in delivery order, or park on its delegated conversation."""
+
+import json
+import os
+import sys
+
+
+def scope(payload):
+    return {
+        key: payload[key]
+        for key in (
+            "organization_id",
+            "issue_id",
+            "agent_session_id",
+            "actor_id",
+            "mode",
+        )
+    }
+
+
+def messages(trigger):
+    """A wait repeats its first message at the top level."""
+    data = trigger["payload"]
+    if trigger["type"] != "runtime.wait.matched":
+        return [data]
+    if data.get("messages_omitted") or data["event_type"] != "linear.reply":
+        raise ValueError("Incomplete reply delivery")
+    first = data["payload"]
+    batch = data.get("messages", [data])
+    if (
+        not batch
+        or batch[0]["payload"] != first
+        or any(
+            m["event_type"] != "linear.reply" or scope(m["payload"]) != scope(first)
+            for m in batch
+        )
+    ):
+        raise ValueError("Unexpected reply in the decision")
+    return [m["payload"] for m in batch]
+
+
+def wait_for(payload):
+    if payload["mode"] != "delegate":
+        raise ValueError("Only a delegated turn may wait for a decision")
+    # A one-arm set asks ansi to include messages even for a single reply.
+    return [{"type": "linear.reply", "where": scope(payload)}]
+
+
+if __name__ == "__main__":
+    with open("/events/trigger.json") as stream:
+        turn = messages(json.load(stream))
+    if sys.argv[1:] == ["--wait"]:
+        os.execl("/events/wait", "wait", "--all", json.dumps(wait_for(turn[0])))
+    if sys.argv[1:]:
+        sys.exit("usage: linear-turn [--wait]")
+    for payload in turn:
+        print(json.dumps(payload, ensure_ascii=False))

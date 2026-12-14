@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ansi import ProtocolError, Runtime
 
-from . import projects, state
+from . import projects, questions, state
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +29,12 @@ SELECT i.*, org, team, EXISTS (
 FROM work_items i JOIN installation
 WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
 AND i.mode IN ('advice','delegate','github')
+-- A second delegated task cannot replace an unanswered wait in this
+-- shared issue session. Mentions and feedback are still runnable.
+AND NOT (i.mode='delegate' AND EXISTS (
+    SELECT 1 FROM questions q JOIN work_items asker USING(request)
+    WHERE q.reply IS NULL AND asker.stopped=0 AND asker.issue=i.issue
+    AND asker.thread!=i.thread))
 AND NOT EXISTS (
     SELECT 1 FROM inbox busy JOIN threads b USING(thread)
     WHERE b.issue=i.issue AND busy.finished=0
@@ -61,6 +67,8 @@ async def publish(db, runtime, row):
             payload["github_repo"] = repo
         if row["activity"]:
             payload["activity_id"] = row["activity"]
+            if row["mode"] == "delegate":
+                payload.update(questions.prior_context(db, row))
     receipt = await runtime.publish(
         kind,
         payload,
@@ -98,7 +106,7 @@ def collect(db, event):
         # must lead back to the original authenticated request.
         parent = "attempt=?" if update else "(event=?1 OR matched=?1)"
         row = db.execute(
-            f"""SELECT i.request, i.mode, stopped, access IS NOT NULL AS enabled
+            f"""SELECT i.*, org, access IS NOT NULL AS enabled
                         FROM work_items i JOIN installation
                         WHERE {parent}
                         AND 'agent/liaison/linear-' || org || '-' || issue = ?""",
@@ -108,21 +116,18 @@ def collect(db, event):
             return False
         request = row["request"]
         if kind == "runtime.wait.matched":
+            if not questions.match_reply(db, row, event):
+                db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
+                return False
             db.execute(
                 "UPDATE inbox SET matched=? WHERE request=?", (event["id"], request)
             )
             return False
-        if not update:
-            db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
-        if kind == "runtime.attempt.cancelled":
-            return False
         if kind == "runtime.attempt.completed":
-            db.execute(
-                "UPDATE inbox SET attempt=? WHERE request=?",
-                (event["id"], request),
-            )
+            questions.record_turn(db, row, event)
             return False
-        if row["stopped"] or not row["enabled"]:
+        db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
+        if kind == "runtime.attempt.cancelled" or row["stopped"] or not row["enabled"]:
             return False
         if update:
             data = event["payload"]
@@ -134,10 +139,24 @@ def collect(db, event):
             ):
                 return False
             outcome = data.get("outcome")
-            if row["mode"] == "delegate" and outcome in ("ready", "needs_input"):
+            if row["mode"] == "delegate" and outcome == "question":
+                if db.execute(
+                    "SELECT 1 FROM questions WHERE request=?", (request,)
+                ).fetchone():
+                    state.enqueue(db, request, "board.needs_input", "")
+                    state.enqueue(db, request, "elicitation", data["body"])
+                else:
+                    state.enqueue(
+                        db,
+                        request,
+                        "error",
+                        "I couldn’t save my question. Please ask me to retry in this thread.",
+                    )
+            elif row["mode"] == "delegate" and (
+                outcome == "ready" or (outcome == "resumed" and row["matched"])
+            ):
                 state.enqueue(db, request, "board." + outcome, "")
-                kind = "response" if outcome == "ready" else "elicitation"
-                state.enqueue(db, request, kind, data["body"])
+                state.enqueue(db, request, "response", data["body"])
             elif "project" not in data:
                 state.enqueue(db, request, "response", data["body"])
             elif not projects.propose(db, request, data["project"], data["body"]):
@@ -206,6 +225,8 @@ async def bridge(root, db, runtime, sock):
                 if collect(db, event):
                     state.wake(root, "writer")
             if event["type"] in (
+                "liaison.update",
+                "runtime.wait.matched",
                 "runtime.attempt.completed",
                 "runtime.attempt.cancelled",
                 "runtime.queue_item.dead_lettered",
