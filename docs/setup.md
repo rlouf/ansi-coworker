@@ -239,6 +239,15 @@ checkout or the guest. The wizard accepts literal `KEY=value` assignments
 and preserves comments. Keep custom shell expressions in a
 [manual installation](quickstart.md#connect-a-test-team).
 
+New installations keep ansi sessions in
+`~/.local/state/ansi-coworker/journal/ansi.sqlite`. Both the workspace check
+and the background runtime use this journal. You can keep using ansi with
+your personal session history, even if an older version created it.
+Setup shows the selected database at review. Existing installations without
+the `journal/` directory keep their original `~/.ansi/ansi.sqlite`. Back up
+and restore the selected journal together with `bridge.sqlite`, which records
+the listener's position in that journal.
+
 For a wrong client or secret, stop the managed processes, correct the
 setting with `./ansi-coworker configure` and rerun setup. Keep the same
 team and client after authorization. Stopping services leaves the grant
@@ -276,5 +285,12 @@ has the same stopping point.
 Run `./ansi-coworker setup` to finish authorization and startup interactively.
 For separate foreground processes, follow the [manual quickstart](quickstart.md#prepare-the-host).
 Use the shared path exports and skip the file and plugin installation
-steps. Use [Authorize and start](quickstart.md#authorize-and-start) with
+steps. In the runtime terminal, select the same journal shown at review
+before running any ansi commands. For a new installation, run
+
+```sh
+export ANSI_SESSION_STORE="$ANSI_LINEAR_STATE_DIR/journal/ansi.sqlite"
+```
+
+Use [Authorize and start](quickstart.md#authorize-and-start) with
 your existing receiver file, boot files and model profile.

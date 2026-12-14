@@ -81,6 +81,15 @@ class Installation:
         self.profile = self.home / ".ansi/models.toml"
         self.draft = self.state / "setup.pending"
         self.source = self.checkout / "plugins" / LISTENER
+        # Older receivers have a cursor into the user's default ansi journal.
+        # Pin the private directory before activation, even if the first
+        # runtime has not created the database yet.
+        self.journal_dir = self.state / "journal"
+        previous = self.receiver.exists() or (self.state / "bridge.sqlite").exists()
+        if previous and not self.journal_dir.exists():
+            self.journal = self.home / ".ansi/ansi.sqlite"
+        else:
+            self.journal = self.journal_dir / "ansi.sqlite"
 
     def paths(self, *, stopping=False):
         require(os.getuid() != 0, "Run setup as a dedicated non-root user.")
@@ -125,6 +134,10 @@ class Installation:
             not (self.state / "RESTORE_PENDING").exists(),
             "Keep this restored installation offline. See docs/deployment.md.",
         )
+        require(not self.journal_dir.is_symlink(), "Use a real ansi journal directory.")
+        if self.journal_dir.exists():
+            host.storage(self.journal_dir)
+            private_file(self.journal_dir / "ansi.sqlite")
         require(
             not (self.state / "bridge.sqlite").is_symlink(),
             "Use the original receiver database.",
@@ -232,6 +245,7 @@ class Installation:
         if sys.platform == "darwin" and (binary := host.vfkit()):
             runtime["ANSI_VFKIT"] = binary
         runtime.update(
+            ANSI_SESSION_STORE=str(self.journal),
             ANSI_LINEAR_STATE_DIR=str(self.state),
             ANSI_LINEAR_WORKSPACE=str(self.workspace),
             ANSI_SHELL_WORKSPACE_ROOT=str(self.workspace.parent),
@@ -348,6 +362,8 @@ class Installation:
                 )
                 ready.rename(target)
         self.check_workspace(self.workspace)
+        if self.journal.parent == self.journal_dir:
+            self.journal_dir.mkdir(mode=0o700, exist_ok=True)
 
     def doctor_root(self):
         # A first run can check the profile and journal against the template

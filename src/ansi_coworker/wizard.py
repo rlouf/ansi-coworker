@@ -386,7 +386,8 @@ def review(installation, current, changes):
             action = "Change" if current.get(name) else "Set"
             print(f"  {action}  {title} ({describe(field, changes[name])})")
     print(f"  Private settings in {installation.receiver}")
-    print("  Keep the model profile, journal, existing grants and board settings.")
+    print(f"  ansi session database at {installation.journal}")
+    print("  Keep the model profile, existing grants and board settings.")
 
 
 def configure(installation, args, config, select_endpoint=None):

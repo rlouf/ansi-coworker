@@ -7,10 +7,12 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import ssl
 import subprocess
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -94,6 +96,16 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         )
         home = root / "home"
         home.mkdir(mode=0o700)
+        # ansi 0.10.0's read-only doctor rejects older projection schemas.
+        # Neither the wizard nor the real runtime should open this journal.
+        personal = home / ".ansi/ansi.sqlite"
+        personal.parent.mkdir(mode=0o700)
+        with closing(sqlite3.connect(personal)) as db:
+            db.executescript(
+                "CREATE TABLE dispatch_schema(singleton, base_epoch, projection_epoch);"
+                "INSERT INTO dispatch_schema VALUES(1, 2, 9);"
+            )
+        original = personal.read_bytes()
         self.checkout = home / "ansi-coworker"
         self.team, self.actor = str(uuid4()), str(uuid4())
         self.secret, self.signing, self.model = (secrets.token_hex() for _ in range(3))
@@ -272,6 +284,9 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"connected", await self.command("status"))
         await self.command("stop")
         await self.command("stop")
+        journal = home / ".local/state/ansi-coworker/journal/ansi.sqlite"
+        self.assertGreater(journal.stat().st_size, 0)
+        self.assertEqual(personal.read_bytes(), original)
 
 
 if __name__ == "__main__":
