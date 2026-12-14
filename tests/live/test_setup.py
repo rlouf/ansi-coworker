@@ -97,7 +97,7 @@ class Setup(unittest.TestCase):
         with (
             patch.object(sys, "argv", ["ansi-coworker", *args]),
             patch.object(sys.stdin, "isatty", return_value=answers is not None),
-            patch("builtins.input", side_effect=answer),
+            patch("click.termui.visible_prompt_func", side_effect=answer),
             patch("getpass.getpass", side_effect=answer) as hidden,
             redirect_stdout(stream),
             redirect_stderr(stream),

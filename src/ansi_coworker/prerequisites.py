@@ -134,13 +134,11 @@ def model(installation, *, replace=False):
         ui.choice(1, "Anthropic Messages")
         ui.choice(2, "OpenAI Chat Completions")
         choices = {"1": ("anthropic", "claude-sonnet-4-6"), "2": ("openai", "gpt-4.1")}
-        while (choice := input(ui.prompt("Provider [1/2] > ")).strip()) not in choices:
-            ui.warn(
-                "Choose 1 or 2. For other providers, configure ~/.ansi/models.toml."
-            )
+        ui.note("For other providers, configure ~/.ansi/models.toml.")
+        choice = ui.ask("Provider [1/2]", choices=choices, default=None)
         provider, example = choices[choice]
         while True:
-            name = input(ui.prompt(f"Model ID [{example}] > ")).strip() or example
+            name = ui.ask("Model ID", default=example)
             if re.fullmatch(r"[A-Za-z0-9._:-]+", name):
                 break
             ui.warn("Enter a model ID available to this account.")

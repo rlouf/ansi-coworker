@@ -3,8 +3,9 @@ export PYTHONPATH := $(CURDIR)/src
 
 .PHONY: demo test reset version check routing
 
-demo:
-	$(PYTHON) -m ansi_coworker demo
+# Keep the sample usable with stock Python on a disconnected machine.
+demo reset:
+	$(PYTHON) -c 'from ansi_coworker.demo import $@; $@()'
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v
@@ -40,9 +41,6 @@ smoke-live:
 
 receipts:
 	@.venv/bin/python -I tests/live/receipts.py
-
-reset:
-	$(PYTHON) -m ansi_coworker reset
 
 version:
 	@test "$$(ansi --version)" = "ansi 0.10.0" || { echo "Install ansi v0.10.0 first."; exit 1; }

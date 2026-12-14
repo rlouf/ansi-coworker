@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from aiohttp import ClientSession, UnixConnector, web
 from aiohttp.test_utils import TestServer
+from click import unstyle
 from test_setup import ANSWERS, ORIGIN, ROOT, SECRET, SIGNING
 
 from ansi_coworker import (
@@ -98,7 +99,10 @@ class FirstUse(unittest.TestCase):
 
     def test_model_setup_and_private_environments(self):
         with (
-            patch("builtins.input", side_effect=["1", "", "y", "y", "y", "y"]),
+            patch(
+                "click.termui.visible_prompt_func",
+                side_effect=["1", "", "y", "y", "y", "y"],
+            ),
             patch.object(wizard, "hidden", side_effect=[SECRET, SIGNING]),
             patch.object(
                 prerequisites,
@@ -134,7 +138,9 @@ class FirstUse(unittest.TestCase):
         ):
             routing.verify(self.target, ORIGIN + wizard.CALLBACK, active=True)
         with (
-            patch("builtins.input", side_effect=["3", ORIGIN, "", "y"]),
+            patch(
+                "click.termui.visible_prompt_func", side_effect=["3", ORIGIN, "", "y"]
+            ),
             patch.object(
                 routing, "verify", side_effect=[ValueError("Check callback"), None]
             ) as verify,
@@ -148,7 +154,7 @@ class FirstUse(unittest.TestCase):
 
     def test_declined_tunnel_does_not_download_or_start(self):
         with (
-            patch("builtins.input", side_effect=["2", "n"]),
+            patch("click.termui.visible_prompt_func", side_effect=["2", "n"]),
             patch.object(bootstrap, "install") as install,
             self.assertRaisesRegex(ValueError, "No tunnel"),
         ):
@@ -173,7 +179,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
 """)
         binary.chmod(0o700)
         with (
-            patch("builtins.input", side_effect=["2", "y"]),
+            patch("click.termui.visible_prompt_func", side_effect=["2", "y"]),
             patch.object(bootstrap, "install", return_value=binary),
             patch.object(routing, "verify"),
         ):
@@ -357,7 +363,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
 
         sudo.side_effect = execute
         with (
-            patch("builtins.input", side_effect=["1", "y", "y", ""]),
+            patch("click.termui.visible_prompt_func", side_effect=["1", "y", "y", ""]),
             patch.object(routing, "probe") as probe,
             patch.object(bootstrap, "install") as download,
         ):
@@ -380,13 +386,13 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         sudo = self.tailscale()
         self.node.write_text('{"BackendState":"Stopped"}')
         with (
-            patch("builtins.input", return_value=""),
+            patch("click.termui.visible_prompt_func", return_value=""),
             self.assertRaisesRegex(ValueError, "Sign in"),
         ):
             funnel.setup(self.target)
         self.node.write_text(self.running)
         with (
-            patch("builtins.input", return_value="n"),
+            patch("click.termui.visible_prompt_func", return_value="n"),
             self.assertRaisesRegex(ValueError, "cancelled"),
         ):
             funnel.setup(self.target)
@@ -417,7 +423,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
             return "y"
 
         with (
-            patch("builtins.input", side_effect=changed),
+            patch("click.termui.visible_prompt_func", side_effect=changed),
             self.assertRaisesRegex(ValueError, "already uses port 443"),
         ):
             funnel.setup(self.target)
@@ -429,26 +435,29 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
     ):
         sudo = self.tailscale()
         with (
-            patch("builtins.input", return_value="y"),
+            patch("click.termui.visible_prompt_func", return_value="y"),
             self.assertRaisesRegex(ValueError, "reconnect"),
         ):
             funnel.setup(self.target)  # CLI returned success but the route is missing.
         self.assertFalse(funnel.selected(self.target, FUNNEL))
         self.serve.write_text(json.dumps(self.config))
         with (
-            patch("builtins.input", return_value=""),
+            patch("click.termui.visible_prompt_func", return_value=""),
             self.assertRaisesRegex(ValueError, "cancelled"),
         ):
             funnel.setup(self.target)
         self.assertFalse(funnel.selected(self.target, FUNNEL))
-        with patch("builtins.input", return_value="y"):
+        with patch("click.termui.visible_prompt_func", return_value="y"):
             self.assertEqual(funnel.setup(self.target), FUNNEL)
         sudo.assert_called_once()
 
     def test_missing_tailscale_allows_custom_endpoint_without_managing_it(self):
         with (
             patch.dict(os.environ, PATH=str(self.home)),
-            patch("builtins.input", side_effect=["1", "3", "https://" + NODE, ""]),
+            patch(
+                "click.termui.visible_prompt_func",
+                side_effect=["1", "3", "https://" + NODE, ""],
+            ),
             patch.object(routing, "probe"),
         ):
             self.assertEqual(routing.choose(self.services, None), FUNNEL)
@@ -511,7 +520,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         current = {
             wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)
         }
-        with patch("builtins.input") as prompt:
+        with patch("click.termui.visible_prompt_func") as prompt:
             self.assertEqual(
                 wizard.interview(
                     self.target,
@@ -569,6 +578,29 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
 
 
 class Terminal(unittest.TestCase):
+    def test_setup_keeps_copyable_values_literal_in_color_and_plain_text(self):
+        sample = "[bold]demo[/bold] :rocket: [123abc]"
+        for color in (True, False):
+            with (
+                self.subTest(color=color),
+                redirect_stdout(io.StringIO()) as stream,
+                patch.object(stream, "isatty", return_value=True),
+                patch.dict(
+                    os.environ,
+                    TERM="xterm-256color",
+                    NO_COLOR="" if color else "1",
+                    COLUMNS="80",
+                ),
+            ):
+                ui.banner("Setup", "Connect one Linear team.")
+                ui.section("Linear settings", 2)
+                ui.rows([("Account", sample)])
+                ui.value("Post in Linear", sample)
+                output = stream.getvalue()
+                self.assertEqual("\033" in output, color)
+                self.assertIn("2/5  Linear settings", unstyle(output))
+                self.assertEqual(unstyle(output).count(sample), 2)
+
     def test_countdown_only_redraws_on_a_color_terminal(self):
         for tty, term, no_color, live in (
             (True, "xterm-256color", "", True),
@@ -601,11 +633,12 @@ class Terminal(unittest.TestCase):
 
     def test_copyable_urls_on_a_narrow_terminal(self):
         with (
-            patch.dict(os.environ, COLUMNS="38"),
+            patch.dict(os.environ, COLUMNS="38", TERM="xterm-256color", NO_COLOR=""),
             redirect_stdout(io.StringIO()) as stream,
+            patch.object(stream, "isatty", return_value=True),
         ):
             wizard.endpoints(QUICK)
             ui.rows([("Long copyable value", QUICK)])
-        lines = [line.strip() for line in stream.getvalue().splitlines()]
+        lines = [line.strip() for line in unstyle(stream.getvalue()).splitlines()]
         self.assertEqual(lines.count(QUICK), 2)
         self.assertIn(QUICK.replace("/oauth/callback", "/webhooks/linear"), lines)

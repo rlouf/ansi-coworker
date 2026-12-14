@@ -24,7 +24,7 @@ def approval(db, config):
     with open("/dev/tty", "w") as terminal:
         print(linear.authorize(db, config), file=terminal)
     print()
-    input(ui.prompt("Press Enter after Linear confirms installation > "))
+    ui.ask("Press Enter after Linear confirms installation")
 
 
 def connect(services, config):
@@ -45,11 +45,9 @@ def connect(services, config):
                 "No grant recorded. Check the redirect URI, app secrets and team access."
             )
             wizard.endpoints(config.redirect)
-            choice = input(
-                ui.prompt(
-                    "Enter for a new link, 'team' to correct the team, or 'q' to pause > "
-                )
-            ).strip()
+            choice = ui.ask(
+                "Enter for a new link, 'team' to correct the team, or 'q' to pause"
+            )
             if choice == "team":
                 services.stop("receiver")
                 wizard.configure(
@@ -223,7 +221,7 @@ def setup(target, args):
     ui.ok("Agent running")
     conversation(target)
     if not target.github.exists() and not config.github:
-        ui.section("Optional   GitHub")
+        ui.section("GitHub · optional")
         ui.note(
             "Connect a GitHub App to work across repositories, or enable read-only access."
         )

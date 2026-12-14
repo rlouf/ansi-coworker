@@ -1,4 +1,4 @@
-"""Small, scrollback-friendly terminal layout for the setup commands."""
+"""Scrollback-friendly terminal layout for the setup commands."""
 
 import os
 import shutil
@@ -6,92 +6,158 @@ import sys
 import textwrap
 from contextlib import contextmanager
 
+import click
+from rich.cells import cell_len
+from rich.console import Console
+from rich.control import Control, ControlType
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
 
-def interactive(stream):
-    return stream.isatty() and os.getenv("TERM") != "dumb" and not os.getenv("NO_COLOR")
-
-
-def width():
-    return min(84, shutil.get_terminal_size().columns)
-
-
-def style(text, code, *, stream=None):
-    if not text or not interactive(stream or sys.stdout):
-        return text
-    return f"\033[{code}m{text}\033[0m"
+ACCENT = "bold #ffaf5f"
 
 
-def accent(text):
-    return style(text, "1;38;5;208" if "256color" in os.getenv("TERM", "") else "1;33")
+def console(*, error=False):
+    stream = sys.stderr if error else sys.stdout
+    color = (
+        stream.isatty() and os.getenv("TERM") != "dumb" and not os.getenv("NO_COLOR")
+    )
+    return Console(
+        file=stream,
+        width=min(88, shutil.get_terminal_size().columns),
+        force_terminal=color,
+        force_jupyter=False,
+        color_system="auto" if color else None,
+        no_color=not color,
+        markup=False,
+        highlight=False,
+        emoji=False,
+    )
 
 
-def banner(title):
-    print(f"\n  [{accent('▮')}] {style('ansi-coworker', '1')}   {style(title, '2')}")
+def banner(title, *details):
+    out = console()
+    brand = Text.assemble(("ansi-coworker", ACCENT), "  /  ", (title, "bold"))
+    out.print()
+    if out.is_terminal:
+        for line in details:
+            brand.append("\n" + line)
+        out.print(Panel(brand, border_style="dim", padding=(0, 1)))
+    else:
+        out.print(brand)
+        for line in details:
+            note(line)
 
 
 def section(title, step=None):
-    number = f"{step}/5  " if step else ""
-    rule = "─" * max(0, width() - len(title) - len(number) - 6)
-    print(f"\n  {accent(number)}{style(title, '1')}  {style(rule, '2')}")
+    out = console()
+    label = Text.assemble((f"{step}/5  " if step else "", ACCENT), (title, "bold"))
+    out.print()
+    if out.is_terminal and label.cell_len + 5 <= out.width:
+        out.rule(label, align="left", style="dim")
+    else:
+        out.print("  ", label, sep="")
+
+
+def _line(text, prefix=None, *, style="", error=False):
+    # Wrap prose, but never split a path or URL in the middle.
+    out = console(error=error)
+    prefix = prefix or Text("  ")
+    if out.is_terminal:
+        text = textwrap.fill(
+            text,
+            max(1, out.width - prefix.cell_len),
+            break_long_words=False,
+            break_on_hyphens=False,
+        ).replace("\n", "\n" + " " * prefix.cell_len)
+    out.print(Text.assemble(prefix, (text, style)), soft_wrap=True)
 
 
 def heading(title):
-    print("\n  " + style(title, "1"))
+    console().print()
+    _line(title, style="bold")
 
 
-def note(text, *, indent=2):
-    # Never fold a URL, a path or a code in the middle of a word.
-    lines = textwrap.wrap(
-        text,
-        max(1, width() - indent - 2),
-        break_long_words=False,
-        break_on_hyphens=False,
-    )
-    for line in lines:
-        print(" " * indent + line)
+def note(text):
+    _line(text)
 
 
 def ok(text):
-    print("  " + style("✓", "1;32") + "  " + text, flush=True)
+    _line(text, Text("  ✓  ", "bold green"))
 
 
 def warn(text):
-    print("  " + style("!", "1;33") + "  " + text)
+    _line(text, Text("  !  ", "bold yellow"))
 
 
 def busy(text):
-    print("  " + style("·", "2") + "  " + text, flush=True)
+    _line(text, Text("  ·  ", "bold cyan"))
 
 
 def choice(number, label, detail=""):
-    print(f"  {accent(str(number))}  {style(label, '1')}")
+    _line(label, Text(f"  {number}  ", ACCENT), style="bold")
     if detail:
-        note(detail, indent=5)
+        _line(detail, Text("     "), style="dim")
 
 
 def prompt(label):
-    return "  " + accent(label)
+    """Render a single prompt for Click or the private getpass reader."""
+    out = console()
+    with out.capture() as result:
+        out.print(Text("  " + label, ACCENT), soft_wrap=True, end="")
+    return result.get()
+
+
+def ask(label, *, default="", choices=None):
+    if default:
+        label = f"{label} [{default}]"
+    return click.prompt(
+        prompt(label + " > "),
+        prompt_suffix="",
+        default=default,
+        show_default=False,
+        type=click.Choice(choices) if choices else str,
+        show_choices=False,
+    ).strip()
+
+
+def resource(title, *, exists):
+    action = Text("  Keep    ", "dim") if exists else Text("  Create  ", "green")
+    _line(title, action)
 
 
 def value(label, text):
-    # Copyable values get their own line. Leave wrapping to the terminal.
-    print("  " + style(label, "1"))
-    print("  " + style(str(text), "36"), flush=True)
+    # Leave wrapping to the terminal so copied values contain no extra newlines.
+    _line(label, style="bold")
+    console().print(Text("  " + str(text), "cyan"), soft_wrap=True)
 
 
 def rows(items):
-    """Keep labels aligned and move long values below them on narrow screens."""
-    column = max(len(label) for label, _ in items) + 2
-    for label, detail in items:
-        if 2 + column + len(detail) > width():
+    """Align a summary when it fits. Stack long values on narrow screens."""
+    out = console()
+    column = max(cell_len(label) for label, _ in items)
+    if any(4 + column + cell_len(detail) > out.width for _, detail in items):
+        for label, detail in items:
             value(label, detail)
-        else:
-            print("  " + style(label.ljust(column), "2") + detail)
+        return
+    table = Table.grid(padding=(0, 2))
+    table.add_column(style="dim")
+    table.add_column()
+    for label, detail in items:
+        table.add_row("  " + label, detail)
+    out.print(table)
+
+
+def error(title, message):
+    console(error=True).print(Text("\n  " + title, "bold red"))
+    _line(message, error=True)
 
 
 @contextmanager
 def countdown():
     """Redraw one short line on a terminal. In logs print each stage once."""
+    out = console()
+    clear = Control(ControlType.CARRIAGE_RETURN, (ControlType.ERASE_IN_LINE, 2))
     previous = None
     inline = False
 
@@ -100,11 +166,12 @@ def countdown():
         if previous == (stage, seconds):
             return
         timer = f"{seconds // 60}:{seconds % 60:02} left"
-        live = interactive(sys.stdout) and width() > len(stage) + len(timer) + 6
+        status = Text.assemble((f"  {timer}  ", ACCENT), stage)
+        live = out.is_terminal and out.width > status.cell_len
         if inline:
-            print("\r\033[2K", end="")
+            out.control(clear)
         if live:
-            print(f"  {accent(timer)}  {stage}", end="", flush=True)
+            out.print(status, end="", soft_wrap=True)
         elif inline or not previous or stage != previous[0]:
             busy(stage)
         previous, inline = (stage, seconds), live
@@ -113,4 +180,4 @@ def countdown():
         yield update
     finally:
         if inline:
-            print("\r\033[2K", end="", flush=True)
+            out.control(clear)

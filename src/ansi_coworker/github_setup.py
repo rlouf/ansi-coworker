@@ -145,10 +145,9 @@ async def verify_account(repo, token):
 
 
 def interview(existing, config):
-    default = f" [{existing.repo}]" if existing else ""
-    repo = input(ui.prompt(f"GitHub repository (owner/name){default} > ")).strip()
-    if not repo and existing:
-        repo = existing.repo
+    repo = ui.ask(
+        "GitHub repository (owner/name)", default=existing.repo if existing else ""
+    )
     require(
         REPOSITORY.fullmatch(repo),
         "Use owner/repository, without a URL or .git suffix.",
@@ -218,16 +217,23 @@ def connect_app(target, existing, config):
     ui.heading("Install a GitHub App")
     ui.value("Create a private app", "https://github.com/settings/apps/new")
     ui.note("Use your GitHub profile as the homepage. No OAuth callback is needed.")
-    ui.note(
-        "Give Contents and Pull requests read and write access, and Issues read access."
+    ui.heading("Repository permissions")
+    ui.rows(
+        [
+            ("Contents", "Read and write"),
+            ("Pull requests", "Read and write"),
+            ("Issues", "Read-only"),
+        ]
     )
+    ui.heading("PR feedback · optional")
     ui.value(
-        "Optional webhook URL",
+        "Webhook URL",
         config.redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
     )
     ui.note(
-        "For feedback, set a new random secret and subscribe to Issue comment, Pull request review comment and Pull request review. Otherwise disable the webhook."
+        "Set a new random secret and subscribe to Issue comment, Pull request review comment and Pull request review. Disable the webhook if you skip feedback."
     )
+    ui.heading("Key and installation")
     ui.note(
         "Generate a private key and keep it outside the checkout. Run chmod 600 /path/to/your-app.pem."
     )
@@ -241,11 +247,9 @@ def connect_app(target, existing, config):
     ):
         app = existing.app
     else:
-        app_id = input(ui.prompt("App ID (numeric, on General) > ")).strip()
-        installation = input(
-            ui.prompt("Installation ID (last number in the installation URL) > ")
-        ).strip()
-        key = Path(input(ui.prompt("Path to the .pem file > ")).strip()).expanduser()
+        app_id = ui.ask("App ID (numeric, on General)")
+        installation = ui.ask("Installation ID (last number in the installation URL)")
+        key = Path(ui.ask("Path to the .pem file")).expanduser()
         app = App(app_id, installation, str(key))
     try:
         app.validate(target.workspace)
@@ -261,9 +265,7 @@ def connect_app(target, existing, config):
         reviewer = ""
         if signing:
             if account["type"] != "User":
-                login = input(
-                    ui.prompt("GitHub username whose reviews wake ansi > ")
-                ).strip()
+                login = ui.ask("GitHub username whose reviews wake ansi")
                 require(
                     re.fullmatch(r"[a-zA-Z0-9-]+", login), "Enter your GitHub username."
                 )
@@ -379,7 +381,9 @@ def setup(target):
         )
         ui.choice(1, "Change access, credentials or PR events")
         ui.choice(2, "Disconnect GitHub")
-        choice = input(ui.prompt("Number, or Enter to keep these settings > ")).strip()
+        choice = ui.ask(
+            "Number, or Enter to keep these settings", choices=["", "1", "2"]
+        )
         if not choice:
             if existing.signing and services.running("receiver"):
                 routing.check_github(config.redirect, existing.signing)
@@ -394,16 +398,15 @@ def setup(target):
                     "Disconnected GitHub. Uninstall the App or revoke the token and webhook on GitHub."
                 )
             return
-        require(choice == "1", "Choose 1 or 2.")
     ui.note(
         "The agent can read code, issues and PRs. Your model and readers of the Linear thread may see repository content."
     )
+    ui.heading("Choose GitHub access")
     ui.choice(
-        1, "GitHub App · clone, edit and open draft PRs in installed repositories"
+        1, "GitHub App", "Clone, edit and open draft PRs in installed repositories"
     )
-    ui.choice(2, "Read-only access to one repository with a personal token")
-    choice = input(ui.prompt("Number [1] > ")).strip() or "1"
-    require(choice in ("1", "2"), "Choose 1 or 2.")
+    ui.choice(2, "Personal token", "Read-only access to one repository")
+    choice = ui.ask("Number", default="1", choices=["1", "2"])
     if choice == "1":
         connection = connect_app(target, existing, config)
         ui.note(

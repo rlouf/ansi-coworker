@@ -5,10 +5,8 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
 
-from ansi_coworker.__main__ import main, reset
-from ansi_coworker.demo import FakeLinear, ScriptedWorker, demo
+from ansi_coworker.demo import FakeLinear, ScriptedWorker, demo, reset
 from ansi_coworker.sample import Settings, conversation
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,16 +92,6 @@ class ConversationTest(unittest.TestCase):
             self.send(step)
         for activity in self.linear.activities:
             check("liaison.update", {"kind": activity.kind, "body": activity.body})
-
-    def test_event_preview_needs_no_socket_or_sdk(self):
-        with (
-            patch("sys.argv", ["ansi-coworker", "event", "delegate", "--run", "one"]),
-            redirect_stdout(StringIO()) as output,
-        ):
-            main()
-        preview = json.loads(output.getvalue())
-        self.assertEqual(preview["type"], "linear.request")
-        self.assertEqual(preview["payload"]["mode"], "delegate")
 
 
 class CheckoutTest(unittest.TestCase):
