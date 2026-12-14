@@ -147,6 +147,7 @@ def model(probe, run):
         require(
             check["ok"], "default model probe failed. Check URL, credentials and quota."
         )
+    return default.get("name")
 
 
 def version(run):

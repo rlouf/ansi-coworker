@@ -42,7 +42,7 @@ jobs:
           PYTHONPATH: tests/live
         run: |
           make version
-          python -m unittest -v test_setup test_guided test_macos \
+          python -m unittest -v test_setup test_guided test_connections test_macos \
             test_runtime.RuntimeTest.test_real_listener_restart_followup_and_destination
       - name: Boot the vfkit guest when the host exposes virtualization
         env:

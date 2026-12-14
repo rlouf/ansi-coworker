@@ -7,7 +7,7 @@ from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
-from . import github_host, host, routing, ui, wizard
+from . import github_host, host, manifest, routing, ui, wizard
 from .bridge.github_policy import INSTALLATION, REPOSITORY
 from .github_app import APP_ID, INSTALL_ID, KEY, OWNER, App, GitHubError, api
 from .host import require
@@ -267,8 +267,14 @@ def read_app(config):
     return App(app_id, installation, str(key))
 
 
-def connect_app(target, existing, config):
-    if (
+def connect_app(target, existing, config, *, register=False):
+    signing = None
+    if register:
+        try:
+            app, signing = manifest.create(target, config)
+        except GitHubError as error:
+            raise ValueError(str(error)) from None
+    elif (
         existing
         and existing.app
         and wizard.confirm("Reuse the saved App, installation and private key path?")
@@ -291,7 +297,8 @@ def connect_app(target, existing, config):
             + ("repository" if count == 1 else "repositories")
         )
         same = existing and existing.app == app
-        signing = feedback(existing if same else None, config)
+        if signing is None:
+            signing = feedback(existing if same else None, config)
         reviewer = ""
         if signing:
             if account["type"] != "User":
@@ -319,30 +326,15 @@ def connect_app(target, existing, config):
 def apply(services, connection):
     """Restart only the two services that use GitHub. Preserve the tunnel URL."""
     target = services.target
-    original = target.github.read_text() if target.github.exists() else None
     previous = load(target)
     roles = ["runtime"]
     if any(c and (c.signing or c.app) for c in (previous, connection)):
         roles.insert(0, "receiver")
-    running = [role for role in roles if services.running(role)]
-    try:
-        for role in running:
-            services.stop(role)
-        if connection:
-            wizard.save(target.github, wizard.render("", connection.values()))
-        else:
-            target.github.unlink()
-        for role in running:
-            getattr(services, role)()
-    except BaseException:
-        services.rollback()
-        if original is None:
-            target.github.unlink(missing_ok=True)
-        else:
-            wizard.save(target.github, original)
-        for role in running:
-            getattr(services, role)()
-        raise
+    services.replace(
+        target.github,
+        wizard.render("", connection.values()) if connection else None,
+        roles,
+    )
 
 
 def instructions(connection, redirect):
@@ -419,7 +411,7 @@ def setup(target):
         )
         if not choice:
             if existing.signing and services.running("receiver"):
-                routing.check_github(config.redirect, existing.signing)
+                routing.check_github(config.redirect, existing.signing, target=target)
             instructions(existing, config.redirect)
             return
         if choice == "2":
@@ -439,7 +431,7 @@ def setup(target):
         "Number",
         [
             (
-                "GitHub App",
+                "Register a GitHub App in your browser",
                 "Clone, edit and open draft PRs in installed repositories",
                 "Choose the App for coding. You decide which repositories it can access. Enable PR feedback to have ansi revise drafts from your comments.",
             ),
@@ -448,11 +440,16 @@ def setup(target):
                 "Read-only access to one repository",
                 "Choose a fine-grained personal token to ask questions about one repository. This grants no permission to push changes.",
             ),
+            (
+                "Use an existing GitHub App",
+                "Reuse a saved installation or supply your own key",
+                "Choose this for an existing App or if you cannot open a browser on the setup host.",
+            ),
         ],
-        default="1",
+        default="3" if existing and existing.app else "1",
     )
-    if choice == "1":
-        connection = connect_app(target, existing, config)
+    if choice in ("1", "3"):
+        connection = connect_app(target, existing, config, register=choice == "1")
         ui.note(
             "Allowed Linear users can request branches and draft PRs. Pushes can trigger CI. Coworker uses the bundled coding workspace and keeps your original workspace on disk."
         )
@@ -488,6 +485,10 @@ def setup(target):
     )
     if not wizard.confirm("Apply GitHub settings?"):
         ui.note("Cancelled. Existing settings are unchanged.")
+        if choice == "1":
+            ui.note(
+                "Your new GitHub App is registered. Repeat setup --github to finish connecting it."
+            )
         return
     github_host.prepare(target, coding=bool(connection.app))
     env = connection.runtime(target)
@@ -506,9 +507,11 @@ def setup(target):
             error=f"{plugin} check failed. Review docs/runtime.md.",
         )
     apply(services, connection)
+    if choice == "1":
+        manifest.pending(target).unlink(missing_ok=True)
     ui.ok("GitHub settings saved")
     if not services.running("runtime"):
         ui.note("Run ./ansi-coworker setup to start the agent.")
     if connection.signing and services.running("receiver"):
-        routing.check_github(config.redirect, connection.signing)
+        routing.check_github(config.redirect, connection.signing, target=target)
     instructions(connection, config.redirect)

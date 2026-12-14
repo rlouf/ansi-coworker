@@ -26,8 +26,7 @@ def approval(db, config):
     ui.rows([("Permissions", linear.SCOPES)])
     print(flush=True)
     # The one-use state must not be sent to a redirected stdout or logfile.
-    with open("/dev/tty", "w") as terminal:
-        print(linear.authorize(db, config), file=terminal)
+    ui.private_link(linear.authorize(db, config))
     print()
     ui.ask("Press Enter after Linear confirms installation")
 
@@ -76,7 +75,7 @@ def connect(services, config):
                     "GitHub webhook URL",
                     config.redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
                 )
-                routing.check_github(config.redirect, connection.signing)
+                routing.check_github(config.redirect, connection.signing, target=target)
         elif config.github and routing.socket_path(target, config.redirect):
             github = "Off · this tunnel only accepts Linear"
         ui.rows(
@@ -152,7 +151,9 @@ def retry_help(stage, initial):
         ui.note(f"Last update — {stage}.")
     ui.heading("Try again")
     ui.note("Check ./ansi-coworker status for the receiver and listener.")
-    ui.note("Run ./ansi-coworker setup for a fresh code. Leave the agent running.")
+    ui.note(
+        "Run ./ansi-coworker setup and choose Test a conversation in Linear for a fresh code. Leave the agent running."
+    )
 
 
 def conversation(target, timeout=120):

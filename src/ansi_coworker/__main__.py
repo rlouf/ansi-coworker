@@ -44,7 +44,9 @@ def setup_options(fn):
     fn = click.option(
         "--discard-draft", is_flag=True, help="Forget unfinished answers only."
     )(fn)
-    return click.option("--check", is_flag=True, help="Check this host and exit.")(fn)
+    return click.option(
+        "--check", is_flag=True, help="Inspect this host and saved connections locally."
+    )(fn)
 
 
 def run_wizard(command, options):
@@ -69,7 +71,8 @@ def run_wizard(command, options):
 def setup(**options):
     """Install or resume your coworker.
 
-    Run without options for the interactive model, HTTPS and Linear setup.
+    Choose a model, connect Linear and optionally register a GitHub App.
+    Run again to check connections, manage people or repair your setup.
     Ctrl-C pauses the wizard. Run setup again to resume.
     """
     run_wizard("setup", options)
@@ -83,7 +86,7 @@ def setup(**options):
 )
 @setup_options
 def configure(**options):
-    """Change settings for an existing installation."""
+    """Manage an installation or edit one setting with --only."""
     run_wizard("configure", options)
 
 
@@ -122,7 +125,7 @@ def status():
     help="Show private workspace diagnostics, even during setup.",
 )
 def doctor(workspace):
-    """Check the model, public routes and local services."""
+    """Check the live model, services, Linear and any GitHub connection."""
     manage("doctor", workspace=workspace)
 
 

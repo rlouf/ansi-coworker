@@ -190,14 +190,47 @@ class Services:
         for role in reversed(tuple(self.children)):
             self.stop(role)
 
+    def replace(self, path, contents, roles):
+        """Reload a private settings file, preserving the tunnel and previous services."""
+        private_file(path)
+        original = path.read_text() if path.exists() else None
+        running = [role for role in roles if self.running(role)]
+        changed = contents != original
+        try:
+            for role in running:
+                self.stop(role)
+            if changed:
+                if contents is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    wizard.save(path, contents)
+            for role in running:
+                getattr(self, role)()
+        except BaseException:
+            self.rollback()
+            if not changed:
+                raise
+            if original is None:
+                path.unlink(missing_ok=True)
+            else:
+                wizard.save(path, original)
+            for role in running:
+                getattr(self, role)()
+            raise
+
+    def settings_current(self):
+        record = json.loads(self.record("receiver").read_text())
+        return (
+            record.get("config")
+            == hashlib.sha256(self.target.receiver.read_bytes()).hexdigest()
+        )
+
     def receiver(self):
         target = self.target
         if self.running("receiver"):
-            record = json.loads(self.record("receiver").read_text())
             require(
-                record["config"]
-                == hashlib.sha256(target.receiver.read_bytes()).hexdigest(),
-                "The running receiver has older settings. Run ./ansi-coworker stop, then setup.",
+                self.settings_current(),
+                "The running receiver has older settings. Run ./ansi-coworker setup to reload.",
             )
         else:
             require(
@@ -366,13 +399,15 @@ def run(command, target):
             stop_all(services)
             print("  Credentials, workspace and journal retained.")
             return
+        if command == "doctor":
+            from .control import inspect, verify
+
+            if not verify(target, inspect(target), probe_model=True):
+                raise SystemExit(1)
+            return
         _, config = settings(target)
         require(not routing.expired(services, config.redirect), routing.RENEW)
         require(target.check(), "Fix the host checks above, then retry.")
-        if command == "doctor":
-            host.model(True, target.ansi)
-            routing.verify(target, config.redirect, active=True)
-            return status(target)
         try:
             funnel.check(target, config.redirect)
             services.receiver()

@@ -1,5 +1,6 @@
 """Interactive and unattended configuration for the single-user quickstart."""
 
+import asyncio
 import getpass
 import hashlib
 import json
@@ -290,10 +291,18 @@ def interview(installation, args, current, original, select_endpoint=None):
                 "Unreadable setup draft. Use --discard-draft to begin again."
             ) from None
         ui.ok(f"Resuming with {len(changes)} saved answers.")
+        if not select_endpoint and args.command == "setup" and not current:
+            fields += [
+                field for field in ("team_id", "actor_ids") if field not in fields
+            ]
     elif args.command == "configure":
         fields = [args.only] if args.only else choose()
     else:
         fields = [field for field in FIELDS if not current.get(key(field))]
+        if select_endpoint and not current:
+            fields = [
+                field for field in fields if field not in ("team_id", "actor_ids")
+            ]
 
     def checkpoint():
         save(
@@ -375,7 +384,7 @@ def unattended(current, config):
     return updates
 
 
-def review(installation, current, changes, *, guided=False):
+def review(installation, current, changes, *, guided=False, grant=None):
     ui.section("Review this installation", 3 if guided else None)
     ui.heading("On this computer")
     for title, target, _ in installation.resources():
@@ -385,8 +394,15 @@ def review(installation, current, changes, *, guided=False):
         ui.rows(
             [
                 (
-                    label + (" (change)" if current.get(key(f)) else ""),
-                    describe(f, changes[key(f)]),
+                    (
+                        {"team_id": "Team", "actor_ids": "Allowed people"}.get(f, label)
+                        if grant
+                        else label
+                    )
+                    + (" (change)" if current.get(key(f)) else ""),
+                    ", ".join(grant.names[item] for item in changes[key(f)].split(","))
+                    if grant and f in ("actor_ids", "team_id")
+                    else describe(f, changes[key(f)]),
                 )
                 for f, label in FIELDS.items()
                 if key(f) in changes
@@ -399,7 +415,12 @@ def review(installation, current, changes, *, guided=False):
             ("Sessions", str(installation.journal)),
         ]
     )
-    ui.note("Your model profile, grants and board settings stay in place.")
+    if grant:
+        ui.note(
+            "Applying saves the Linear grant and restricts access to these people. No agent starts until you approve startup."
+        )
+    else:
+        ui.note("Your model profile, grants and board settings stay in place.")
     print()
 
 
@@ -425,6 +446,15 @@ def configure(installation, args, config, select_endpoint=None):
         updates = interview(installation, args, current, original, select_endpoint)
         if args.command == "configure" and not updates:
             return
+    grant = None
+    if select_endpoint and not current and key("team_id") not in updates:
+        from . import directory
+
+        grant = asyncio.run(directory.discover(installation, updates))
+        updates[key("team_id")] = grant.team
+        updates[key("actor_ids")] = ",".join(
+            uid for uid in grant.names if uid != grant.team
+        )
     changes = {k: v for k, v in updates.items() if current.get(k) != v}
     if args.command == "setup":
         require(
@@ -457,7 +487,7 @@ def configure(installation, args, config, select_endpoint=None):
         raise ValueError(
             "Check the existing receiver database before changing settings."
         ) from None
-    review(installation, current, changes, guided=bool(select_endpoint))
+    review(installation, current, changes, guided=bool(select_endpoint), grant=grant)
     pending = any(not target.exists() for _, target, _ in installation.resources())
     if not pending and not changes:
         if config is None:
@@ -467,7 +497,7 @@ def configure(installation, args, config, select_endpoint=None):
         ui.note("Preview only. Repeat with --apply to install.")
         return
     else:
-        if select_endpoint:
+        if select_endpoint and not grant:
             ui.note(
                 "Apply to prepare these files. You’ll approve background startup separately."
             )
@@ -486,7 +516,14 @@ def configure(installation, args, config, select_endpoint=None):
                 == original,
                 "receiver.env changed. Review it before retrying.",
             )
-            save(installation.receiver, render(original, changes))
+
+            def write_settings():
+                save(installation.receiver, render(original, changes))
+
+            if grant:
+                grant.activate(installation, checked, write_settings)
+            else:
+                write_settings()
         installation.draft.unlink(missing_ok=True)
         if not select_endpoint:
             ui.ok("Host prepared. Restart any running receiver to load changes.")
@@ -527,6 +564,32 @@ def run(args, checkout):
         with locked(installation):
             connect_github(installation)
         return
+    if (
+        installation.receiver.exists()
+        and not installation.draft.exists()
+        and (
+            guided
+            or (
+                args.command == "configure"
+                and config is None
+                and not args.check
+                and not args.only
+                and sys.stdin.isatty()
+            )
+        )
+    ):
+        from . import control, managed
+
+        installation.paths(confirm_profile=confirm if guided else None)
+        connected = False
+        if (installation.state / "bridge.sqlite").exists():
+            with managed.database(installation) as db:
+                connected = managed.authorized(db)
+        if guided or connected:
+            ui.banner("Setup" if guided else "Settings")
+            with locked(installation):
+                control.dashboard(installation)
+            return
     if guided:
         ui.banner(
             "Setup",
@@ -545,7 +608,13 @@ def run(args, checkout):
         ui.note("Setup saves unfinished Linear answers privately on this computer.")
         installation.paths(confirm_profile=confirm)
         prepare_tools(installation)
-    if not installation.check(model=not guided):
+    checks = tuple(installation.checks(model=not guided))
+    if args.check and installation.receiver.exists() and all(ok for _, ok, _ in checks):
+        from . import control
+
+        control.display(installation, control.inspect(installation, checks=checks))
+        return
+    if not ui.report(checks):
         ui.note("See docs/setup.md for fixes. Run make demo for the offline example.")
         if (
             config is None

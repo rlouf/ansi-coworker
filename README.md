@@ -32,14 +32,17 @@ if that directory already exists.
    before installing missing tools. Keep your existing ansi model or
    configure OpenAI or Anthropic. The optional model check may incur a charge.
 2. **Choose how Linear reaches ansi.** Select [Tailscale Funnel](docs/setup.md#tailscale-funnel)
-   for a stable public `ts.net` URL without buying a domain. The wizard asks
-   before publishing. You can also try a temporary Cloudflare tunnel without
+   for a stable public `ts.net` URL without buying a domain. Setup recommends
+   Funnel when it detects a usable installation and asks before publishing.
+   You can also try a temporary Cloudflare tunnel without
    an account or bring your own HTTPS hostname. On a Mac, Funnel requires
    open-source `tailscaled` for Unix socket forwarding.
 3. **Connect Linear.** Create a [Linear agent app](docs/setup.md#connect-linear)
    and copy the redirect and webhook URLs from the terminal into its settings.
-   Choose a team and who can use ansi. Review the settings, approve background
-   startup and open the authorization link in a browser on any computer.
+   Enter the client ID, client secret and webhook signing secret. Open the
+   private authorization link in your browser. Back in the terminal, select
+   your team and the people allowed to use ansi **by name**. Include yourself.
+   Review your choices and approve background startup.
 4. **Try a conversation.** Open a test issue before starting the optional
    check. Start a new comment, select **@ansi** from the mention menu and
    paste the question and code from the terminal after it. Send the comment.
@@ -47,11 +50,12 @@ if that directory already exists.
    checks that both answers reached Linear.
 
 5. **Connect GitHub (optional).** Run [`./ansi-coworker setup --github`](docs/setup.md#connect-github)
-   to jump here if Linear is already connected. Choose **GitHub App** to let
-   ansi clone any repository in the installation, edit and test code in its
-   microVM, and open a draft PR. Enable the signed webhook to request
-   revisions on GitHub. GitHub lets you select all repositories or a
-   subset. A personal token also works for single-repository reads.
+   to jump here if Linear is already connected. Choose **Register a GitHub App
+   in your browser**. Review the prefilled permissions, install the app on
+   the repositories you choose and press Enter. Setup saves the key, discovers
+   the installation and configures signed PR feedback by default. The agent
+   can clone those repositories, edit and test code in its microVM, and open
+   draft PRs. A personal token also works for single-repository reads.
 
 Try a small task in Linear. Select **@ansi** from the mention menu and
 replace the repository names with yours.
@@ -64,6 +68,8 @@ for an empty response.** No mention is needed. The [GitHub guide](docs/setup.md#
 explains who can request edits and when ansi will stop.
 
 To pause, press Ctrl-C. To resume, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
+Once connected, the same command shows your installation. Use it to change
+who can ask for work, check connections, repair a route or repeat the test.
 Type `?` at a **Help me choose** menu for advice. Use `./ansi-coworker setup --help` to see all setup options.
 Already running ansi-linear? [Upgrade your existing installation](docs/setup.md#upgrade-from-ansi-linear).
 You can also [try the offline demo](#try-it-offline) without accounts or a VM.

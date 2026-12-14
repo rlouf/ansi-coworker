@@ -45,6 +45,42 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             )
         data = await request.json()
         if request.path == "/graphql":
+            page = {"hasNextPage": False, "endCursor": None}
+            if data["query"].startswith("query SetupTeams"):
+                return web.json_response(
+                    {
+                        "data": {
+                            "teams": {
+                                "nodes": [
+                                    {"id": self.team, "name": "Test", "key": "TST"}
+                                ],
+                                "pageInfo": page,
+                            }
+                        }
+                    }
+                )
+            if data["query"].startswith("query SetupMembers"):
+                return web.json_response(
+                    {
+                        "data": {
+                            "team": {
+                                "id": self.team,
+                                "members": {
+                                    "nodes": [
+                                        {
+                                            "id": self.actor,
+                                            "name": "Operator",
+                                            "displayName": "tester",
+                                            "active": True,
+                                            "app": False,
+                                        }
+                                    ],
+                                    "pageInfo": page,
+                                },
+                            }
+                        }
+                    }
+                )
             if data["query"].startswith("query Installation"):
                 return web.json_response(
                     {
@@ -242,15 +278,11 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             ("Public HTTPS origin > ", "https://ansi.example.org"),
             ("HTTPS are ready > ", ""),
             ("OAuth client ID > ", "client"),
-            ("Team UUID > ", self.team),
-            ("Allowed user IDs > ", self.actor),
             ("OAuth client secret > ", self.secret),
             ("Webhook signing secret > ", self.signing),
-            ("Apply these changes? [y/N] ", "y"),
-            ("Start and connect the agent now? [y/N] ", "y"),
         ):
             await expect(prompt, answer)
-        output = await expect("Press Enter after Linear confirms installation > ")
+        output = await expect("Waiting for browser approval")
         link = next(
             line
             for line in output.decode().splitlines()
@@ -261,7 +293,10 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             "/oauth/callback", params={"state": nonce, "code": secrets.token_hex()}
         ) as response:
             self.assertEqual(response.status, 200)
-        process.stdin.write(b"\n")
+        await expect("Team [1] > ", "")
+        await expect("People > ", "1")
+        await expect("Apply these changes? [y/N] ", "y")
+        await expect("Start and connect the agent now? [y/N] ", "y")
         await expect("This uses your model. [y/N] ", "y", timeout=600)
         for followup, question in enumerate((guided.QUESTION, guided.FOLLOWUP)):
             directions = await expect(question + " [")
