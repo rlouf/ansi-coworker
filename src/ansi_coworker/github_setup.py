@@ -51,7 +51,11 @@ class Connection:
         if self.app:
             try:
                 self.app.validate(target.workspace)
-                self.app.validate(github_host.home(target, coding=True) / "work/live")
+                self.app.validate(
+                    github_host.home(target, coding=True)
+                    / github_host.CODING_WORKSPACE
+                    / "live"
+                )
             except GitHubError as error:
                 raise ValueError(str(error)) from None
         return github_host.runtime(target, target.runtime_env(), self)
@@ -181,6 +185,11 @@ def feedback(existing, config, token=""):
     ui.note(
         "On PRs linked in Linear, your comments, inline comments and submitted reviews can wake ansi."
     )
+    if not token:
+        ui.note(
+            "On drafts ansi opened, the connected reviewer can request changes directly on GitHub. "
+            "The agent can push a follow-up commit to the same branch and report back in Linear. Pushes can trigger CI."
+        )
     signing = ""
     if wizard.confirm("Enable a signed GitHub webhook for these events?"):
         ui.note(
@@ -316,7 +325,10 @@ def instructions(connection, redirect):
                 redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
             )
             ui.note(
-                "New drafts are watched automatically. To link another PR reply watch PR owner/repo#42 in its Linear thread."
+                "New drafts are watched automatically. Leave a comment on the draft asking for a change. Check the same PR for a commit and Linear for the test results."
+            )
+            ui.note(
+                "For updates on another PR, reply watch PR owner/repo#42 in its Linear thread. Use unwatch PR owner/repo#42 to stop."
             )
         return
     ui.value(
@@ -402,6 +414,13 @@ def setup(target):
             existing if existing and not existing.app else None, config
         )
     ui.heading("Review GitHub access")
+    permissions = "Read only"
+    if connection.app:
+        permissions = (
+            "Clone, open and revise drafts"
+            if connection.signing
+            else "Clone and open drafts"
+        )
     ui.rows(
         [
             (
@@ -409,7 +428,7 @@ def setup(target):
                 connection.repo
                 + (" (installed repositories)" if connection.app else ""),
             ),
-            ("Permissions", "Clone and open drafts" if connection.app else "Read only"),
+            ("Permissions", permissions),
             ("PR events", "Your comments and reviews" if connection.signing else "Off"),
             ("Private settings", str(target.github)),
         ]

@@ -25,8 +25,13 @@ def api(token, endpoint, body=None):
         return {"full_name": "sample/example", "id": 81, "default_branch": "main"}
     if endpoint.startswith("/repos/sample/example/pulls?"):
         return []
-    assert endpoint == "/repos/sample/example/pulls" and body["draft"]
-    branch = body["head"]
+    if endpoint == "/repos/sample/example/pulls/44":
+        assert body is None
+        branch = (root / "draft-branch").read_text()
+    else:
+        assert endpoint == "/repos/sample/example/pulls" and body["draft"]
+        branch = body["head"]
+        (root / "draft-branch").write_text(branch)
     sha = (
         run(["git", "rev-parse", branch], cwd=remote, capture_output=True, check=True)
         .stdout.strip()
@@ -42,7 +47,7 @@ def api(token, endpoint, body=None):
 
 
 with (
-    patch.object(repositories, "remote", return_value=remote),
+    patch.object(repositories, "remote", return_value=remote.as_uri()),
     patch.object(repositories, "api", side_effect=api),
     patch.object(git_tools.App, "token", return_value="offline"),
     patch("subprocess.run", side_effect=local),

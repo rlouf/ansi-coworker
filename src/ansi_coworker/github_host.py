@@ -18,11 +18,26 @@ REVISION = "487cfbd4ca74082a6027f1b5146d9a99099ce718"
 PLUGIN = "github-reads"
 WORK = "github-work"
 SERVER = "github-mcp-server"
+# Version the bundled agent, schema and helper independently of the Rust host.
+CODING_WORKSPACE = "work-v2"
 
 
 def home(target, coding=False):
     profile = "github-app" if coding else "github-host"
     return target.data / f"{profile}-{REVISION[:12]}"
+
+
+def coding_workspace(target, root):
+    dest = root / CODING_WORKSPACE
+    if not dest.exists():
+        # Also runs when upgrading an existing App profile on restart. Keep
+        # older workspaces outside the new guest mount, including local edits.
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            stage = Path(tmp) / "work"
+            stage.mkdir(mode=0o700)
+            target.prepare_workspace(stage)
+            stage.rename(dest)
+    return dest / "live"
 
 
 def manifests(target, coding):
@@ -183,11 +198,8 @@ def prepare(target, *, coding=False):
             "GitHub requires both MCP policy hooks. See docs/runtime.md.",
         )
         (root / ".ansi/models.toml").symlink_to(target.profile)
-        # Older guided installations keep their own agent and skill files.
-        # Stage a versioned workspace so enabling Git never overwrites edits.
         if coding:
-            (root / "work").mkdir()
-            target.prepare_workspace(root / "work")
+            coding_workspace(target, root)
         root.rename(dest)
     ui.ok("Installed GitHub MCP Server and verified both policy hooks")
 
@@ -198,7 +210,7 @@ def runtime(target, env, connection):
     require(root.resolve() == root and root.is_dir(), message)
     # A workspace plugin takes precedence over an installed one. Do not give
     # a substituted plugin access to the operator's GitHub credential.
-    workspace = root / "work/live" if connection.app else target.workspace
+    workspace = coding_workspace(target, root) if connection.app else target.workspace
     require(workspace.resolve() == workspace and workspace.is_dir(), message)
     for name, source in manifests(target, connection.app).items():
         manifest = root / ".ansi/plugins" / name / "plugin.yaml"

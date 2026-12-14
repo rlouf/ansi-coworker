@@ -256,6 +256,14 @@ An inline comment and an approval with an empty body arrive while ansi is
 down. On restart they produce one turn each in the original Linear thread,
 including the correct source links. Redelivering the approval adds no turn.
 
+The [GitHub App tests](../tests/live/test_repositories.py) open a draft
+against a disposable local repository, send the same signed inline comment
+twice and check for one new commit on that branch and a link in Linear.
+The runtime test uses mounted Git tools with a scripted model. The VM test
+also runs the guest commands. GitHub API responses come from fixtures.
+Local Git tests cover subsequent revisions, interrupted pushes, concurrent
+human updates, changed PRs and read-only watches.
+
 Other tests exercise invalid signatures, ordinary issues, bots, unknown
 reviewers, a second thread trying to claim a watch, configuration changes,
 issue closure and an unwatch during a running turn. A subsequent Linear

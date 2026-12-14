@@ -127,6 +127,7 @@ class GitHubSetup(unittest.TestCase):
         self.assertEqual(api.call_args_list[0].args[1], "/app/installations/317")
         self.assertEqual(api.call_args.args[1], "/installation/repositories?per_page=1")
         self.assertIn("2 accessible repositories", self.output.getvalue())
+        self.assertIn("follow-up commit", self.output.getvalue())
         connection = setup.load(self.target)
         self.assertEqual(connection.repo, "operator/*")
         self.assertEqual(connection.reviewer, "13")
@@ -140,6 +141,11 @@ class GitHubSetup(unittest.TestCase):
             self.assertEqual(
                 api.call_args.args[2],
                 {"repositories": ["tool"], "permissions": {"contents": "read"}},
+            )
+            connection.app.token("operator/tool", review=True)
+            self.assertEqual(
+                api.call_args.args[2]["permissions"],
+                {"contents": "read", "pull_requests": "read"},
             )
             connection.app.token("operator/tool", write=True)
             self.assertEqual(
@@ -235,6 +241,28 @@ class GitHubSetup(unittest.TestCase):
         self.target.github.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "0600"):
             setup.load(self.target)
+
+    def test_coding_workspace_upgrades_once_without_replacing_custom_files(self):
+        target = self.target
+        root = github_host.home(target, coding=True)
+        old = root / "work/live"
+        old.mkdir(parents=True)
+        (old / "custom").write_text("mine")
+        live = github_host.coding_workspace(target, root)
+        self.assertNotEqual(live.parent, old.parent)
+        self.assertEqual((old / "custom").read_text(), "mine")
+        for name in (
+            "skills/answer/bin/github-work",
+            "skills/answer/SKILL.md",
+            "events/github.feedback.json",
+            "agents/liaison.md",
+        ):
+            self.assertEqual(
+                (live / name).read_bytes(), (ROOT / "live" / name).read_bytes()
+            )
+        with patch.object(target, "prepare_workspace") as prepare:
+            self.assertEqual(github_host.coding_workspace(target, root), live)
+            prepare.assert_not_called()
 
     def test_runtime_keeps_secrets_out_of_workspace_and_checks_manifest(self):
         target = self.target

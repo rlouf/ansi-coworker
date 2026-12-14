@@ -155,10 +155,20 @@ class FeedbackTest(GitHubDeliveries, Example):
         self.assertFalse(self.queued())
         for kind in (COMMENT, INLINE, REVIEW):
             data = feedback(kind)
+            if kind == INLINE:
+                data["comment"].update(
+                    commit_id="a" * 40, side="RIGHT", diff_hunk="+private"
+                )
             data["sender"]["login"] = "renamed"
             data["review" if kind == REVIEW else "comment"]["user"]["login"] = "renamed"
             await self.post(kind, data)
         self.assertEqual(len(self.queued()), 3)
+        for row in self.queued():
+            self.assertTrue(
+                {"can_revise", "reviewed_sha", "side", "diff_hunk"}.isdisjoint(
+                    json.loads(row["feedback"])
+                )
+            )
         self.assertEqual(self.owner_lookups, 1)
 
     async def test_only_a_signed_followup_can_watch(self):

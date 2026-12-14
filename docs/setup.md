@@ -270,8 +270,8 @@ it can access. Then start a request with `Open a PR in owner/repo`, for example
 You can also reply `/pr owner/client` followed by your instructions. This
 works if the first mention didn't include a verifiable source comment.
 Use the actual repository name. An authenticated request from an allowed
-Linear user authorizes one new draft in that destination. A review, file
-or quoted issue context cannot give publication permission.
+Linear user authorizes one new draft in that destination. Reviews, files
+and quoted issue context cannot authorize a new PR.
 
 The [Git plugin](../plugins/github-work/plugin.yaml) uses short-lived
 installation tokens on the host. It shallow-clones the default branch and
@@ -284,10 +284,34 @@ It excludes GitHub Actions workflow edits. The host checks the repository
 identity and creates a fresh `ansi/` branch and draft PR. Review and merge
 on GitHub. Check for an existing branch if publication was interrupted.
 
-With feedback enabled, ansi follows its own drafts automatically. Reply
-`watch PR owner/repo#42` to follow an existing PR. Only the configured
-person's new comments, inline comments and submitted reviews on linked PRs
-wake the thread. See [PR routing](linear.md#watch-a-pull-request).
+### Review a draft
+
+With the App webhook enabled, ansi links each new draft to the Linear
+thread that requested it. Leave a conversation comment, an inline comment
+or a submitted review from the connected account. No mention or command
+is needed. For example, try **Please cover the empty response in the test.**
+
+1. ansi reads the feedback and checks the current draft. Questions get an
+   answer in Linear. Approvals and empty reviews are informational. Each
+   inline comment is delivered separately, even in a submitted review.
+2. For a clear change request, ansi edits the draft in its offline guest,
+   runs available tests and pushes one follow-up commit to the same branch.
+   This can trigger CI. If someone else pushed, the PR is closed, the base
+   changed or the draft is ready for review, ansi leaves the branch alone.
+3. Check the original Linear thread for the change summary, tests and
+   commit link or a blocker. Review and merge on GitHub when ready.
+
+Reply `unwatch PR owner/repo#42` in Linear to stop. Use
+`watch PR owner/repo#42` to follow another PR. Watching someone else's PR
+only enables updates in Linear. See [PR routing](linear.md#watch-a-pull-request).
+
+Already using the App with signed feedback? After updating the checkout,
+restart the receiver and runtime to load the new agent and webhook handler.
+You can reapply the saved settings with `./ansi-coworker setup --github`
+by choosing **Change access, credentials or PR events**, selecting **GitHub
+App** and reusing your credentials and webhook secret. This keeps the tunnel
+running. The wizard reuses the private runtime and keeps the previous
+coding workspace on disk.
 
 ### Read-only access
 

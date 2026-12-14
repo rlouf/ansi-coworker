@@ -199,42 +199,41 @@ class RuntimeExample(Example):
     @asynccontextmanager
     async def mounted_calls(self, plugin, tools):
         """Hold one scripted turn open and use its real mounted tool actions."""
-        from ansi import Runtime
-
         self.running, self.release = asyncio.Event(), asyncio.Event()
         await self.deliver(event("paused"))
         await self.activity("thought", "paused")
         async with self.runtime():
             try:
                 await asyncio.wait_for(self.running.wait(), 10)
-                status = json.loads(await self.ansi("runtime", "status", "--json"))
-                async with Runtime.connect("unix://" + status["socket"]) as runtime:
-                    ns = runtime.namespace
-                    # This isolated runtime has exactly one actor. Use the same
-                    # 9P actions as the guest while shell execution is disabled.
-                    (actor,) = [
-                        name for name in await ns.list("") if name.startswith("p-")
-                    ]
-                    base = f"{actor}/.actions/{plugin}"
-                    self.assertEqual(set(await ns.list(base)), tools)
-
-                    async def call(name, arguments):
-                        async with asyncio.timeout(10):
-                            receipt = json.loads(
-                                await ns.call(
-                                    f"{base}/{name}/call", {"input": arguments}
-                                )
-                            )
-                            self.assertTrue(receipt["ok"], receipt)
-                            return json.loads(
-                                await ns.read(
-                                    actor + receipt["resource_path"] + "/result"
-                                )
-                            )
-
+                async with self.mounted_actions(plugin, tools) as call:
                     yield call
             finally:
                 self.release.set()
+
+    @asynccontextmanager
+    async def mounted_actions(self, plugin, tools):
+        from ansi import Runtime
+
+        status = json.loads(await self.ansi("runtime", "status", "--json"))
+        async with Runtime.connect("unix://" + status["socket"]) as runtime:
+            ns = runtime.namespace
+            # This isolated runtime has exactly one actor. Use the same
+            # 9P actions as the guest while shell execution is disabled.
+            (actor,) = [name for name in await ns.list("") if name.startswith("p-")]
+            base = f"{actor}/.actions/{plugin}"
+            self.assertEqual(set(await ns.list(base)), tools)
+
+            async def call(name, arguments):
+                async with asyncio.timeout(10):
+                    receipt = json.loads(
+                        await ns.call(f"{base}/{name}/call", {"input": arguments})
+                    )
+                    self.assertTrue(receipt["ok"], receipt)
+                    return json.loads(
+                        await ns.read(actor + receipt["resource_path"] + "/result")
+                    )
+
+            yield call
 
 
 class RuntimeTest(RuntimeExample):

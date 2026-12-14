@@ -133,8 +133,10 @@ class App:
         )
         return info["account"], count
 
-    def token(self, repo=None, *, write=False):
+    def token(self, repo=None, *, write=False, review=False):
         permissions = {"contents": "read"} if repo else {"metadata": "read"}
+        if review:
+            permissions["pull_requests"] = "read"
         if write:
             check(repo, "A repository is required to publish.")
             permissions = {"contents": "write", "pull_requests": "write"}

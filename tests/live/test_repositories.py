@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from fixture import Example, event, reply
 from test_github import CALLER
+from test_github_feedback import COMMENT, INLINE, REVIEW, GitHubDeliveries, feedback
 from test_runtime import RuntimeExample
 from test_setup import ROOT
 
@@ -20,8 +21,10 @@ from ansi_coworker.bridge import (
     git_tools,
     github,
     linear,
+    read_policy,
     repositories,
     state,
+    turns,
     webhooks,
 )
 from ansi_coworker.github_app import App, GitHubError
@@ -144,7 +147,11 @@ class RepositoryTest(unittest.TestCase):
             command(where, "commit", "-m", "original")
             self.remotes[repo] = where
         self.enterContext(
-            patch.object(repositories, "remote", side_effect=self.remotes.get)
+            patch.object(
+                repositories,
+                "remote",
+                side_effect=lambda repo: self.remotes[repo].as_uri(),
+            )
         )
         # Keep the production protocol check. Use file transport only in this test.
         run = subprocess.run
@@ -174,6 +181,13 @@ class RepositoryTest(unittest.TestCase):
             self.assertIn(repo, self.remotes)
             return {"full_name": repo, "id": 81, "default_branch": "main"}
         self.assertTrue(endpoint.startswith("/repos/sample/repo/pulls"))
+        if endpoint.endswith("/pulls/44"):
+            self.assertIsNone(body)
+            pr = self.pulls[0]
+            pr["head"]["sha"] = command(
+                self.remotes[TARGET], "rev-parse", pr["head"]["ref"]
+            )
+            return pr
         if body is None:
             return self.pulls
         self.assertEqual(body["base"], "main")
@@ -206,6 +220,181 @@ class RepositoryTest(unittest.TestCase):
         HELPER["submit"](
             REQUEST, repo, root, "Greet", "Tested", ["hello.py", "test.py", "old"]
         )
+
+    def open_draft(self):
+        root = self.checkout()
+        (root / "hello.py").write_text("print('hi')\n")
+        self.submit(root)
+        self.config = replace(
+            self.config,
+            github=github.GitHub("sample/*", "secret", 71, installation="2"),
+        )
+        return self.pulls[0]["head"]["ref"]
+
+    def review(self, kind=COMMENT, number=44, item=1, repo_id=81, **fields):
+        self.db.execute("UPDATE inbox SET finished=1")
+        data = feedback(kind, number=number, item_id=item)
+        data["installation"] = {"id": 2}
+        data["repository"]["id"] = repo_id
+        data["review" if kind == REVIEW else "comment"].update(fields)
+        delivery = f"{kind}-{item}"
+        self.assertTrue(github.accept(self.db, self.config, kind, delivery, data))
+        self.assertFalse(
+            github.accept(self.db, self.config, kind, delivery + "-retry", data)
+        )
+        self.db.execute("UPDATE inbox SET event=request WHERE finished=0")
+        return self.db.execute(
+            "SELECT request FROM work_items WHERE finished=0"
+        ).fetchone()[0]
+
+    def edit(self, request, before="hi", after="welcome"):
+        root = self.home / "guest" / request
+        HELPER["checkout"](request, TARGET, root)
+        self.assertEqual((root / "hello.py").read_text(), f"print('{before}')\n")
+        (root / "hello.py").write_text(f"print('{after}')\n")
+        return lambda: HELPER["submit"](
+            request, TARGET, root, "Revise", "Tested", ["hello.py"]
+        )
+
+    def test_owner_feedback_builds_on_latest_draft_and_recovers_lost_push(self):
+        branch = self.open_draft()
+        remote = self.remotes[TARGET]
+        original = parent = command(remote, "rev-parse", branch)
+        before = "hi"
+        for kind in (COMMENT, INLINE, REVIEW):
+            key = self.review(
+                kind,
+                state="changes_requested",
+                body=f"Say {kind}",
+                commit_id=original,
+                path="hello.py",
+                side="RIGHT",
+                diff_hunk="+print('hi')",
+            )
+            meta = json.loads(
+                self.db.execute(
+                    "SELECT metadata FROM github_feedback WHERE request=?", (key,)
+                ).fetchone()[0]
+            )
+            self.assertTrue(meta["can_revise"])
+            if kind == INLINE:
+                self.assertEqual(
+                    (meta["reviewed_sha"], meta["side"], meta["diff_hunk"]),
+                    (original, "RIGHT", "+print('hi')"),
+                )
+            publish = self.edit(key, before, kind)
+            publish()
+            head = command(remote, "rev-parse", branch)
+            self.assertEqual(command(remote, "rev-parse", branch + "^"), parent)
+            self.assertEqual(
+                command(remote, "show", branch + ":hello.py"), f"print('{kind}')"
+            )
+            # Restart between the successful push and SQLite confirmation.
+            self.db.execute(
+                "UPDATE repo_revisions SET confirmed=0 WHERE request=?", (key,)
+            )
+            publish()
+            publish()
+            self.assertEqual(command(remote, "rev-parse", branch), head)
+            self.assertIn(
+                f"/pull/44/commits/{head}", github.revision_receipt(self.db, key)
+            )
+            before, parent = kind, head
+        self.assertEqual(len(self.pulls), 1)
+        self.assertEqual(command(remote, "show", "main:hello.py"), "print('hello')")
+        self.assertEqual(command(remote, "rev-list", "--count", branch), "5")
+
+    def test_review_never_grants_broad_git_or_authorizes_other_watches(self):
+        self.open_draft()
+        github.change_watch(self.db, TARGET, 45, "thread", "human", "watch")
+        for fields in (
+            {"kind": REVIEW, "body": "approved"},
+            {"kind": REVIEW, "item": 2, "state": "changes_requested", "body": None},
+            {"number": 45},
+            {"item": 2, "repo_id": 82},
+        ):
+            with self.assertRaisesRegex(GitHubError, "read-only"):
+                self.tool("clone", repo=TARGET, request=self.review(**fields), offset=0)
+        key = self.review(INLINE)
+        self.token.reset_mock()
+        with self.assertRaises(GitHubError):
+            self.tool("repositories", request=key, page=1)
+        with self.assertRaises(GitHubError):
+            self.tool("clone", repo="sample/library", request=key, offset=0)
+        for env in (
+            {"ANSI_GITHUB_FEEDBACK_USER": "72"},
+            {"GITHUB_APP_INSTALLATION_ID": "3"},
+        ):
+            with patch.dict(os.environ, env), self.assertRaises(GitHubError):
+                self.tool("clone", repo=TARGET, request=key, offset=0)
+        self.token.assert_not_called()
+
+    def test_next_comment_recovers_only_a_recorded_push_after_restart(self):
+        branch = self.open_draft()
+        key = self.review()
+        self.edit(key)()
+        head = command(self.remotes[TARGET], "rev-parse", branch)
+        row = self.db.execute(
+            "SELECT * FROM work_items WHERE request=?", (key,)
+        ).fetchone()
+        with self.assertLogs(turns.LOG):
+            turns.report(self.db, row, "silent")
+        self.assertIn(
+            head,
+            self.db.execute(
+                "SELECT body FROM outbox WHERE request=?", (key,)
+            ).fetchone()[0],
+        )
+        self.db.execute("UPDATE repo_revisions SET confirmed=0 WHERE request=?", (key,))
+        self.edit(self.review(item=2), before="welcome", after="again")()
+        self.assertIn(head, github.revision_receipt(self.db, key))
+        self.assertEqual(command(self.remotes[TARGET], "rev-parse", branch + "^"), head)
+
+    def test_recheck_draft_fork_stop_and_unwatch_before_push(self):
+        branch = self.open_draft()
+        key = self.review()
+        publish = self.edit(key)
+        pr = self.pulls[0]
+        for obj, change in (
+            (pr, {"draft": False}),
+            (pr, {"state": "closed"}),
+            (pr, {"number": 45}),
+            (pr["base"], {"ref": "other"}),
+            (pr["head"], {"repo": {"id": 82}}),
+            (pr["head"], {"ref": "main"}),
+        ):
+            with patch.dict(obj, change), self.assertRaises(GitHubError):
+                publish()
+        self.db.execute("UPDATE threads SET stopped=1")
+        with self.assertRaises(read_policy.Unavailable):
+            publish()
+        self.db.execute("UPDATE threads SET stopped=0")
+        github.change_watch(self.db, TARGET, 44, "thread", "human", "unwatch")
+        github.change_watch(self.db, TARGET, 44, "thread", "human", "watch")
+        with self.assertRaises(read_policy.Unavailable):
+            publish()
+        self.assertEqual(
+            command(self.remotes[TARGET], "rev-list", "--count", branch), "2"
+        )
+
+    def test_human_push_after_preflight_wins(self):
+        branch = self.open_draft()
+        remote = self.remotes[TARGET]
+        publish = self.edit(self.review())
+        git = repositories.git
+
+        def race(path, action, *args, **kwargs):
+            if action == "push":
+                command(remote, "switch", branch)
+                command(remote, "commit", "--allow-empty", "-m", "human")
+                command(remote, "switch", "main")
+            return git(path, action, *args, **kwargs)
+
+        with patch.object(repositories, "git", race), self.assertRaises(GitHubError):
+            publish()
+        self.assertEqual(command(remote, "log", "-1", "--format=%s", branch), "human")
+        with self.assertRaisesRegex(GitHubError, "Someone else"):
+            self.tool("clone", repo=TARGET, request=self.review(item=2), offset=0)
 
     def test_multi_repo_clone_edit_test_push_draft_retry_and_watch(self):
         original = command(self.remotes[TARGET], "rev-parse", "HEAD")
@@ -317,7 +506,8 @@ class RepositoryTest(unittest.TestCase):
         self.assertFalse(self.db.execute("SELECT 1 FROM repo_changes").fetchall())
 
 
-async def install_git_fixture(test):
+async def run_git_review(test):
+    """Run the same signed round trip via mounted actions and in the VM."""
     import shutil
 
     remote = test.root / "example"
@@ -335,18 +525,59 @@ async def install_git_fixture(test):
     test.env.update(
         PATH=str(test.root) + ":" + test.env["PATH"],
         ANSI_LINEAR_GITHUB_REPO="sample/*",
-        ANSI_GITHUB_FEEDBACK_USER="0",
+        ANSI_GITHUB_FEEDBACK_USER="71",
         **App("1", "2", str(key)).values(),
     )
     await test.ansi("plugins", "install", ROOT / "plugins/github-work", "--no-connect")
+    await test.client.close()
+    test.config = replace(
+        test.config,
+        git_installation="2",
+        github=github.GitHub("sample/*", "fixture", 71, installation="2"),
+    )
+    await test.start_receiver()
+    data = event()
+    data["agentSession"]["comment"] = {
+        "userId": "human",
+        "body": "/pr sample/example hello",
+    }
+    async with test.runtime():
+        await test.deliver(data)
+        await test.activity("thought")
+        body, _, _ = await test.activity("response")
+        url = "https://github.com/sample/example/pull/44"
+        test.assertIn(url, body)
+        head = test.db.execute("SELECT head FROM repo_changes").fetchone()[0]
+        test.assertEqual(command(remote, "show", head + ":greeting"), "hi")
+
+        review = feedback(INLINE, number=44)
+        review.update(
+            installation={"id": 2}, repository={"full_name": "sample/example", "id": 81}
+        )
+        review["comment"].update(
+            path="greeting", line=1, body="Say welcome instead.", commit_id=head
+        )
+        await GitHubDeliveries.post(test, INLINE, review)
+        await GitHubDeliveries.post(test, INLINE, review)
+        body, _, _ = await test.activity("response")
+        branch = (test.root / "draft-branch").read_text()
+        updated = command(remote, "rev-parse", branch)
+        test.assertIn(f"{url}/commits/{updated}", body)
+        test.assertEqual(command(remote, "rev-parse", branch + "^"), head)
+        test.assertEqual(command(remote, "show", branch + ":greeting"), "welcome")
+        test.assertEqual(len(test.turns), 2)
 
 
 class GitMounted(RuntimeExample):
-    async def test_real_ansi_plugin_and_guest_helper(self):
-        await install_git_fixture(self)
-        async with self.mounted_calls("github-work", set(git_tools.TOOLS)) as call:
-            request = "session:paused"
-            github.grant(self.db, request, "2", "/pr sample/example hello")
+    async def answer(self, trigger):
+        payload = trigger["payload"]
+        request = payload["request_id"]
+        review = payload["mode"] == "github"
+        if review:
+            self.assertTrue(payload["can_revise"])
+            self.assertEqual(payload["body"], "Say welcome instead.")
+            self.assertEqual(payload["path"], "greeting")
+        async with self.mounted_actions("github-work", set(git_tools.TOOLS)) as call:
             loop = asyncio.get_running_loop()
 
             def tool(name, **args):
@@ -357,13 +588,13 @@ class GitMounted(RuntimeExample):
 
             with patch.dict(HELPER["submit"].__globals__, tool=tool):
                 repo = "sample/example"
-                root = self.root / "guest"
+                root = self.root / ("revision" if review else "guest")
                 await asyncio.to_thread(HELPER["checkout"], request, repo, root)
                 self.assertEqual(
                     (root / "data").read_bytes(),
                     (self.root / "example/data").read_bytes(),
                 )
-                (root / "greeting").write_text("hi\n")
+                (root / "greeting").write_text("welcome\n" if review else "hi\n")
                 await asyncio.to_thread(
                     HELPER["submit"],
                     request,
@@ -373,7 +604,7 @@ class GitMounted(RuntimeExample):
                     "Tested",
                     ["greeting"],
                 )
-                self.assertEqual(
-                    github.draft_url(self.db, request),
-                    "https://github.com/sample/example/pull/44",
-                )
+        return {"body": "Updated the greeting."}
+
+    async def test_real_ansi_plugin_and_guest_helper(self):
+        await run_git_review(self)
