@@ -13,9 +13,10 @@ You decide when to close the issue.
 
 ## Interactive setup
 
-Run this in a private terminal as a regular user on a dedicated x86-64
-Ubuntu 24.04 host with KVM, curl, Git and Python 3. Have your model API
-key and Linear workspace admin access ready.
+Use **macOS 13+ on Apple Silicon** with vfkit or **x86-64 Ubuntu 24.04**
+with QEMU and KVM. Run this as a regular user in a private terminal with
+curl, Git and Python 3. Have your model API key and Linear workspace
+admin access ready.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-linear/main/install.sh | sh
@@ -25,13 +26,14 @@ The [installer](install.sh) clones the repository into `~/ansi-coworker`
 and starts the [wizard](docs/setup.md) in the same terminal. It stops
 if that directory already exists.
 
-1. **Check the host and choose a model.** The wizard checks KVM and asks
+1. **Check the host and choose a model.** The wizard checks virtualization and asks
    before installing missing tools. Keep your existing ansi model or
    configure OpenAI or Anthropic. The optional model check may incur a charge.
 2. **Choose how Linear reaches ansi.** Select [Tailscale Funnel](docs/setup.md#tailscale-funnel)
    for a stable public `ts.net` URL without buying a domain. The wizard asks
    before publishing. You can also try a temporary Cloudflare tunnel without
-   an account or bring your own HTTPS hostname.
+   an account or bring your own HTTPS hostname. On a Mac, Funnel requires
+   open-source `tailscaled` for Unix socket forwarding.
 3. **Connect Linear.** Create a [Linear agent app](docs/setup.md#connect-linear)
    and copy the redirect and webhook URLs from the terminal into its settings.
    Choose a team and who can use ansi. Review the settings, approve background
@@ -42,7 +44,7 @@ if that directory already exists.
 
 To pause, press Ctrl-C. To resume, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
 Already running ansi-linear? [Upgrade your existing installation](docs/setup.md#upgrade-from-ansi-linear).
-You can also [try the offline demo](#try-it-offline) without accounts or KVM.
+You can also [try the offline demo](#try-it-offline) without accounts or a VM.
 
 ## Example conversation
 
@@ -87,7 +89,7 @@ issues. Only the receiver writes to Linear.
 | --- | --- | --- |
 | [Replay the conversation](#try-it-offline) | Git, Make, Python 3.11+ | Scripted events and replies. No accounts, network after cloning or API fees. |
 | [Run real ansi locally](#verify-a-change-locally) | Linux, uv, ansi v0.10.0, Git and Bubblewrap | A real restart, tests and a reviewable diff with a scripted model and local APIs. No keys or provider charges. |
-| [Connect a Linear test team](#interactive-setup) | Linear admin access, a model and a persistent Linux host with KVM | Real replies and optional private patches. Budget for hosting, model usage and your Linear plan. No GitHub integration required. |
+| [Connect a Linear test team](#interactive-setup) | Linear admin access, a model and an awake Apple Silicon Mac or Linux host | Real replies on either platform. Optional private patches on Linux. No GitHub integration required. |
 | [Publish a draft PR](docs/draft-pr.md) | The connected installation, a disposable GitHub repository, publishing credential and signed check webhook | Creates branches and draft PRs. GitHub Actions minutes and storage may cost extra. Merging stays with you. |
 
 ## Manage the agent

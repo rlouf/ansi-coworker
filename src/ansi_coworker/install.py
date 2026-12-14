@@ -3,6 +3,7 @@
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -199,6 +200,8 @@ class Installation:
             except (ValueError, AttributeError, TypeError):
                 raise ValueError("Check ~/.ansi/models.toml syntax.") from None
         runtime = {k: v for k, v in env.items() if k in allowed}
+        if sys.platform == "darwin" and (binary := host.vfkit()):
+            runtime["ANSI_VFKIT"] = binary
         runtime.update(
             ANSI_LINEAR_STATE_DIR=str(self.state),
             ANSI_LINEAR_WORKSPACE=str(self.workspace),
@@ -226,7 +229,10 @@ class Installation:
             ("Private storage", self.paths),
             ("Workspace and plugins", self.inspect),
             (f"ansi {bootstrap.ANSI_VERSION}", self.binaries),
-            ("QEMU and KVM", host.virtualization),
+            (
+                "vfkit" if sys.platform == "darwin" else "QEMU and KVM",
+                host.virtualization,
+            ),
         )
         if model:
             checks += (("Default model", lambda: host.model(False, self.ansi)),)

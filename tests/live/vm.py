@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 from uuid import uuid4
 
 from evidence import measurements
@@ -75,7 +76,7 @@ class GuestTools:
 
 class Guest(GuestTools, Clarifications):
     async def prepare_runtime(self, home):
-        # Use the actual installed workspace, plugin and boot files on KVM.
+        # Use the actual installed workspace, plugin and boot files.
         # The listener still targets the test's isolated loopback receiver.
         (home / ".ansi/models.toml").chmod(0o600)
         config = home / "settings.toml"
@@ -119,7 +120,11 @@ class Guest(GuestTools, Clarifications):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        measurements["linux_boot"] = "v0.10.0 with single-open virtio console"
+        measurements["linux_boot"] = (
+            "v0.10.0 on vfkit"
+            if sys.platform == "darwin"
+            else "v0.10.0 with single-open virtio console"
+        )
         self.filter_override = None  # The guest must stage the wait, never the SDK.
 
     async def test_restart_releases_worker_and_later_followup_still_routes(self):

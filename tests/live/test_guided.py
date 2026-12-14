@@ -205,9 +205,9 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
     def test_stale_pid_never_signals_another_process(self):
         wizard.save(
             self.services.record("runtime"),
-            json.dumps({"pid": os.getpid(), "instance": "unrelated"}),
+            json.dumps({"pid": os.getpid(), "instance": "f" * 32}),
         )
-        with patch("signal.pidfd_send_signal") as send:
+        with patch("signal.pidfd_send_signal", create=True) as send:
             self.services.stop("runtime")
             send.assert_not_called()
 
@@ -322,7 +322,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         ):
             funnel.setup(self.target)
         (self.home / "help").write_text("localhost:port")
-        with self.assertRaisesRegex(ValueError, "update Tailscale"):
+        with self.assertRaisesRegex(ValueError, "Install or update"):
             funnel.setup(self.target)
         sudo.assert_not_called()
         self.assertFalse(funnel.selected(self.target, FUNNEL))
@@ -383,7 +383,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
             patch.object(routing, "probe"),
         ):
             self.assertEqual(routing.choose(self.services, None), FUNNEL)
-        self.assertIn("https://tailscale.com/download/linux", self.output.getvalue())
+        self.assertIn(funnel.INSTALL, self.output.getvalue())
         self.assertIsNone(routing.socket_path(self.target, FUNNEL))
 
     def test_private_socket_receiver_starts_once_and_stops_cleanly(self):

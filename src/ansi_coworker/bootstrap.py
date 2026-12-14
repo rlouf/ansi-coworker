@@ -16,7 +16,7 @@ DIGESTS = {
     "x86_64": "e519b3746c3b1979e923bd5c92583036faec0f9c854b5f27704f31776a99a8ed",
     "aarch64": "07a4ced5d7adbb1117901168824b1ba6374a9aa5b4e1013f6936fe166ae5d01d",
 }
-TOOLS = {
+LINUX = {
     "uv": (
         "astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz",
         "a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5",
@@ -33,6 +33,39 @@ TOOLS = {
         (),
     ),
 }
+MACOS = {
+    "uv": (
+        "astral-sh/uv/releases/download/0.13.9/uv-aarch64-apple-darwin.tar.gz",
+        "5aeca67f2283f75235de40d0bd9c0a5bbc5fce23b6d48b3bf9fa1b2db08382ca",
+        ("uv-aarch64-apple-darwin/uv",),
+    ),
+    "ansi": (
+        f"{RELEASE}/ansi-{ANSI_VERSION}-aarch64-apple-darwin.tar.gz",
+        "9d7790e374fc34c2acb3a4f4998f1250620c608a7be5c07cc75776a890f5f1a0",
+        ("ansi", "ansi-runtime", "ansi-shell-guest"),
+    ),
+    "cloudflared": (
+        "cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-darwin-arm64.tgz",
+        "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60",
+        ("cloudflared",),
+    ),
+}
+
+
+def tools():
+    machine = os.uname().machine
+    if sys.platform == "darwin":
+        if machine not in ("arm64", "aarch64"):
+            raise ValueError(
+                "Use an Apple Silicon Mac with a native arm64 terminal and Python. "
+                "Intel Macs and Rosetta are unsupported. Run make demo offline."
+            )
+        return MACOS
+    if sys.platform == "linux" and machine == "x86_64":
+        return LINUX
+    raise ValueError(
+        "Use Apple Silicon macOS or x86-64 Linux, or run make demo offline."
+    )
 
 
 def single_open(initrd):
@@ -50,11 +83,11 @@ def single_open(initrd):
 def unpack(tool, destination):
     """Verify the archive before staging only the files needed by the host."""
     if tool == "boot":
-        arch = os.uname().machine
+        arch = "aarch64" if sys.platform == "darwin" else os.uname().machine
         source, digest = f"{RELEASE}/ansi-microvm-{arch}.tar.gz", DIGESTS[arch]
         members = ("vmlinuz", "initramfs.cpio.gz")
     else:
-        source, digest, members = TOOLS[tool]
+        source, digest, members = tools()[tool]
     if destination.exists() or destination.is_symlink():
         raise ValueError(f"Choose a fresh directory for {tool}.")
     print(f"  Downloading {tool} from GitHub and checking SHA-256…", flush=True)
@@ -72,7 +105,7 @@ def unpack(tool, destination):
                 with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
                     for member in members:
                         contents = archive.extractfile(member).read()
-                        if member == "initramfs.cpio.gz":
+                        if member == "initramfs.cpio.gz" and sys.platform == "linux":
                             contents = single_open(contents)
                         target = stage / Path(member).name
                         target.write_bytes(contents)
@@ -102,14 +135,14 @@ def install_name():
 
 
 def path(tool):
-    return Path.home() / ".local/opt" / install_name() / TOOLS[tool][1][:16] / tool
+    return Path.home() / ".local/opt" / install_name() / tools()[tool][1][:16] / tool
 
 
 def install(tool):
     binary = path(tool)
     root = binary.parent.parent
-    if not (sys.platform == "linux" and os.uname().machine == "x86_64" and os.getuid()):
-        raise ValueError("Use a regular user on x86-64 Linux, or run make demo.")
+    if not os.getuid():
+        raise ValueError("Run setup as a regular user without sudo.")
     if root.resolve() != root or root.is_relative_to(Path.cwd().resolve()):
         raise ValueError(f"Keep {root} outside the checkout and free of links.")
     for folder in (Path.home(), root.parent.parent, root.parent):

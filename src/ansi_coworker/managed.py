@@ -7,6 +7,7 @@ import os
 import secrets
 import select
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from . import funnel, host, routing, wizard
+from . import funnel, host, mac_service, routing, wizard
 from .bridge import health
 from .bridge.linear import Config
 from .host import require, until
@@ -77,25 +78,35 @@ class Services:
             if record.exists():
                 try:
                     data = json.loads(record.read_text())
-                    pid = int(data["pid"])
-                    fd = os.pidfd_open(pid)
-                    marker = ("ANSI_LINEAR_INSTANCE=" + data["instance"]).encode()
-                    if marker not in Path(f"/proc/{pid}/environ").read_bytes().split(
-                        b"\0"
-                    ):
-                        os.close(fd)
-                        fd = None
+                    if sys.platform == "darwin":
+                        fd = mac_service.connect(self.target.state, data["instance"])
+                    else:
+                        pid = int(data["pid"])
+                        fd = os.pidfd_open(pid)
+                        marker = ("ANSI_LINEAR_INSTANCE=" + data["instance"]).encode()
+                        if marker not in Path(
+                            f"/proc/{pid}/environ"
+                        ).read_bytes().split(b"\0"):
+                            os.close(fd)
+                            fd = None
                 except (KeyError, TypeError, ValueError, OverflowError):
                     raise ValueError(
                         f"Inspect the invalid {record.name} in private host state."
                     ) from None
-                except (FileNotFoundError, ProcessLookupError, PermissionError):
+                except (
+                    FileNotFoundError,
+                    ProcessLookupError,
+                    PermissionError,
+                    ConnectionRefusedError,
+                ):
                     if fd is not None:
                         os.close(fd)
                     fd = None
             yield fd
         finally:
-            if fd is not None:
+            if isinstance(fd, socket.socket):
+                fd.close()
+            elif fd is not None:
                 os.close(fd)
 
     def running(self, role):
@@ -104,17 +115,26 @@ class Services:
 
     def stop(self, role):
         with self.owned(role) as fd:
-            if fd is not None:
+            timeout = f"Timed out stopping {role}. Check ./ansi-coworker status."
+            if isinstance(fd, socket.socket):
+                try:
+                    fd.send(b"stop")
+                except (
+                    ConnectionRefusedError,
+                    ConnectionResetError,
+                    FileNotFoundError,
+                ):
+                    pass
+                until(lambda: not self.running(role), 30, timeout)
+            elif fd is not None:
                 try:
                     signal.pidfd_send_signal(fd, signal.SIGINT)
                 except ProcessLookupError:
                     pass
                 poller = select.poll()
                 poller.register(fd, select.POLLIN)
-                require(
-                    poller.poll(30000),
-                    f"Timed out stopping {role}. Check ./ansi-coworker status.",
-                )
+                require(poller.poll(30000), timeout)
+            if fd is not None:
                 print(f"  Stopped {role}.")
         self.record(role).unlink(missing_ok=True)
         if child := self.children.pop(role, None):
@@ -123,16 +143,19 @@ class Services:
     def launch(self, role, args, env, cwd):
         require(not self.running(role), f"{role} already running.")
         marker = secrets.token_hex(16)
-        process = subprocess.Popen(
-            args,
-            cwd=cwd,
-            env={**env, "ANSI_LINEAR_INSTANCE": marker},
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            umask=0o077,
-        )
+        options = {
+            "cwd": cwd,
+            "env": {**env, "ANSI_LINEAR_INSTANCE": marker},
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "start_new_session": True,
+            "umask": 0o077,
+        }
+        if sys.platform == "darwin":
+            process = mac_service.launch(self.target.state, marker, args, **options)
+        else:
+            process = subprocess.Popen(args, **options)
         try:
             data = {"pid": process.pid, "instance": marker}
             if role == "receiver":
@@ -219,7 +242,7 @@ class Services:
             def ready():
                 require(
                     self.running("runtime"),
-                    "Runtime exited. Check the model and KVM with ./ansi-coworker setup --check.",
+                    "Runtime exited. Check the model and microVM with ./ansi-coworker setup --check.",
                 )
                 if health.running(target.state, "listener"):
                     row = db.execute("SELECT phase FROM listener_state").fetchone()

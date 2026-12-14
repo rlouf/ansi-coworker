@@ -1,11 +1,19 @@
 # Set up ansi-coworker
 
-Start with a dedicated, non-root account on x86-64 Ubuntu 24.04 with
-working KVM, Git, Python 3 and outbound internet access. Check that the
-host exposes `/dev/kvm` before renting a VM. Some providers disable
-nested virtualization. You need a Linear workspace admin, a test team
-and a model account. SSH works. You can approve Linear in a browser on
-another computer.
+Start with a dedicated, non-root account, Git, Python 3 and outbound
+internet access. You need a Linear workspace admin, a test team and a model
+account. SSH works. You can approve Linear in a browser on another computer.
+
+* **Mac** — Use macOS 13 or later on Apple Silicon. In Terminal,
+  `uname -m` should print `arm64`. Run natively outside Rosetta. The
+  wizard offers to install `vfkit` if Homebrew is available. You can
+  also run `brew install vfkit` or set `ANSI_VFKIT` to its absolute path.
+  Keep the Mac awake to receive webhooks. The [sample patch worker](quickstart.md)
+  and systemd services require Linux. You can test conversations and delegation
+  on the Mac.
+* **Linux** — Use x86-64 Ubuntu 24.04 with QEMU and working KVM. Check that
+  the host exposes `/dev/kvm` before renting a VM. Some providers disable
+  nested virtualization.
 
 ## Install and start the wizard
 
@@ -68,8 +76,8 @@ variables and absolute paths. For systemd, follow the
    uv 0.13.9 and ansi 0.10.0, including the runtime and shell guest, under
    `~/.local/opt/ansi-coworker`. It checks [pinned SHA-256 digests](../src/ansi_coworker/bootstrap.py).
    uv installs the locked Python dependencies in `.venv`. The wizard
-   offers to install QEMU if missing on apt-based systems
-   and grant the current user KVM access. Only the system changes need sudo.
+   checks vfkit on macOS. On Linux it offers to install QEMU on apt-based
+   systems and grant the current user KVM access.
 2. **Model.** Keep an existing ansi default or choose Anthropic Messages
    or OpenAI Chat Completions. Supply a model ID available to your account
    and a key at the hidden prompt. You can check the model with a small
@@ -107,8 +115,12 @@ Linear needs an address reachable from the public internet. **Funnel makes
 the two Linear routes public.** Tailscale Serve alone limits access to your
 tailnet. Both guided tunnels keep the optional GitHub webhook closed.
 
-1. [Install Tailscale for Linux](https://tailscale.com/download/linux)
-   on the machine running ansi. Use a current client with `unix:` support
+1. On macOS, use the [open-source Tailscale daemon](https://tailscale.com/kb/1065/macos-variants)
+   for Unix socket support. If you're using the App Store or standalone
+   GUI app, choose Quick Tunnel with test data or your own HTTPS proxy
+   to keep your current Tailscale installation. On Linux,
+   [install Tailscale](https://tailscale.com/download/linux).
+   Use a current client with `unix:` support
    in `tailscale funnel --help`. Your tailnet needs MagicDNS, HTTPS
    certificates and permission to [use Funnel](https://tailscale.com/docs/features/tailscale-funnel).
 2. Run `./ansi-coworker setup` and choose **1 · Tailscale Funnel**. If
@@ -116,7 +128,7 @@ tailnet. Both guided tunnels keep the optional GitHub webhook closed.
    Follow Tailscale's sign-in link in a browser. Keep the link private.
 3. Check the hostname and socket before approving publication. The wizard
    asks separately to run `sudo tailscale funnel --bg --https=443` with
-   your private `funnel.sock` as its target. Linux requires root for Unix
+   your private `funnel.sock` as its target. Tailscale requires root for Unix
    socket forwarding. If Tailscale asks for admin approval, review the
    policy change. The default can allow all tailnet members to use Funnel.
    The wizard leaves other Serve and Funnel routes on port 443 alone.
@@ -147,7 +159,7 @@ endpoint and update both URLs in Linear.
    each allowed human, starting with yourself. Separate multiple UUIDs
    with commas. Enter the client secret and the separate webhook signing
    secret with echo disabled.
-3. Review the proposed changes. Applying prepares the [verified boot files](runtime.md#linux-guest-boot-on-ansi-v0100),
+3. Review the proposed changes. Applying prepares the verified guest boot files,
    a private copy of the live sample and the trusted [listener](../plugins/liaison-listener/plugin.yaml).
    Review [its host command](../src/ansi_coworker/bridge/listener.py) first.
    It shares the receiver's SQLite store, including tokens. Setup runs

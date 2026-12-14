@@ -1,9 +1,10 @@
-"""First-run prerequisites for the guided Linux installation."""
+"""First-run prerequisites for the guided installation."""
 
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -12,7 +13,7 @@ from . import bootstrap, host, wizard
 from .host import require
 
 
-def prepare_tools(installation):
+def prepare_linux():
     device = Path("/dev/kvm")
     if os.uname().machine != "x86_64" or not device.is_char_device():
         return  # The normal host report includes the offline demo.
@@ -53,6 +54,23 @@ def prepare_tools(installation):
             if group.gr_gid not in os.getgroups() and os.getgid() != group.gr_gid:
                 print("  Continuing in the kvm group for this session.", flush=True)
                 os.execlp("sg", "sg", "kvm", "-c", "exec ./ansi-coworker setup")
+        return
+    return True
+
+
+def prepare_tools(installation):
+    if sys.platform == "darwin":
+        if not host.vfkit():
+            brew = shutil.which("brew") or shutil.which("/opt/homebrew/bin/brew")
+            if not brew or not wizard.confirm(
+                "Install vfkit with Homebrew for ansi's microVM?"
+            ):
+                return
+            require(
+                subprocess.run([brew, "install", "vfkit"], check=False).returncode == 0,
+                "Check Homebrew, then retry 'brew install vfkit'.",
+            )
+    elif not prepare_linux():
         return
     try:
         installation.binaries()

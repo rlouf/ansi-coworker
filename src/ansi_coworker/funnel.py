@@ -3,13 +3,19 @@
 import os
 import shutil
 import subprocess
+import sys
 
 from . import host, wizard
 from .host import require
 from .install import private_file
 
 SOCKET = "funnel.sock"
-INSTALL = "Install or update Tailscale at https://tailscale.com/download/linux then select Funnel again."
+INSTALL = (
+    "Install or update the open-source tailscale and tailscaled (brew install tailscale). "
+    "The sandboxed Mac apps cannot publish Unix sockets. You can also use Quick Tunnel."
+    if sys.platform == "darwin"
+    else "Install or update Tailscale at https://tailscale.com/download/linux then select Funnel again."
+)
 CONFLICT = "Tailscale Serve or Funnel already uses port 443. Check 'tailscale serve status' or choose another endpoint."
 REPAIR = "Check 'tailscale funnel status'. Stop the agent and run ./ansi-coworker setup to reconnect."
 
@@ -122,6 +128,10 @@ def check(target, redirect):
 
 
 def setup(target):
+    if sys.platform == "darwin":
+        print(
+            "  Funnel needs open-source tailscaled on macOS for Unix socket forwarding."
+        )
     redirect = address(interactive=True)
     ready = configured(target, redirect)
     if ready and selected(target, redirect):

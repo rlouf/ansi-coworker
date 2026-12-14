@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
-from . import host
+from . import bootstrap, host
 from .host import require
 from .install import Installation, private_file
 
@@ -486,10 +486,7 @@ def run(args, checkout):
         "Use --apply together with --config FILE.",
     )
     config = read_config(args.config) if args.config is not None else None
-    if sys.platform != "linux":
-        raise ValueError(
-            "Use a Linux host with KVM. Run make demo for the offline example."
-        )
+    bootstrap.tools()  # Reject unsupported hosts before prompting for credentials.
     installation = Installation(checkout)
     if args.discard_draft:
         installation.paths()
