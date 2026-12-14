@@ -222,6 +222,17 @@ async def uninstall(db, config):
         await Linear(db, config, http).uninstall()
 
 
+def revoke(root, db, config):
+    with state.channel(root, "writer"):
+        try:
+            asyncio.run(uninstall(db, config))
+            state.wake(root, "listener")
+        except Failure:
+            raise ValueError(
+                "Revocation failed. Check the installation in Linear before retrying."
+            ) from None
+
+
 async def configure_workflow(db, config, args):
     async with ClientSession(timeout=ClientTimeout(total=10)) as http:
         await workflow.configure(Linear(db, config, http), args)
@@ -245,14 +256,7 @@ def run(args):
                         "Check the installed app and its access to the configured team."
                     ) from None
         elif args.command == "uninstall":
-            with state.channel(root, "writer"):
-                try:
-                    asyncio.run(uninstall(db, config))
-                    state.wake(root, "listener")
-                except Failure:
-                    raise ValueError(
-                        "revocation failed. Check the installation in Linear."
-                    ) from None
+            revoke(root, db, config)
         else:
             if args.verbose:
                 logging.basicConfig(level=logging.WARNING)

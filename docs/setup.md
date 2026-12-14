@@ -227,6 +227,7 @@ install, run `cd ~/ansi-coworker` first.
 | `./ansi-coworker status` | Inspect local processes, access, listener health and recent activity. A missing or mismatched Funnel or temporary tunnel returns a failing exit code. |
 | `./ansi-coworker doctor` | Probe the model, public routes and local health. The model check can incur a charge. |
 | `./ansi-coworker stop` | Stop this installation's receiver, runtime and temporary tunnel. Keep Funnel, credentials, authorization, workspace and journal. |
+| `./ansi-coworker uninstall` | Stop the guided installation and [disconnect Linear](#disconnect-linear). |
 | `./ansi-coworker start` | Start an authorized installation with a valid endpoint. Repeated starts reuse the processes. |
 | `./ansi-coworker setup` | Resume setup. If the tunnel expires with services still running, run `./ansi-coworker stop` first. Update **both** URLs in Linear when the hostname changes. |
 | `./ansi-coworker configure` | Edit one setting. For example, use `./ansi-coworker configure --only actor_ids` to replace the entire list of permitted people. Enter keeps the old value. Stop and restart to apply changes. |
@@ -235,6 +236,22 @@ The background processes are independent of the terminal. Reboot or
 a host policy that kills user processes at logout can stop them.
 For automatic restart and supervised operation choose the
 [systemd deployment](deployment.md) with permanent HTTPS.
+
+### Disconnect Linear
+
+Run `./ansi-coworker uninstall` from the checkout as the user who ran setup.
+It reads the wizard’s private settings, stops its processes, revokes the
+Linear refresh token, disables delivery and retires active threads. You
+can run it again safely. To pause and resume later, use `stop` instead.
+
+The checkout, credentials in `receiver.env` and `runtime.env`, workspace,
+plugins, model profile and local history remain on disk. Check the app in
+Linear’s integration settings. Manage Tailscale Funnel and GitHub access
+separately. To reconnect, run setup again and start a new Linear thread.
+
+For a manual installation, stop both processes and run `ansi-coworker
+uninstall` with the original receiver environment loaded. An explicit
+`ANSI_LINEAR_STATE_DIR` always selects that installation.
 
 ### Files and recovery
 

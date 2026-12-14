@@ -28,13 +28,18 @@ from ansi_coworker import guided
 
 class FirstRun(unittest.IsolatedAsyncioTestCase):
     async def provider(self, request):
+        if request.path == "/oauth/revoke":
+            form = await request.post()
+            self.assertTrue(form["token"] == self.refresh)
+            self.revocations += 1
+            return web.Response()
         if request.path == "/oauth/token":
             form = await request.post()
             self.assertTrue(form["client_secret"] == self.secret)
             return web.json_response(
                 {
                     "access_token": secrets.token_hex(),
-                    "refresh_token": secrets.token_hex(),
+                    "refresh_token": self.refresh,
                     "expires_in": 86400,
                 }
             )
@@ -110,8 +115,14 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         self.team, self.actor = str(uuid4()), str(uuid4())
         self.secret, self.signing, self.model = (secrets.token_hex() for _ in range(3))
         self.answers = []
+        self.refresh, self.revocations = secrets.token_hex(), 0
         app = web.Application()
-        for path in ("/oauth/token", "/graphql", "/v1/chat/completions"):
+        for path in (
+            "/oauth/token",
+            "/oauth/revoke",
+            "/graphql",
+            "/v1/chat/completions",
+        ):
             app.router.add_post(path, self.provider)
         api = TestServer(app)
         await api.start_server()
@@ -286,8 +297,9 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.answers, ["thread", "thread"])
         await self.command("start")
         self.assertIn(b"connected", await self.command("status"))
-        await self.command("stop")
-        await self.command("stop")
+        self.assertIn(b"Linear access revoked", await self.command("uninstall"))
+        await self.command("uninstall")
+        self.assertEqual(self.revocations, 1)
         journal = home / ".local/state/ansi-coworker/journal/ansi.sqlite"
         self.assertGreater(journal.stat().st_size, 0)
         self.assertEqual(personal.read_bytes(), original)

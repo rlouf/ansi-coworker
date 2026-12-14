@@ -174,9 +174,10 @@ LEFT JOIN github_watches w ON w.id=f.watch AND w.thread=i.thread;
 """
 
 
-def directory():
-    root = Path(os.environ.get("ANSI_LINEAR_STATE_DIR", ""))
-    workspace = os.environ.get("ANSI_LINEAR_WORKSPACE")
+def directory(env=None):
+    env = os.environ if env is None else env
+    root = Path(env.get("ANSI_LINEAR_STATE_DIR", ""))
+    workspace = env.get("ANSI_LINEAR_WORKSPACE")
     if (
         not root.is_absolute()
         or root.is_symlink()

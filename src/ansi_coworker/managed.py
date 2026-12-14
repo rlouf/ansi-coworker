@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import funnel, host, mac_service, routing, ui, wizard
-from .bridge import health
+from .bridge import health, state
 from .bridge.linear import Config
 from .host import require, until
 from .install import private_file
@@ -307,19 +307,49 @@ def status(target):
         raise SystemExit(1)
 
 
+def stop_all(services):
+    for role in ROLES:
+        services.stop(role)
+    if (services.target.state / "funnel.url").is_file():
+        print("  Tailscale manages Funnel separately. Check tailscale funnel status.")
+
+
+def uninstall(target):
+    from .bridge.server import revoke
+
+    store = target.state / "bridge.sqlite"
+    require(
+        target.receiver.exists() and store.is_file(),
+        "No guided Linear installation found. For a manual installation, load the receiver environment first.",
+    )
+    root = state.directory(local_env(target))
+    with wizard.locked(target):
+        private_file(store)
+        _, config = settings(target)
+        require(
+            os.getenv("LINEAR_CLIENT_ID", config.client) == config.client
+            and os.getenv("LINEAR_TEAM_ID", config.team) == config.team,
+            "The shell selects a different Linear app or team. Check the receiver environment.",
+        )
+        stop_all(Services(target))
+        with closing(state.connect(root)) as db:
+            revoke(root, db, config)
+    ui.ok("Linear access revoked. Local delivery disabled.")
+    ui.note(
+        "Kept your settings, workspace and history. Check the app in Linear before retiring this host."
+    )
+
+
 def run(command, target):
-    target.paths(stopping=command == "stop")
+    target.paths(stopping=command in ("stop", "uninstall"))
     if command == "status":
         return status(target)
+    if command == "uninstall":
+        return uninstall(target)
     with wizard.locked(target):
         services = Services(target)
         if command == "stop":
-            for role in ROLES:
-                services.stop(role)
-            if (target.state / "funnel.url").is_file():
-                print(
-                    "  Tailscale manages Funnel separately. Check tailscale funnel status."
-                )
+            stop_all(services)
             print("  Credentials, workspace and journal retained.")
             return
         _, config = settings(target)

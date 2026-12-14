@@ -107,6 +107,7 @@ Run these commands from `~/ansi-coworker` as the user who ran setup.
 | `./ansi-coworker status` | Check the receiver, listener and recent activity. |
 | `./ansi-coworker configure` | Change a setting, such as who can ask ansi to work. |
 | `./ansi-coworker stop` | Stop the agent and any temporary tunnel. |
+| `./ansi-coworker uninstall` | Stop the agent and revoke Linear access. [Keep local files and history](docs/setup.md#disconnect-linear). |
 | `./ansi-coworker start` | Restart the agent if its public URL is still valid. |
 
 Tailscale keeps Funnel configured when the agent stops. You can restart
