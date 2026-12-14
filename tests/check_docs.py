@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
+from ansi_linear.prerequisites import new_profile
 from ansi_linear.bridge.linear import Config
 from ansi_linear.sample import Settings
 
@@ -110,6 +111,19 @@ class PublicExamples(unittest.TestCase):
             settings = Config.load()
             self.assertFalse(settings.project_creators)
             self.assertIsNone(settings.github)
+
+    def test_ansi_init_creates_private_key_references_for_both_providers(self):
+        for provider, api in (
+            ("anthropic", "anthropic-messages"),
+            ("openai", "chat-completions"),
+        ):
+            key, contents = new_profile(provider, "example-model")
+            (model,) = tomllib.loads(contents)["models"]
+            self.assertEqual(model["api"], api)
+            self.assertEqual(model["api_key_env"], key)
+            self.assertEqual(model["model"], "example-model")
+            self.assertTrue(model["default"])
+            self.assertNotIn("api_key", model)
 
     def test_model_template_with_pinned_cli(self):
         contents = (CONFIG / "models.toml.example").read_bytes()

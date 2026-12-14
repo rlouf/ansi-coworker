@@ -1,10 +1,10 @@
 """First-run prerequisites for the guided Linux installation."""
 
-import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -64,64 +64,69 @@ def prepare_tools(installation):
             os.environ["PATH"] = str(tool.parent) + os.pathsep + os.environ["PATH"]
 
 
+def new_profile(provider, name):
+    """Let ansi supply its model defaults without a key or a billable probe."""
+    variable = provider.upper() + "_API_KEY"
+    with tempfile.TemporaryDirectory() as home:
+        host.command(
+            "ansi",
+            "init",
+            "--name=liaison",
+            f"--provider={provider}",
+            f"--model={name}",
+            f"--api-key-env={variable}",
+            "--no-verify",
+            env={"HOME": home, "PATH": os.environ["PATH"]},
+            cwd=home,
+            raw=True,
+            error="Could not initialize the model. Check the provider and model ID.",
+        )
+        return variable, (Path(home) / ".ansi/models.toml").read_text()
+
+
 def model(installation, *, replace=False):
     profile = installation.profile
     contents = None
     if profile.exists():
-        try:
-            if replace:
-                raise ValueError(
-                    "Check the provider and model ID in ~/.ansi/models.toml."
-                )
-            host.model(False, installation.ansi)
-        except ValueError:
-            defaults = [
-                m
-                for m in tomllib.loads(profile.read_text()).get("models", [])
-                if m.get("default")
-            ]
-            if len(defaults) != 1 or defaults[0].get("api_key_env") not in (
-                "ANTHROPIC_API_KEY",
-                "OPENAI_API_KEY",
-            ):
-                raise
-            variable = defaults[0]["api_key_env"]
-            print(
-                "  Enter a key for your existing model. Check its URL in ~/.ansi/models.toml."
-            )
-        else:
-            print("  [ok] Keeping the configured default model.")
-            return
+        if not replace:
+            try:
+                host.model(False, installation.ansi)
+            except ValueError:
+                pass  # The configured provider may just need a key.
+            else:
+                print("  [ok] Keeping the configured default model.")
+                return
+        defaults = [
+            m.get("api_key_env")
+            for m in tomllib.loads(profile.read_text()).get("models", [])
+            if m.get("default")
+        ]
+        require(
+            len(defaults) == 1
+            and defaults[0] in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"),
+            "Check the default model and credentials in ~/.ansi/models.toml.",
+        )
+        variable = defaults[0]
+        print(
+            "  Enter a key for your existing model. Check its URL in ~/.ansi/models.toml."
+        )
     else:
         print(
             "\n  Choose a model for the live agent. It will see authorized issue content."
         )
         print("  1  Anthropic Messages\n  2  OpenAI Chat Completions")
-        while (choice := input("Provider [1/2] > ").strip()) not in ("1", "2"):
+        choices = {"1": ("anthropic", "claude-sonnet-4-6"), "2": ("openai", "gpt-4.1")}
+        while (choice := input("Provider [1/2] > ").strip()) not in choices:
             print(
                 "  Choose 1 or 2. For other providers, configure ~/.ansi/models.toml."
             )
-        if choice == "1":
-            variable, api, example = (
-                "ANTHROPIC_API_KEY",
-                "anthropic-messages",
-                "claude-sonnet-4-6",
-            )
-            url = ""
-        else:
-            variable, api, example = "OPENAI_API_KEY", "chat-completions", "gpt-4.1"
-            url = 'url = "https://api.openai.com/v1/chat/completions"\n'
+        provider, example = choices[choice]
         while True:
             name = input(f"Model ID [{example}] > ").strip() or example
             if re.fullmatch(r"[A-Za-z0-9._:-]+", name):
                 break
             print("  Enter a model ID available to this account.")
-        contents = (
-            '[[models]]\nname = "liaison"\n'
-            + f'model = {json.dumps(name)}\napi = "{api}"\n'
-            + url
-            + f'api_key_env = "{variable}"\ndefault = true\n'
-        )
+        variable, contents = new_profile(provider, name)
     print("  A private runtime.env keeps the model key available across restarts.")
     key = os.getenv(variable)
     if not key or not wizard.confirm(f"Save the existing {variable} from this shell?"):

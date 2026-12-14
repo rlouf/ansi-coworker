@@ -89,12 +89,21 @@ class FirstUse(unittest.TestCase):
             patch("builtins.input", side_effect=["1", "", "y", "y", "y", "y"]),
             patch.object(wizard, "hidden", side_effect=[SECRET, SIGNING]),
             patch.object(
+                prerequisites,
+                "new_profile",
+                return_value=(
+                    "ANTHROPIC_API_KEY",
+                    '[[models]]\ndefault = true\napi_key_env = "ANTHROPIC_API_KEY"\n',
+                ),
+            ) as init,
+            patch.object(
                 prerequisites.host,
                 "model",
                 side_effect=[None, ValueError("Invalid key"), None, None],
             ),
         ):
             prerequisites.verify_model(self.target)
+        init.assert_called_once_with("anthropic", "claude-sonnet-4-6")
         for file in (self.target.runtime, self.target.profile):
             self.assertEqual(file.stat().st_mode & 0o777, 0o600)
         os.environ.update(
