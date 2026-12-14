@@ -7,6 +7,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from . import wizard
 from .demo import demo
 from .sample import Event, Settings, conversation
 
@@ -47,8 +48,9 @@ async def emit(socket: Path, event: Event) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog="ansi-linear", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    wizard.arguments(commands)
     commands.add_parser("demo", help="replay the conversation offline")
     commands.add_parser("reset", help="restore the task and back up the previous copy")
     request = commands.add_parser(
@@ -149,6 +151,13 @@ def main() -> None:
     args = parser.parse_args()
     root = Path.cwd()
     try:
+        if args.command in ("setup", "configure"):
+            try:
+                wizard.run(args, root)
+            except (KeyboardInterrupt, EOFError):
+                print("\nPaused. Run the same command to resume.")
+                raise SystemExit(130) from None
+            return
         if args.command == "health":
             from .bridge.health import run
 

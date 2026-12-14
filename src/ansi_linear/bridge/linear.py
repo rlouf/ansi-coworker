@@ -54,9 +54,11 @@ class Config:
     github: GitHub | None = None
 
     @classmethod
-    def load(cls):
+    def load(cls, env=None):
+        env = os.environ if env is None else env
+
         def setting(key):
-            value = os.getenv("LINEAR_" + key, "").strip()
+            value = env.get("LINEAR_" + key, "").strip()
             if not value:
                 raise ValueError(f"set LINEAR_{key}")
             return value
@@ -79,14 +81,14 @@ class Config:
             raise ValueError("list the allowed Linear user IDs in LINEAR_ACTOR_IDS")
         creators = frozenset(
             item.strip()
-            for item in os.getenv("LINEAR_PROJECT_CREATOR_IDS", "").split(",")
+            for item in env.get("LINEAR_PROJECT_CREATOR_IDS", "").split(",")
             if item.strip()
         )
         if not creators <= actors:
             raise ValueError(
                 "LINEAR_PROJECT_CREATOR_IDS must be a subset of LINEAR_ACTOR_IDS"
             )
-        github = GitHub.load()
+        github = GitHub.load(env)
         if github and github.signing == setting("WEBHOOK_SECRET"):
             raise ValueError("use different webhook secrets for Linear and GitHub")
         return cls(

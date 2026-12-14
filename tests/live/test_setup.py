@@ -1,0 +1,327 @@
+"""Run both setup front ends against disposable profiles. No providers or KVM."""
+
+import io
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from contextlib import closing, redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+from uuid import UUID
+
+from ansi_linear import host, wizard
+from ansi_linear.__main__ import main
+from ansi_linear.bridge import state
+from ansi_linear.bridge.linear import Config
+from ansi_linear.install import Installation
+
+ROOT = Path(__file__).resolve().parents[2]
+TEAM, OWNER, OTHER = (str(UUID(int=i)) for i in range(1, 4))
+ORIGIN = "https://ansi.example.org"
+SECRET, SIGNING = "client's private $value", "private $(never-evaluated)"
+PUBLIC = f"""endpoint = "{ORIGIN}"
+client_id = "client"
+team_id = "{TEAM}"
+actor_ids = ["{OWNER}"]
+"""
+ANSWERS = [ORIGIN, "client", TEAM, OWNER, SECRET, SIGNING]
+
+
+class Setup(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "HOME": str(self.home),
+                    "PATH": os.environ["PATH"],
+                    "LINEAR_CLIENT_SECRET": SECRET,
+                    "LINEAR_WEBHOOK_SECRET": SIGNING,
+                },
+                clear=True,
+            )
+        )
+        self.target = Installation(ROOT)
+        self.file = self.home / "install.toml"
+        self.file.write_text(PUBLIC)
+        self.args = ["--config", str(self.file)]
+        self.enterContext(patch("pathlib.Path.cwd", return_value=ROOT))
+        self.kvm = self.enterContext(patch.object(host, "virtualization"))
+        self.enterContext(patch("shutil.which", return_value="/usr/bin/tool"))
+        self.enterContext(patch.object(host, "command", side_effect=self.command))
+        self.calls = []
+        self.version = b"ansi 0.10.0"
+
+    def command(self, *args, env, **kwargs):
+        self.assertNotIn(SECRET, env.values())
+        self.assertNotIn(SIGNING, env.values())
+        if args[:2] == ("ansi", "--version"):
+            return self.version
+        if args[:2] == ("ansi", "models"):
+            return [{"default": True, "auth": {"ready": True}}]
+        if args[:3] == ("ansi", "plugins", "install"):
+            self.calls.append("listener")
+            self.assertEqual(args[-1], "--no-connect")
+            folder = Path(env["HOME"]) / ".ansi/plugins/liaison-listener"
+            folder.mkdir(parents=True)
+            (folder / "plugin.yaml").write_bytes((args[3] / "plugin.yaml").read_bytes())
+        elif args[:2] == ("ansi", "doctor"):
+            self.calls.append("doctor")
+        else:
+            self.calls.append("boot")
+            self.assertEqual(args[2].name, "guest_boot.py")
+            args[3].mkdir()
+            for name in ("vmlinuz", "initramfs.cpio.gz"):
+                (args[3] / name).write_bytes(b"fixture")
+
+    def cli(self, *args, answers=None, status=0):
+        stream = io.StringIO()
+        inputs = iter(answers or ())
+
+        def answer(prompt):
+            if answers is None:
+                self.fail("Unexpected prompt in unattended mode")
+            value = next(inputs)
+            if value is None:
+                raise KeyboardInterrupt
+            return value
+
+        with (
+            patch.object(sys, "argv", ["ansi-linear", *args]),
+            patch.object(sys.stdin, "isatty", return_value=answers is not None),
+            patch("builtins.input", side_effect=answer),
+            patch("getpass.getpass", side_effect=answer) as hidden,
+            redirect_stdout(stream),
+            redirect_stderr(stream),
+        ):
+            try:
+                main()
+            except SystemExit as exc:
+                self.assertEqual(exc.code, status, stream.getvalue())
+            else:
+                self.assertEqual(status, 0)
+        output = stream.getvalue()
+        self.assertNotIn(SECRET, output)
+        self.assertNotIn(SIGNING, output)
+        self.hidden = hidden.call_count
+        return output
+
+    def test_interrupt_after_every_answer_and_rerun_with_existing_journal(self):
+        journal = self.home / ".ansi/ansi.sqlite"
+        journal.parent.mkdir()
+        journal.write_bytes(b"private journal")
+        for answer in ANSWERS:
+            output = self.cli("setup", answers=[answer, None], status=130)
+            self.assertIn("Paused", output)
+            self.assertFalse(self.target.receiver.exists())
+            self.assertEqual(self.target.draft.stat().st_mode & 0o777, 0o600)
+        self.cli("setup", answers=["y"])
+        self.assertFalse(self.target.draft.exists())
+        self.assertEqual(self.calls, ["boot", "listener", "doctor"])
+        active = self.target.receiver
+        self.assertEqual(active.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(active.parent.stat().st_mode & 0o777, 0o700)
+        profile = wizard.existing(active.read_text())
+        self.assertEqual(Config.load(profile).secret, SECRET)
+        self.assertEqual(Config.load(profile).signing, SIGNING)
+        self.assertEqual(active.parent, self.target.state)
+        self.assertEqual(
+            [self.target.workspace], list(self.target.workspace.parent.iterdir())
+        )
+        self.assertFalse(
+            any(
+                SECRET.encode() in p.read_bytes()
+                for p in self.target.workspace.rglob("*")
+                if p.is_file()
+            )
+        )
+        changed = self.target.workspace / "agents/liaison.md"
+        changed.write_text("customized")
+        inode = active.stat().st_ino
+        self.assertIn("Nothing changed", self.cli("setup", answers=[]))
+        self.assertIn("Nothing changed", self.cli("setup", *self.args, "--apply"))
+        self.assertEqual(active.stat().st_ino, inode)
+        self.assertEqual(self.calls, ["boot", "listener", "doctor"])
+        self.assertEqual(changed.read_text(), "customized")
+        self.assertEqual(journal.read_bytes(), b"private journal")
+
+    def test_resume_between_each_host_step_and_after_activation(self):
+        rename = Path.rename
+
+        def completed(path, target):
+            rename(path, target)
+            raise KeyboardInterrupt
+
+        for _, resource, _ in self.target.resources():
+            with patch.object(Path, "rename", completed):
+                self.cli("setup", *self.args, "--apply", status=130)
+            self.assertTrue(resource.exists())
+            self.assertFalse(self.target.receiver.exists())
+        replace = os.replace
+
+        def committed(tmp, target):
+            replace(tmp, target)
+            if target == self.target.receiver:
+                raise KeyboardInterrupt
+
+        with patch("os.replace", committed):
+            self.cli("setup", answers=[*ANSWERS, "yes"], status=130)
+        self.assertTrue(self.target.draft.exists())
+        self.assertIn("Nothing changed", self.cli("setup", answers=[]))
+        self.assertFalse(self.target.draft.exists())
+        self.assertEqual(self.calls, ["boot", "listener", "doctor"])
+
+    def test_setup_with_shared_umask_keeps_new_directories_private(self):
+        previous = os.umask(0o002)
+        try:
+            self.cli("setup", *self.args, "--apply")
+            self.assertEqual(os.umask(0o002), 0o002)
+            self.cli("setup", "--check")
+            for path in (self.target.state, self.target.data, self.target.workspace):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+        finally:
+            os.umask(previous)
+
+    def test_preview_cancel_and_equivalent_front_ends(self):
+        self.assertIn("Preview only", self.cli("setup", *self.args))
+        self.assertFalse(self.target.state.exists())
+        self.cli("setup", answers=["invalid", *ANSWERS, "n"])
+        self.assertEqual(self.hidden, 2)
+        self.assertFalse(self.target.draft.exists())
+        self.assertFalse(self.target.receiver.exists())
+        self.assertFalse(self.calls)
+        self.cli("setup", answers=[*ANSWERS, "yes"])
+        original = self.target.receiver.read_text()
+        self.target.receiver.unlink()
+        self.cli("setup", *self.args, "--apply")
+        self.assertEqual(
+            wizard.existing(original), wizard.existing(self.target.receiver.read_text())
+        )
+
+    def test_change_one_value_keep_extras_rotate_and_reject_wrong_installation(self):
+        self.cli("setup", *self.args, "--apply")
+        receiver = self.target.receiver
+        with receiver.open("a") as out:
+            out.write(f"# my original note\nLINEAR_PROJECT_CREATOR_IDS={OWNER}\n")
+        original = receiver.read_text()
+        with closing(state.connect(self.target.state)) as db:
+            db.execute(
+                "INSERT INTO installation VALUES(1,'client','org',?,'app','access','refresh',0)",
+                (TEAM,),
+            )
+        self.file.write_text(f'team_id = "{OTHER}"')
+        self.assertIn(
+            "mismatch", self.cli("configure", *self.args, "--apply", status=2)
+        )
+        self.file.write_text(f'actor_ids = ["{OTHER}"]')
+        self.assertIn("subset", self.cli("configure", *self.args, "--apply", status=2))
+        self.assertIn(
+            "subset",
+            self.cli("configure", "--only", "actor_ids", answers=[OTHER], status=2),
+        )
+        self.assertFalse(self.target.draft.exists())
+        self.assertEqual(receiver.read_text(), original)
+        self.cli(
+            "configure",
+            "--only",
+            "actor_ids",
+            answers=[f"{OWNER},{OTHER}", None],
+            status=130,
+        )
+        self.assertEqual(receiver.read_text(), original)
+        self.cli("configure", answers=["y"])
+        updated = receiver.read_text()
+        self.assertEqual(
+            updated,
+            original.replace(
+                f"LINEAR_ACTOR_IDS={OWNER}", f"LINEAR_ACTOR_IDS={OWNER},{OTHER}"
+            ),
+        )
+        self.file.write_text('endpoint = "https://new.example.org"')
+        os.environ["LINEAR_CLIENT_SECRET"] = "replacement-value"
+        self.cli("configure", *self.args, "--apply")
+        self.assertEqual(
+            receiver.read_text(), updated.replace(ORIGIN, "https://new.example.org")
+        )
+        self.file.write_text("rotate_secrets = true")
+        self.assertNotIn(
+            "replacement-value", self.cli("configure", *self.args, "--apply")
+        )
+        self.assertEqual(
+            wizard.existing(receiver.read_text())["LINEAR_CLIENT_SECRET"],
+            "replacement-value",
+        )
+        with closing(sqlite3.connect(self.target.state / "bridge.sqlite")) as db:
+            self.assertEqual(
+                db.execute("SELECT refresh FROM installation").fetchone()[0], "refresh"
+            )
+
+    def test_invalid_input_never_blocks_or_logs_values(self):
+        for text in (
+            "bad syntax " + SIGNING,
+            f'client_secret = "{SECRET}"',
+            'client_id = "REPLACE_WITH_CLIENT_ID"',
+            'team_id = "not-a-uuid"',
+            "actor_ids = []",
+            'endpoint = "https://user:password@example.org"',
+            'endpoint = "https://ansi.example.org/oauth/callback"',
+            'rotate_secrets = "yes"',
+        ):
+            self.file.write_text(text)
+            self.cli("setup", *self.args, "--apply", status=2)
+        self.file.write_text(PUBLIC)
+        del os.environ["LINEAR_WEBHOOK_SECRET"]
+        self.assertIn(
+            "LINEAR_WEBHOOK_SECRET", self.cli("setup", *self.args, "--apply", status=2)
+        )
+        self.assertFalse(self.calls)
+        self.assertFalse(self.target.receiver.exists())
+
+    def test_missing_prerequisites_before_prompts_and_offline_option(self):
+        self.version = b"ansi 0.9.9"
+        self.kvm.side_effect = ValueError("Check /dev/kvm")
+        output = self.cli("setup", answers=["y"], status=1)
+        self.assertIn("install the paired ansi v0.10.0", output)
+        self.assertIn("/dev/kvm", output)
+        self.assertIn("Waiting for input", output)
+        self.assertEqual(self.hidden, 0)
+        self.assertFalse(self.target.state.exists())
+        self.assertIn("make demo", self.cli("setup", *self.args, status=1))
+
+    def test_private_paths_and_conflicting_listeners(self):
+        directory = self.target.state
+        directory.mkdir(parents=True, mode=0o700)
+        directory.chmod(0o755)
+        self.assertIn("0700", self.cli("setup", "--check", status=1))
+        directory.chmod(0o700)
+        self.target.receiver.symlink_to(self.file)
+        self.assertIn("0600", self.cli("setup", "--check", status=1))
+        self.target.receiver.unlink()
+        self.target.draft.write_text("untrusted")
+        self.target.draft.chmod(0o644)
+        self.cli("setup", "--check", status=1)
+        self.target.draft.unlink()
+        (self.target.plugin.parent / "linear-bridge").mkdir(parents=True)
+        self.assertIn("previous plugin names", self.cli("setup", "--check", status=1))
+        self.assertFalse(self.calls)
+
+    def test_reject_stale_draft_and_concurrent_wizard(self):
+        self.cli("setup", *self.args, "--apply")
+        with wizard.locked(self.target):
+            self.assertIn(
+                "Another setup", self.cli("configure", *self.args, "--apply", status=2)
+            )
+        self.cli(
+            "configure", answers=["1", "https://other.example.org", None], status=130
+        )
+        with self.target.receiver.open("a") as out:
+            out.write("# changed separately\n")
+        self.assertIn("changed", self.cli("configure", answers=[], status=2))
+        self.cli("configure", "--discard-draft")
+        self.assertFalse(self.target.draft.exists())
+        self.assertTrue(
+            self.target.receiver.read_text().endswith("# changed separately\n")
+        )

@@ -30,15 +30,16 @@ class GitHub:
     publish_token: str | None = None
 
     @classmethod
-    def load(cls):
-        secret = os.getenv("GITHUB_WEBHOOK_SECRET", "").strip()
+    def load(cls, env=None):
+        env = os.environ if env is None else env
+        secret = env.get("GITHUB_WEBHOOK_SECRET", "").strip()
         if not secret:
             return None
-        repo = os.getenv("ANSI_LINEAR_GITHUB_REPO", "").strip()
+        repo = env.get("ANSI_LINEAR_GITHUB_REPO", "").strip()
         if not REPOSITORY.fullmatch(repo):
             raise ValueError("set ANSI_LINEAR_GITHUB_REPO to the webhook repository")
-        token = os.getenv("ANSI_LINEAR_PUBLISH_TOKEN", "").strip()
-        if token and token == os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip():
+        token = env.get("ANSI_LINEAR_PUBLISH_TOKEN", "").strip()
+        if token and token == env.get("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip():
             raise ValueError("use a separate publish token from the GitHub read token")
         return cls(repo, secret, publish_token=token or None)
 

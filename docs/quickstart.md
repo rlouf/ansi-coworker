@@ -60,6 +60,10 @@ afterward. For a live model without Linear, [run the VM exercise](runtime.md#run
 
 ## Connect a test team
 
+For guided setup, run `./ansi-linear setup` from the checkout and
+[connect the prepared host](setup.md#connect-the-prepared-host).
+The manual steps below prepare the same files.
+
 Use a **fresh dedicated Linux user** on a persistent host with QEMU,
 working KVM, an approved model and a stable public HTTPS hostname.
 You need a Linear workspace admin, a test team and one disposable project.

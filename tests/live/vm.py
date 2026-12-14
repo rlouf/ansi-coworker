@@ -2,11 +2,11 @@
 
 import asyncio
 import json
+from uuid import uuid4
 
-import guest_boot
 from evidence import measurements
 from test_clarification import BRIEF, DECISION, Clarifications
-from test_runtime import TURN
+from test_runtime import TURN, WORKSPACE
 
 
 class GuestTools:
@@ -74,13 +74,51 @@ class GuestTools:
 
 
 class Guest(GuestTools, Clarifications):
-    async def asyncSetUp(self):
-        await super().asyncSetUp()
-        del self.env["ANSI_SHELL_CONTROLLER"]
-        boot = self.root / "boot"
-        await asyncio.to_thread(guest_boot.prepare, boot)
+    async def prepare_runtime(self, home):
+        # Use the actual installed workspace, plugin and boot files on KVM.
+        # The listener still targets the test's isolated loopback receiver.
+        (home / ".ansi/models.toml").chmod(0o600)
+        config = home / "settings.toml"
+        config.write_text(
+            'endpoint = "https://ansi.example.org"\nclient_id = "client"\n'
+            f'team_id = "{uuid4()}"\nactor_ids = ["{uuid4()}"]\n'
+        )
+        env = {
+            "PATH": self.env["PATH"],
+            "HOME": str(home),
+            "LINEAR_CLIENT_SECRET": self.config.secret,
+            "LINEAR_WEBHOOK_SECRET": self.config.signing,
+        }
+        for expected in (b"Host prepared", b"Nothing changed"):
+            process = await asyncio.create_subprocess_exec(
+                "ansi-linear",
+                "setup",
+                "--config",
+                config,
+                "--apply",
+                cwd=WORKSPACE.parent,
+                env=env,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            output, _ = await asyncio.wait_for(process.communicate(), 120)
+            for value in (self.config.secret, self.config.signing):
+                if value.encode() in output:
+                    self.fail("Installer disclosed a secret")
+            self.assertEqual(process.returncode, 0, output)
+            self.assertIn(expected, output)
+        data = home / ".local/share/ansi-linear"
+        self.env["ANSI_LINEAR_WORKSPACE"] = str(data / "work/live")
+        self.env["ANSI_SHELL_WORKSPACE_ROOT"] = str(data / "work")
+        boot = data / "boot-v0.10.0"
         self.env["MINIMAL_VM_KERNEL"] = str(boot / "vmlinuz")
         self.env["MINIMAL_VM_INITRD"] = str(boot / "initramfs.cpio.gz")
+        del self.env["ANSI_SHELL_CONTROLLER"]
+        measurements["setup"] = "installed once and reused on second run"
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
         measurements["linux_boot"] = "v0.10.0 with single-open virtio console"
         self.filter_override = None  # The guest must stage the wait, never the SDK.
 

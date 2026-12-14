@@ -1,0 +1,9 @@
+# Copy to a private file outside the checkout. Use Copy ID in Linear.
+# Supply LINEAR_CLIENT_SECRET and LINEAR_WEBHOOK_SECRET via your secret manager.
+endpoint = "https://ansi.example.org"
+client_id = "REPLACE_WITH_CLIENT_ID"
+team_id = "REPLACE_WITH_TEAM_UUID"
+actor_ids = ["REPLACE_WITH_YOUR_USER_UUID"]
+
+# To rotate both secrets during configure, supply the two new values and uncomment.
+# rotate_secrets = true

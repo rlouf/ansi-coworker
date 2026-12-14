@@ -47,8 +47,23 @@ issues. Only the receiver writes to Linear.
 | --- | --- | --- |
 | [Replay the conversation](#try-it-offline) | Git, Make, Python 3.11+ | Scripted events and replies. No accounts, network after cloning or API fees. |
 | [Run real ansi locally](#verify-a-change-locally) | Linux, uv, ansi v0.10.0, Git and Bubblewrap | A real restart, tests and a reviewable diff with a scripted model and local APIs. No keys or provider charges. |
-| [Connect a Linear test team](docs/quickstart.md#connect-a-test-team) | A Linear admin, an OAuth app, public HTTPS, a model and a persistent Linux host with QEMU/KVM | Real replies and optional private patches. Budget for hosting, model usage and your Linear plan. No GitHub integration required. |
+| [Connect a Linear test team](#set-up-the-host) | A Linear admin, an OAuth app, public HTTPS, a model and a persistent Linux host with QEMU/KVM | Real replies and optional private patches. Budget for hosting, model usage and your Linear plan. No GitHub integration required. |
 | [Publish a draft PR](docs/draft-pr.md) | The connected installation, a disposable GitHub repository, publishing credential and signed check webhook | Creates branches and draft PRs. GitHub Actions minutes and storage may cost extra. Merging stays with you. |
+
+## Set up the host
+
+On a dedicated x86-64 Linux host with uv, KVM, a configured ansi v0.10.0
+model and an HTTPS hostname, run this from the checkout.
+
+```sh
+./ansi-linear setup
+```
+
+The [installation wizard](docs/setup.md) checks the host, asks for the
+Linear settings and shows what will change. Press Ctrl-C to pause and
+rerun the command to resume. Use `./ansi-linear configure` to revisit one
+choice. You can also [apply a TOML file](docs/setup.md#unattended-setup).
+Finish by [connecting the prepared host](docs/setup.md#connect-the-prepared-host).
 
 ## Try it offline
 

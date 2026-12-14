@@ -63,6 +63,13 @@ optional publishing profile. No app, model or publishing secrets are provided.
 Only the named JSON reports are archived for 14 days. Raw journals,
 databases, model inputs, webhook bodies and signed URLs stay out of the reports.
 
+The [setup tests](../tests/live/test_setup.py) interrupt the wizard after
+each prompt and installation step, compare interactive and unattended
+results and check private file modes, redaction and recovery. The
+[guest test](../tests/live/vm.py) runs the unattended installer twice
+and uses its workspace, listener and boot files for a real VM restart.
+Linear and the model use local fixtures throughout.
+
 The guest job checks the [HTTPS allowlist](../deploy/Caddyfile) with a
 disposable local CA. On a GitHub-hosted runner with KVM it also installs
 the [systemd services](deployment.md) under a dedicated account. The

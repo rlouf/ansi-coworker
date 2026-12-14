@@ -137,18 +137,21 @@ class RuntimeExample(Example):
             "ANSI_LINEAR_STATE_DIR": str(self.root),
             "ANSI_LINEAR_WORKSPACE": str(WORKSPACE),
         }
+        await self.prepare_runtime(home)
+        await self.ansi("doctor")
+        self.assertIn(b"event:liaison.update", await self.ansi("agents", "graph"))
+
+    async def prepare_runtime(self, home):
         await self.ansi(
             "plugins", "install", "../plugins/liaison-listener", "--no-connect"
         )
-        await self.ansi("doctor")
-        self.assertIn(b"event:liaison.update", await self.ansi("agents", "graph"))
 
     async def command(self, *args):
         return await asyncio.create_subprocess_exec(
             "ansi",
             *args,
             env=self.env,
-            cwd=WORKSPACE,
+            cwd=self.env["ANSI_LINEAR_WORKSPACE"],
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
         )

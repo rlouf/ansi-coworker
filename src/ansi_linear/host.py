@@ -1,0 +1,110 @@
+"""Host checks shared by setup and the systemd preflight."""
+
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def command(*args, error, raw=False, allow_failure=False, **options):
+    try:
+        process = subprocess.run(
+            args,
+            check=False,
+            capture_output=True,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+            **options,
+        )
+        require(allow_failure or process.returncode == 0, error)
+        return process.stdout.strip() if raw else json.loads(process.stdout)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, UnicodeError):
+        raise ValueError(error) from None
+
+
+def storage(path):
+    info = path.stat()
+    require(
+        path.is_dir()
+        and path.resolve() == path
+        and info.st_uid == os.getuid()
+        and info.st_mode & 0o777 == 0o700
+        and os.access(path, os.W_OK | os.X_OK),
+        f"expected a private, writable 0700 directory at {path}",
+    )
+    space(path)
+
+
+def space(path):
+    require(shutil.disk_usage(path).free >= 1 << 30, f"Free at least 1 GiB at {path}.")
+
+
+def binding(root, config, env):
+    store = root / "bridge.sqlite"
+    if store.is_file():
+        with closing(sqlite3.connect(store.as_uri() + "?mode=ro", uri=True)) as db:
+            row = db.execute("SELECT client,team,org,app FROM installation").fetchone()
+        if row:
+            require(
+                row[:2] == (config.client, config.team), "Linear app or team mismatch"
+            )
+            for key, actual in zip(
+                ("LINEAR_ORGANIZATION_ID", "LINEAR_APP_USER_ID"), row[2:]
+            ):
+                require(env.get(key, actual) == actual, f"{key} mismatch")
+            return True
+    return False
+
+
+def virtualization():
+    import fcntl
+
+    require(
+        sys.platform == "linux" and os.uname().machine == "x86_64",
+        "requires x86-64 Linux",
+    )
+    require(shutil.which("qemu-system-x86_64"), "install qemu-system-x86")
+    try:
+        with open("/dev/kvm", "rb+", buffering=0) as device:
+            require(fcntl.ioctl(device, 0xAE00) == 12, "unsupported KVM API version")
+    except OSError:
+        raise ValueError(
+            "cannot use /dev/kvm. Check virtualization and the kvm group."
+        ) from None
+
+
+def model(probe, run):
+    profiles = run(
+        "ansi", "models", "--json", error="cannot read ansi model configuration"
+    )
+    defaults = [m for m in profiles if m["default"]]
+    require(len(defaults) == 1, "configure one default model in ~/.ansi/models.toml")
+    default = defaults[0]
+    require(
+        default["auth"]["ready"], "default model credentials unavailable to runtime"
+    )
+    if probe:
+        check = run(
+            "ansi",
+            "models",
+            "doctor",
+            "--json",
+            default["name"],
+            error="default model probe failed or timed out",
+        )
+        require(
+            check["ok"], "default model probe failed. Check URL, credentials and quota."
+        )
+
+
+def version(run):
+    error = "install the paired ansi v0.10.0 release"
+    require(run("ansi", "--version", raw=True, error=error) == b"ansi 0.10.0", error)
