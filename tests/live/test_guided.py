@@ -802,4 +802,5 @@ class Terminal(unittest.TestCase):
         self.assertEqual(lines.count(QUICK), 2)
         self.assertEqual(lines[:4], ["Redirect URI", QUICK, "", "Webhook URL"])
         self.assertEqual(lines[4], QUICK.replace("/oauth/callback", "/webhooks/linear"))
-        self.assertEqual(lines[-4:], [QUICK, "", "Team", "Example"])
+        self.assertEqual(lines[-2], QUICK)
+        self.assertEqual(lines[-1].split(), ["Team", "Example"])

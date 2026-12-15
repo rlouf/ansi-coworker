@@ -133,7 +133,20 @@ async def authorize(target, api, show_link):
                 "The link expired. Run setup again for a new one."
             ) from None
         require(code, "Linear authorization declined. Repeat setup to try again.")
-    return await api.exchange(code, verifier)
+    try:
+        return await api.exchange(code, verifier)
+    except linear.Failure as exc:
+        if exc.status in (400, 401):
+            raise ExchangeRejected(
+                "Linear rejected the OAuth exchange. Check the client ID, secret and redirect URI."
+            ) from None
+        raise ValueError(
+            "Could not reach the Linear token service. Check connectivity and retry setup."
+        ) from None
+
+
+class ExchangeRejected(ValueError):
+    """Offer credential correction before opening another approval link."""
 
 
 async def directory(api, access, team=None):
@@ -205,9 +218,13 @@ async def discover(target, values, *, show_link, select):
             )
             require(app not in people, "Select a human account.")
             return Grant(credentials.client, org, app, team, tokens, selected | people)
-    except (linear.Failure, KeyError, TypeError, AttributeError):
+    except (linear.Failure, KeyError, TypeError, AttributeError) as exc:
+        if isinstance(exc, linear.Failure) and exc.status in (401, 403):
+            raise ValueError(
+                "Linear denied directory access. Check the app’s workspace and team permissions."
+            ) from None
         raise ValueError(
-            "Could not verify the Linear app and team. Check the client credentials and team access. Repeat setup or use --prepare-only to enter IDs."
+            "Could not verify the Linear app and team. Check connectivity and team access. Repeat setup or use --prepare-only to enter IDs."
         ) from None
 
 

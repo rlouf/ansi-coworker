@@ -36,6 +36,7 @@ CALLBACK = settings.CALLBACK
 DOMAIN = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 ADDRESS_WAIT = 45
 TUNNEL_WAIT = 120
+HANDOVER_WAIT = 20
 RETRY_INTERVAL = 2
 
 
@@ -237,7 +238,13 @@ def _connection_failure(error):
     return "Could not connect over HTTPS"
 
 
-async def probe(target, redirect, active, *, feedback=False, progress=None):
+class TunnelUnavailable(ValueError):
+    """Only transport failures are retryable during receiver startup."""
+
+
+async def probe(
+    target, redirect, active, *, feedback=False, progress=None, handover=False
+):
     origin = redirect.removesuffix(CALLBACK)
     token = None if active else secrets.token_hex(16)
     body = json.dumps({"probe": secrets.token_hex(16)}).encode()
@@ -250,7 +257,9 @@ async def probe(target, redirect, active, *, feedback=False, progress=None):
     )
     async with site:
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + TUNNEL_WAIT if path and not active else None
+        deadline = None
+        if path and (not active or handover):
+            deadline = loop.time() + (HANDOVER_WAIT if active else TUNNEL_WAIT)
         while True:
             try:
                 # Retry with a fresh connection and DNS cache, keeping the same
@@ -278,7 +287,7 @@ async def probe(target, redirect, active, *, feedback=False, progress=None):
                 )
             remaining = deadline - loop.time()
             if remaining <= RETRY_INTERVAL:
-                raise ValueError(f"Automatic retries ended. {reason}.")
+                raise TunnelUnavailable(f"Automatic retries ended. {reason}.")
             if progress:
                 progress(f"{reason} · retrying", math.ceil(remaining))
             await asyncio.sleep(RETRY_INTERVAL)
@@ -330,13 +339,18 @@ def record_check(target, redirect, signing):
     )
 
 
-def verify(target, redirect, *, active=False, feedback=False, progress=None):
+def verify(
+    target, redirect, *, active=False, feedback=False, progress=None, handover=False
+):
     require(
         settings.validate("endpoint", redirect.removesuffix(CALLBACK)) == redirect,
         "Check the HTTPS hostname in ./ansi-coworker configure.",
     )
     funnel.check(target, redirect)
-    asyncio.run(probe(target, redirect, active, feedback=feedback, progress=progress))
+    options = {"handover": True} if handover else {}
+    asyncio.run(
+        probe(target, redirect, active, feedback=feedback, progress=progress, **options)
+    )
 
 
 @dataclass(frozen=True)

@@ -187,9 +187,7 @@ def review(change, *, guided=False):
     ui.heading("Private files")
     ui.rows([("Settings", str(target.receiver)), ("Sessions", str(target.journal))])
     if grant:
-        ui.note(
-            "Applying saves the Linear grant and restricts access to these people. No agent starts until you approve startup."
-        )
+        ui.note("Only these people can start work. Startup needs separate approval.")
     else:
         ui.note("Your model profile, grants and board settings stay in place.")
 
@@ -216,18 +214,34 @@ def select_members(entries, *, people=False):
     )
     ui.heading("Who may ask ansi to work?" if people else "Choose the Linear team")
     if people:
-        ui.note(
-            "Include yourself to test. Only selected people can start work. Separate numbers with commas."
-        )
+        ui.note("Only selected people can start work.")
         ui.space()
     indexed = {str(n): uid for n, uid in enumerate(entries, 1)}
-    for number, uid in indexed.items():
-        ui.choice(number, entries[uid] + (f" · …{uid[-6:]}" if people else ""))
+
+    def show(query=""):
+        matches = [
+            (n, uid)
+            for n, uid in indexed.items()
+            if query.casefold() in entries[uid].casefold()
+        ]
+        if not matches:
+            ui.warn("No matches. Try another name or ? to show everyone.")
+        for number, uid in matches:
+            ui.choice(number, entries[uid] + (f" · …{uid[-6:]}" if people else ""))
+
+    show()
     while True:
+        if people:
+            ui.note(
+                "Include yourself. Enter numbers separated by commas, type a name to filter or ? to show all."
+            )
         raw = ui.ask(
             "People" if people else "Team",
             default="1" if not people and len(entries) == 1 else "",
         )
+        if people and (raw == "?" or any(c.isalpha() for c in raw)):
+            show("" if raw == "?" else raw)
+            continue
         keys = [v.strip() for v in raw.split(",")]
         if (people or len(keys) == 1) and all(k in indexed for k in keys):
             return {indexed[k]: entries[indexed[k]] for k in keys}
@@ -254,6 +268,49 @@ def permissions(current):
     if ui.confirm("Update Linear access and restart active services?"):
         operations.apply(change, approved=True)
         ui.ok("Linear access updated.")
+
+
+def first_grant(installation, draft, updates):
+    fields = [field for field in FIELDS if settings.key(field) in updates]
+    while True:
+        if draft.repair:
+            ui.choice(1, "Replace OAuth client secret")
+            ui.choice(2, "Correct OAuth client ID")
+            ui.choice(3, "Retry approval with these credentials")
+            choice = ui.ask("Number, or Enter to pause", choices=["", "1", "2", "3"])
+            if not choice:
+                return None
+            if choice != "3":
+                field = "client_secret" if choice == "1" else "client_id"
+                try:
+                    value = settings.validate(field, read_answer(field))
+                    if field == "client_secret":
+                        require(
+                            value != updates[settings.key("webhook_secret")],
+                            "Use distinct client and webhook secrets.",
+                        )
+                except ValueError as exc:
+                    ui.warn(str(exc))
+                    continue
+                updates[settings.key(field)] = value
+                draft.checkpoint(fields, updates)
+                if not ui.confirm("Retry browser approval now?"):
+                    return None
+        try:
+            grant = asyncio.run(
+                directory.discover(
+                    installation, updates, show_link=linear_link, select=select_members
+                )
+            )
+        except directory.ExchangeRejected as exc:
+            ui.warn(str(exc))
+            draft.repair = True
+            draft.checkpoint(fields, updates)
+            continue
+        if draft.repair:
+            draft.repair = False
+            draft.checkpoint(fields, updates)
+        return grant
 
 
 def configure(
@@ -287,27 +344,43 @@ def configure(
         if command == "configure" and not updates:
             return
 
-    grant = None
-    if select_endpoint and not current and settings.key("team_id") not in updates:
-        grant = asyncio.run(
-            directory.discover(
-                installation, updates, show_link=linear_link, select=select_members
-            )
-        )
-    mode = "reconnect" if select_endpoint else command
-    try:
-        change = operations.plan(snapshot, operations.Linear(mode, updates, grant))
-    except ValueError as exc:
-        if config is None and installation.draft.exists():
-            if command == "configure":
-                draft.clear()
-            else:
-                raise ValueError(
-                    f"{exc}. Use --discard-draft to re-enter settings."
-                ) from None
-        raise
+    while True:
+        grant = None
+        if select_endpoint and not current and settings.key("team_id") not in updates:
+            grant = first_grant(installation, draft, updates)
+            if not grant:
+                ui.note("Paused. Repeat ./ansi-coworker setup to resume.")
+                return
+        mode = "reconnect" if select_endpoint else command
+        try:
+            change = operations.plan(snapshot, operations.Linear(mode, updates, grant))
+        except ValueError as exc:
+            if config is None and installation.draft.exists():
+                if command == "configure":
+                    draft.clear()
+                else:
+                    raise ValueError(
+                        f"{exc}. Use --discard-draft to re-enter settings."
+                    ) from None
+            raise
 
-    review(change, guided=bool(select_endpoint))
+        review(change, guided=bool(select_endpoint))
+        if not grant:
+            break
+        ui.note("Decline to edit, pause or discard. The app stays installed in Linear.")
+        if ui.confirm("Apply these changes?"):
+            break
+        ui.choice(1, "Edit team or people by authorizing again")
+        ui.choice(2, "Discard unfinished answers")
+        choice = ui.ask("Number, or Enter to pause", choices=["", "1", "2"])
+        if choice == "1":
+            continue
+        if choice == "2":
+            draft.clear()
+            ui.note("Discarded unfinished answers.")
+        else:
+            ui.note("Paused. Repeat ./ansi-coworker setup to authorize again.")
+        return
     if change.unchanged:
         ui.ok("Already configured. Nothing changed.")
     elif config is not None and not apply:
@@ -318,7 +391,7 @@ def configure(
             ui.note(
                 "Apply to prepare these files. You’ll approve background startup separately."
             )
-        if config is None and not ui.confirm("Apply these changes?"):
+        if config is None and not grant and not ui.confirm("Apply these changes?"):
             draft.clear()
             ui.note("Cancelled. Active settings are unchanged.")
             return

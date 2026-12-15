@@ -13,7 +13,6 @@ from rich.cells import cell_len
 from rich.console import Console
 from rich.control import Control, ControlType
 from rich.panel import Panel
-from rich.table import Table
 from rich.text import Text
 
 ACCENT = "bold #ffaf5f"
@@ -192,18 +191,14 @@ def rows(items):
     """Align a summary when it fits. Stack long values on narrow screens."""
     out = console()
     column = max(cell_len(label) for label, _ in items)
-    if any(4 + column + cell_len(detail) > out.width for _, detail in items):
-        for index, (label, detail) in enumerate(items):
-            if index:
-                space()
-            value(label, detail)
-        return
-    table = Table.grid(padding=(0, 2))
-    table.add_column(style="dim")
-    table.add_column()
     for label, detail in items:
-        table.add_row("  " + label, detail)
-    out.print(table)
+        if 4 + column + cell_len(detail) <= out.width:
+            gap = " " * (column - cell_len(label) + 2)
+            out.print(
+                Text.assemble(("  " + label + gap, "dim"), detail), soft_wrap=True
+            )
+        else:
+            value(label, detail)
 
 
 def error(title, message):
@@ -228,6 +223,11 @@ def countdown():
         live = out.is_terminal and out.width > status.cell_len
         if inline:
             out.control(clear)
+        if out.is_terminal and not live and out.width > len(timer) + 2:
+            if not previous or stage != previous[0]:
+                busy(stage)
+            status = Text("  " + timer, ACCENT)
+            live = True
         if live:
             out.print(status, end="", soft_wrap=True)
         elif inline or not previous or stage != previous[0]:

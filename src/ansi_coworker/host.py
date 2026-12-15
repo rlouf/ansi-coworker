@@ -169,6 +169,10 @@ def virtualization():
         sys.platform == "linux" and os.uname().machine == "x86_64",
         "requires x86-64 Linux",
     )
+    require(
+        os.path.exists("/dev/kvm"),
+        "Missing /dev/kvm. Enable hardware or nested virtualization.",
+    )
     require(shutil.which("qemu-system-x86_64"), "install qemu-system-x86")
     try:
         with open("/dev/kvm", "rb+", buffering=0) as device:

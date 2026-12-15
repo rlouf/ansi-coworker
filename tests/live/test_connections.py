@@ -283,7 +283,7 @@ class Connections(unittest.TestCase):
             patch.object(ui, "hidden", side_effect=[SECRET, SIGNING]),
             patch(
                 "click.termui.visible_prompt_func",
-                side_effect=["client", "", "1", "y" if approve else "n"],
+                side_effect=["client", "", "1", *(["y"] if approve else ["n", "2"])],
             ),
         ):
             return wizard.configure(target, select_endpoint=lambda _: REDIRECT)

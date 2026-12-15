@@ -44,14 +44,38 @@ def connect(services, config):
     target = services.target
     ui.section("Connect Linear", 4)
     current = operations.inspect(target)
+    handover = not current.receiver and routing.socket_path(target, config.redirect)
     operations.apply(
         operations.plan(current, operations.Action.RECEIVER),
         approved=True,
         services=services,
     )
     current = operations.inspect(target)
-    (https,) = operations.verify(current, only=[operations.Probe.HTTPS])
-    require(https.ok, https.detail)
+    if handover:
+        ui.busy(
+            f"Checking the tunnel against the running receiver. Retrying for up to {routing.HANDOVER_WAIT} seconds…"
+        )
+        while True:
+            try:
+                with ui.countdown() as update:
+                    routing.verify(
+                        target,
+                        config.redirect,
+                        active=True,
+                        handover=True,
+                        feedback=bool(current.github and current.github.signing),
+                        progress=update,
+                    )
+                break
+            except routing.TunnelUnavailable as exc:
+                ui.warn(str(exc))
+                if routing.temporary(config.redirect):
+                    ui.note("Closing a new Quick Tunnel expires both Linear URLs.")
+                if not ui.confirm("Retry with the same address?"):
+                    raise
+    else:
+        (https,) = operations.verify(current, only=[operations.Probe.HTTPS])
+        require(https.ok, https.detail)
     with closing(state.connect(target.state)) as db:
         while not (identity := managed.authorized(db)):
             with managed.authorization(db, config) as link:
@@ -181,7 +205,7 @@ def conversation(target, timeout=120):
     )
     if not ui.confirm("Check a live reply in a test issue now? This uses your model."):
         ui.note("Skipped. Run ./ansi-coworker setup whenever you want to test.")
-        return
+        return "skipped"
     initial = None
     with managed.database(target) as db:
         for question in (QUESTION, FOLLOWUP):
@@ -217,12 +241,48 @@ def conversation(target, timeout=120):
                     update(stage, math.ceil(left))
                     time.sleep(min(0.5, left))
             if not receipt:
+                if (
+                    stage == waiting(initial)
+                    and db.execute(
+                        "SELECT 1 FROM outbox WHERE kind='response' AND sent>=? AND remote=id LIMIT 1",
+                        (started,),
+                    ).fetchone()
+                ):
+                    ui.warn(
+                        "A recent reply was sent. It may belong to another request. This test did not match."
+                    )
                 retry_help(stage, initial)
-                return
+                return "pending"
             ui.ok(stage)
             initial = receipt
     ui.ok("Two deliveries confirmed. Check the answers in your Linear thread.")
     ui.note("Check that the two answers were five and ten.")
+
+    return "verified"
+
+
+def test_reply(target):
+    while (result := conversation(target)) == "pending":
+        while True:
+            ui.choice(1, "Diagnose the latest Linear session once")
+            ui.choice(2, "Retry with a fresh code")
+            choice = ui.ask(
+                "Number, or Enter to finish with delivery pending",
+                choices=["", "1", "2"],
+            )
+            if not choice:
+                return result
+            if choice == "2":
+                break
+            ui.note(
+                "Compare the session time. It may be another person’s request. An acknowledgment alone does not confirm a reply."
+            )
+            ui.report(
+                operations.verify(
+                    operations.inspect(target), only=[operations.Probe.DELIVERY]
+                )
+            )
+    return result
 
 
 def setup(target):
@@ -242,6 +302,10 @@ def setup(target):
             ui.note(
                 "The receiver and ansi run in the background. Startup may use model credits."
             )
+            if routing.temporary(config.redirect):
+                ui.warn(
+                    "Declining startup closes a new tunnel. You’ll need to update both URLs in Linear."
+                )
             require(
                 ui.confirm("Start and connect the agent now?"),
                 "Files prepared. Repeat ./ansi-coworker setup to connect.",
@@ -251,7 +315,7 @@ def setup(target):
         services.rollback()
         raise
     ui.ok("Agent running")
-    conversation(target)
+    delivery_result = test_reply(target)
     if not target.github.exists() and not config.github:
         ui.section("GitHub · optional")
         ui.note(
@@ -259,7 +323,13 @@ def setup(target):
         )
         if ui.confirm("Connect GitHub now?"):
             github_setup.setup(target)
-    ui.section("Your coworker is running")
+    if delivery_result == "verified":
+        ui.section("Your coworker is running · Linear delivery verified")
+    else:
+        ui.section("Services running · Linear delivery unverified")
+        ui.note(
+            f"Conversation check {delivery_result}. Run ./ansi-coworker setup to test a reply."
+        )
     ui.note(
         "For a question, select @ansi in a new issue comment. Reply in the same thread to continue."
     )

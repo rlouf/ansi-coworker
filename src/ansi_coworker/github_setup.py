@@ -12,13 +12,14 @@ from .host import require
 
 
 def interview(existing, config):
-    repo = ui.ask(
-        "GitHub repository (owner/name)", default=existing.repo if existing else ""
-    )
-    require(
-        REPOSITORY.fullmatch(repo),
-        "Use owner/repository, without a URL or .git suffix.",
-    )
+    while True:
+        repo = ui.ask(
+            "GitHub repository (owner/name)", default=existing.repo if existing else ""
+        )
+        repo = repo.removeprefix("https://github.com/").rstrip("/").removesuffix(".git")
+        if REPOSITORY.fullmatch(repo):
+            break
+        ui.warn("Use owner/repository or its GitHub URL.")
     ui.heading("Authorize read access")
     ui.value(
         "Create a fine-grained personal access token",
@@ -248,7 +249,11 @@ def connect_app(target, existing, config, *, register=False):
         raise ValueError(str(error)) from None
 
 
-def instructions(connection, redirect):
+def instructions(connection, redirect, *, verified=False):
+    if connection.signing and not verified:
+        ui.warn(
+            "PR feedback pending. Verify PR feedback in ./ansi-coworker setup before testing comments."
+        )
     ui.heading("Try it in Linear")
     ui.note("Start a new comment and choose @ansi from the mention menu.")
     if connection.app:
@@ -257,7 +262,7 @@ def instructions(connection, redirect):
         ui.note(
             "Replace owner/repo and describe the task. You can also reply /pr owner/repo followed by your instructions."
         )
-        if connection.signing:
+        if connection.signing and verified:
             ui.value(
                 "GitHub App webhook",
                 redirect.removesuffix(settings.CALLBACK) + "/webhooks/github",
@@ -289,8 +294,19 @@ def instructions(connection, redirect):
             "Select Issue comments, Pull request review comments and Pull request reviews. Check for a successful ping."
         )
         ui.note(
-            "After ansi answers, reply in that Linear thread with watch PR #42, using your PR number."
+            "After verifying the signed route and getting a reply, use watch PR #42 in that thread with your PR number."
         )
+
+
+def check_feedback(current):
+    while not signed_route(current):
+        if not routing.socket_path(current.target, current.config.redirect):
+            ui.note(
+                "Using the Caddy template? Enable both GitHub blocks and reload Caddy."
+            )
+        if not ui.confirm("Retry the signed GitHub webhook check now?"):
+            return False
+    return True
 
 
 def signed_route(current):
@@ -339,9 +355,8 @@ def setup(target):
             "Number, or Enter to keep these settings", choices=["", "1", "2"]
         )
         if not choice:
-            if existing.signing and current.receiver:
-                signed_route(current)
-            instructions(existing, config.redirect)
+            verified = existing.signing and current.receiver and check_feedback(current)
+            instructions(existing, config.redirect, verified=verified)
             return
         if choice == "2":
             change = operations.plan(current, operations.GitHub(None))
@@ -432,6 +447,9 @@ def setup(target):
     ui.ok("GitHub settings saved")
     if not current.runtime:
         ui.note("Run ./ansi-coworker setup to start the agent.")
-    if connection.signing and current.receiver:
-        signed_route(operations.inspect(target))
-    instructions(connection, config.redirect)
+    verified = (
+        connection.signing
+        and current.receiver
+        and check_feedback(operations.inspect(target))
+    )
+    instructions(connection, config.redirect, verified=verified)

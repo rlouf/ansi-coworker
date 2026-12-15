@@ -110,7 +110,9 @@ def choose(services, previous):
                 )
         elif choice == "2":
             ui.heading("Cloudflare Quick Tunnel")
-            ui.warn("The public URL changes each time you restart the tunnel.")
+            ui.warn(
+                "Pausing setup or stopping the tunnel expires the address. Update both Linear URLs after a restart."
+            )
             ui.note(
                 "Cloudflare terminates HTTPS and can see OAuth callbacks and webhook content. Use test data."
             )

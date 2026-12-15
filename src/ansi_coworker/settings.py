@@ -205,6 +205,7 @@ class Draft:
     def __init__(self, path, command, original):
         self.path = path
         self.command = command
+        self.repair = False
         self.base = hashlib.sha256(original.encode()).hexdigest()
 
     def resume(self, current, only=None):
@@ -213,6 +214,7 @@ class Draft:
             return None
         try:
             saved = json.loads(self.path.read_text())
+            self.repair = saved.get("repair") is True
             fields, changes = saved["fields"], saved["changes"]
             require(
                 isinstance(fields, list)
@@ -246,6 +248,7 @@ class Draft:
             self.path,
             json.dumps(
                 {
+                    "repair": self.repair,
                     "command": self.command,
                     "base": self.base,
                     "fields": fields,

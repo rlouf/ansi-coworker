@@ -187,6 +187,9 @@ def connect_github(target):
     upgrading = target.receiver.exists() and not target.boot.exists()
     if upgrading:
         prerequisites.prepare_tools(target)
+    require(
+        target.receiver.exists(), "Connect Linear with ./ansi-coworker setup first."
+    )
     target.binaries()
     if upgrading:
         current = operations.inspect(target, model=False)
@@ -203,7 +206,7 @@ def perform(current, action):
     target = current.target
     services = managed.Services(target)
     if action == "test":
-        guided.conversation(target)
+        guided.test_reply(target)
     elif action == "verify":
         check(current)
     elif action == "feedback":
@@ -266,6 +269,10 @@ def dashboard(current):
     target = current.target
     while True:
         display(current)
+        if current.authorized and current.receiver and current.runtime:
+            ui.note(
+                "Connection checks cover team access. Test a conversation to verify replies."
+            )
         labels = dict(
             LABELS, github="Manage GitHub" if current.github else "Connect GitHub"
         )
@@ -289,7 +296,12 @@ def status(target):
     info = managed.status(target)
     rows = []
     if connection := github_connection.load(target):
-        events = "owner feedback on" if connection.signing else "PR feedback off"
+        events = "PR feedback off"
+        if connection.signing:
+            _, config = managed.settings(target)
+            events = "PR feedback · " + routing.last_check(
+                target, config.redirect, connection.signing
+            )
         access = "clone and open drafts" if connection.app else "read only"
         rows.append(("GitHub", f"{connection.repo} ({access}, {events})"))
     if info["funnel"]:

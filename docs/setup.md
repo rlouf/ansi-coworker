@@ -248,14 +248,17 @@ endpoint and update both URLs in Linear.
    mentions and delegation. The temporary callback only accepts the current
    authorization. Return to the terminal when the browser says to.
 4. Choose a team by number, then select active people by name. Enter one
-   or more numbers separated by commas. Include yourself for the test.
+   or more numbers separated by commas. Filter people by typing a name.
+   Use the original numbers to select them. Include yourself for the test.
    Check the names before you apply. Setup verifies the app and team, prepares
    the guest boot files, private workspace and trusted [listener](../plugins/liaison-listener/plugin.yaml),
    and runs `ansi doctor` before saving your grant. Review the listener's
    [host command](../src/ansi_coworker/bridge/listener.py) first. It shares
    the receiver's SQLite store, including tokens. Approve background startup
-   separately. If you cancel before applying, authorize again on the next
-   run. Remove the app in Linear if you no longer want it installed.
+   separately. If Linear rejects the OAuth exchange, replace the secret,
+   correct the client ID or pause. Setup remembers the other answers.
+   Decline at review to edit access, pause or discard the draft. Pausing
+   a new Quick Tunnel expires its URLs. Authorize again on the next run. Remove the app in Linear if you no longer want it installed.
 5. Open a test issue on that team and start the optional conversation check.
    You have two minutes per step, including the time ansi takes to reply.
    - **Post a new comment.** Type `@ansi` and select the agent from the
@@ -263,6 +266,13 @@ endpoint and update both URLs in Linear.
      terminal after the mention, then send the comment.
    - **Reply to ansi** in that same thread with the second question and its
      new code. Check the answers yourself. Expect five, then ten.
+
+Setup checks the public route twice. It first tests a temporary listener,
+then the running receiver. During the handover it retries temporary tunnel
+errors for up to 20 seconds. You can retry on the same address.
+If the conversation times out, check the latest session once or try again
+with a fresh code. The wizard reports delivery separately from service
+startup. A reply without the exact test text and code cannot verify the test.
 
 The wizard reads the team directory during setup and when you edit access.
 It stores the verified IDs in `receiver.env` and display names in the private

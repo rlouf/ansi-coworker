@@ -335,16 +335,15 @@ class GitHubSetup(unittest.TestCase):
 
     def test_invalid_repo_cancel_and_bad_token_keep_linear_unchanged(self):
         with (
-            patch("click.termui.visible_prompt_func", side_effect=["2", "../private"]),
-            self.assertRaisesRegex(ValueError, "owner/repository"),
-        ):
-            setup.setup(self.target)
-        with (
-            patch("click.termui.visible_prompt_func", side_effect=["2", REPO]),
+            patch(
+                "click.termui.visible_prompt_func",
+                side_effect=["2", "../private", "https://github.com/" + REPO],
+            ),
             patch.object(ui, "hidden", return_value="invalid"),
             self.assertRaisesRegex(ValueError, "fine-grained"),
         ):
             setup.setup(self.target)
+        self.assertIn("owner/repository", self.output.getvalue())
         with (
             patch(
                 "click.termui.visible_prompt_func", side_effect=["2", REPO, "n", "n"]

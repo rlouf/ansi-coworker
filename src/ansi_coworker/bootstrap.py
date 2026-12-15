@@ -166,6 +166,20 @@ if __name__ == "__main__":
             sys.exit(0)
         if sys.argv[1:2] != ["--launcher"]:
             sys.exit("Usage: bootstrap.py {ansi,boot} DIRECTORY")
+        if (
+            sys.argv[2:] in (["setup", "--help"], ["setup", "-h"])
+            and not path("uv").is_file()
+        ):
+            print(
+                "Usage: ./ansi-coworker setup [OPTIONS]\n"
+                "Run setup to install uv and start or resume the wizard.\n"
+                "--check          Inspect the installation\n"
+                "--github         Connect GitHub after Linear\n"
+                "--prepare-only   Prepare files for manual startup\n"
+                "--config FILE    Preview a TOML file (--apply to save)\n"
+                "--discard-draft  Forget unfinished answers only"
+            )
+            sys.exit(0)
         if not path("uv").is_file() and not (
             sys.stdin.isatty()
             and sys.argv[2:] == ["setup"]
@@ -177,7 +191,7 @@ if __name__ == "__main__":
             in ("y", "yes")
         ):
             sys.exit(
-                "Install uv from https://docs.astral.sh/uv/ or run make demo offline."
+                "Run cd ~/ansi-coworker && ./ansi-coworker setup to resume.\nInstall uv from https://docs.astral.sh/uv/ or run make demo offline."
             )
         uv = install("uv")
         os.environ["PATH"] = str(uv.parent) + os.pathsep + os.environ["PATH"]
