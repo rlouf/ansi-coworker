@@ -4,7 +4,7 @@ import asyncio
 import json
 import secrets
 import time
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass
 
 from aiohttp import ClientSession, ClientTimeout, web
@@ -211,7 +211,8 @@ async def discover(target, values, *, show_link, select):
         ) from None
 
 
-async def installed(target, config, *, people=False):
+@asynccontextmanager
+async def verified_app(target, config, *, refresh=False):
     """Use a current grant. Only the receiver can rotate tokens while it's running."""
     from . import managed
     from .bridge import health
@@ -226,7 +227,7 @@ async def installed(target, config, *, people=False):
             access = row["access"]
             if row["expires"] < time.time() + 30:
                 require(
-                    people,
+                    refresh,
                     "Grant needs refresh. The next Linear request refreshes it. Then check again.",
                 )
                 require(
@@ -244,11 +245,16 @@ async def installed(target, config, *, people=False):
                 (org, app) == (row["org"], row["app"]),
                 "Linear identity changed. Check the original installation.",
             )
-            if people:
-                members = await directory(api, access, config.team)
-                members.pop(app, None)
-                return members
+            yield api, access, app
     except (linear.Failure, KeyError, TypeError, AttributeError):
         raise ValueError(
             "Check app access to your Linear team and try again."
         ) from None
+
+
+async def installed(target, config, *, people=False):
+    async with verified_app(target, config, refresh=people) as (api, access, app):
+        if people:
+            members = await directory(api, access, config.team)
+            members.pop(app, None)
+            return members

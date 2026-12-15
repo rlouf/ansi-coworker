@@ -61,6 +61,7 @@ class Probe(StrEnum):
     SERVICES = "Receiver and listener"
     HTTPS = "HTTPS"
     LINEAR = "Linear grant"
+    DELIVERY = "Linear session delivery"
     GITHUB = "GitHub"
     FEEDBACK = "GitHub App webhook settings"
     SIGNATURE = "Signed GitHub webhook"

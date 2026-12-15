@@ -277,9 +277,31 @@ For board changes and project creation, see [adapt the agent](adapt.md).
 
 GitHub is optional. Linear expects an initial activity within ten seconds
 of a new session. **Check all connections** verifies the public route and
-the app’s access to your team. **Test a conversation in Linear** checks
-local records for a signed delivery, a completed turn and a response
-receipt. It never polls Linear.
+the app’s access to your team. To investigate a timeout, leave the tunnel
+running and run this from the checkout on the receiver host.
+
+```sh
+./ansi-coworker status
+./ansi-coworker doctor --only services --only https --only delivery
+```
+
+The delivery check reads one page of up to 25 recent Linear sessions and
+selects the newest one for this app and team. Match its UTC time to your test.
+The check requests only IDs and creation times. It makes no model call,
+sends no activity and leaves the queue and credentials unchanged.
+
+* **No accepted webhook** means this installation has no record of accepting
+  the original session. In the Linear OAuth app, check that the webhook is
+  enabled and points to the HTTPS address from setup plus `/webhooks/linear`.
+  A new Cloudflare Quick Tunnel gets a new hostname. Update both the webhook
+  and OAuth redirect URLs if the hostname changed.
+* **First activity confirmed** means Linear returned a receipt. The first
+  time measures the delay from session creation to local acceptance.
+  The second measures the additional wait for the receipt. If confirmation was
+  prompt but the final reply is missing, [check the listener and model](linear.md#check-a-quiet-thread).
+
+**Test a conversation in Linear** checks local records for a signed
+delivery, a completed turn and a response receipt. It never polls Linear.
 
 * If the wizard keeps waiting for a comment, check the **current** webhook
   URL and **Agent session events** on the OAuth app. Select the agent from
@@ -511,6 +533,7 @@ failed. To check just Linear and GitHub access, run
 | `services` | Receiver, listener and local delivery health |
 | `https` | The public Linear routes and private path restrictions |
 | `linear` | The stored app identity and its access to your team |
+| `delivery` | Compare the [latest matching Linear session](#if-linear-creates-a-session-but-ansi-never-answers) with this host’s first activity receipt. Runs only when selected. |
 | `github` | Repository access using the installed App or token |
 | `feedback` | The GitHub App webhook address and event subscriptions |
 | `signature` | The receiver accepts a signed GitHub ping and rejects a tampered one |

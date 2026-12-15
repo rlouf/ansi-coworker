@@ -160,6 +160,10 @@ def retry_help(stage, initial):
         )
     else:
         ui.note(f"Last update — {stage}.")
+    if not initial:
+        ui.note(
+            "Run ./ansi-coworker doctor --only delivery to compare Linear’s latest session with this receiver."
+        )
     ui.heading("Try again")
     ui.note("Check ./ansi-coworker status for the receiver and listener.")
     ui.note(

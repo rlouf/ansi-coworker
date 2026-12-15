@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from contextlib import closing, redirect_stdout
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -17,6 +18,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 import test_setup
 from aiohttp import ClientSession, UnixConnector
 from aiohttp.test_utils import TestServer
+from fixture import event
 from test_setup import ORIGIN, OTHER, OWNER, SECRET, SIGNING, TEAM
 
 from ansi_coworker import (
@@ -34,10 +36,11 @@ from ansi_coworker import (
     verification,
     wizard,
 )
-from ansi_coworker.bridge import linear, state
+from ansi_coworker.bridge import linear, state, webhooks
 from ansi_coworker.github_app import App, GitHubError
 
 REDIRECT = ORIGIN + settings.CALLBACK
+CREATED = datetime(2026, 1, 1, 10, tzinfo=UTC)
 HOOK = ORIGIN + "/webhooks/github"
 SIGN = "fixture webhook secret value"
 APP_RESPONSE = {
@@ -325,6 +328,105 @@ class Connections(unittest.TestCase):
             (check,) = operations.verify(current, only=[operations.Probe.LINEAR])
         self.assertTrue(check.ok)
         self.assertIn("Test a conversation in Linear", check.detail)
+
+    def session_check(self, *, status=1, **overrides):
+        session = {
+            "id": "private-thread",
+            "appUser": {"id": "app"},
+            "issue": {"team": {"id": TEAM}},
+            "creator": {"id": OWNER},
+            "createdAt": CREATED.isoformat(),
+            **overrides,
+        }
+        nodes = [
+            dict(session, id="other-app", appUser={"id": "different"}),
+            dict(session, id="other-team", issue={"team": {"id": OTHER}}),
+            session,
+        ]
+        identity = {
+            "viewer": {"id": "app", "organization": {"id": "org"}},
+            "team": {"id": TEAM},
+        }
+        with (
+            patch.object(
+                linear.Linear,
+                "graphql",
+                side_effect=[identity, {"agentSessions": {"nodes": nodes}}],
+            ) as api,
+            patch.object(linear.Linear, "tokens", side_effect=AssertionError),
+            patch.object(verification.host, "model", side_effect=AssertionError),
+        ):
+            result = self.fixture.cli("doctor", "--only", "delivery", status=status)
+        self.assertEqual(
+            [call.args[1] for call in api.call_args_list],
+            [linear.IDENTITY, verification.SESSIONS],
+        )
+        for value in ("private-thread", OWNER, TEAM, SECRET, SIGNING):
+            self.assertNotIn(value, result)
+        return " ".join(result.split())
+
+    def test_delivery_check_distinguishes_missing_webhooks_and_recent_rejections(self):
+        self.first(True)
+        with closing(state.connect(self.target.state)) as db:
+            db.execute(
+                "INSERT INTO rejected_session VALUES(1,1,403,'Unrelated old rejection.')"
+            )
+            output = self.session_check()
+            self.assertIn("No accepted webhook", output)
+            self.assertIn("/webhooks/linear", output)
+            self.assertNotIn("Unrelated", output)
+            self.assertIn("No matching session", self.session_check(issue=None))
+            self.assertIn("allowed", self.session_check(creator={"id": OTHER}))
+            self.assertIn(
+                "Could not read agent sessions", self.session_check(createdAt=SECRET)
+            )
+            db.execute(
+                "UPDATE rejected_session SET received=?,problem='Check team access.'",
+                (CREATED.timestamp() + 1,),
+            )
+            self.assertIn("HTTP 403", self.session_check())
+            self.assertIsNone(db.execute("SELECT * FROM inbox").fetchone())
+            self.assertIsNone(db.execute("SELECT * FROM outbox").fetchone())
+
+    def test_delivery_check_tracks_only_the_original_first_activity(self):
+        config = self.first(True)
+        with closing(state.connect(self.target.state)) as db:
+
+            def receive(prompt):
+                payload = event("private-thread", prompt=prompt)
+                payload["agentSession"]["creatorId"] = OWNER
+                payload["agentSession"]["issue"]["teamId"] = TEAM
+                if prompt:
+                    payload["agentActivity"]["userId"] = OWNER
+                webhooks.accept(db, config, prompt or "first", payload)
+
+            receive("early-followup")
+            self.assertIn("No accepted webhook", self.session_check())
+            receive(None)
+            start = CREATED.timestamp()
+            db.execute("UPDATE inbox SET received=?", (start + 1,))
+            self.assertIn("First activity pending", self.session_check())
+            db.execute("UPDATE outbox SET tries=1")
+            self.assertIn("First activity retrying", self.session_check())
+            db.execute("UPDATE outbox SET held=1")
+            self.assertIn("First activity held", self.session_check())
+            db.execute("UPDATE outbox SET held=0,remote=id,sent=?", (start + 13,))
+            self.assertIn("ten-second deadline", self.session_check())
+            db.execute("UPDATE inbox SET received=?", (start + 12,))
+            self.assertIn("webhook retries", self.session_check())
+            db.execute("UPDATE inbox SET received=?", (start + 1,))
+            db.execute("UPDATE outbox SET sent=?", (start + 2,))
+            result = self.session_check(status=0)
+            self.assertIn("Webhook accepted after 1.0s", result)
+            self.assertIn("First activity confirmed 1.0s later", result)
+
+    def test_delivery_check_never_rotates_an_expired_token(self):
+        self.first(True)
+        with closing(state.connect(self.target.state)) as db:
+            db.execute("UPDATE installation SET expires=0")
+            with patch.object(linear.Linear, "post", side_effect=AssertionError):
+                output = self.fixture.cli("doctor", "--only", "delivery", status=1)
+            self.assertIn("Grant needs refresh", output)
 
     def test_stale_receiver_offers_reload_without_stopping_the_tunnel(self):
         target = self.target
