@@ -135,6 +135,18 @@ For a foreground test, stop both processes and run `ansi-coworker uninstall`
 in the receiver shell. Confirm revocation before purging the paired stores,
 app secrets and any optional tokens.
 
+## Follow a request through the listener
+
+Under `src/ansi_coworker/bridge/`, `inbox.py` records signed requests and
+reserves runnable work in a single SQLite transaction. The listener publishes
+outside that transaction using the request ID for idempotency. A restart can
+retry the same publish. A stop retires the thread and cancels outstanding work.
+
+`turns.py` correlates runtime events with the exact input, attempt and session.
+The listener advances the cursor, records the transition and queues any
+response in the same commit. A question keeps its cancellation handle until
+the wait ends. Only the receiver delivers queued writes to Linear or GitHub.
+
 ## Change a Linear event contract
 
 Edit [contracts.py](../src/ansi_coworker/contracts.py), then run `make contracts`.

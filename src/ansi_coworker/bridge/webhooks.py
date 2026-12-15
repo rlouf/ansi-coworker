@@ -9,8 +9,8 @@ from datetime import datetime
 
 from aiohttp import web
 
-from . import checkpoints, github, projects, specialist, workflow
-from .state import disable, enqueue, retire, transaction
+from . import github, inbox, projects, specialist, workflow
+from .state import enqueue, transaction
 
 
 def signed_json(raw, signature, secret, prefix=""):
@@ -85,7 +85,7 @@ def issue_control(db, app, event):
         action == "update"
         and {"stateId", "parentId", "teamId", "archivedAt", "trashed"}.intersection(old)
     ):
-        checkpoints.child_changed(
+        inbox.child_changed(
             db, identifier(issue.get("id")), "child:" + control_key(event)
         )
     closed = (
@@ -125,7 +125,7 @@ def issue_control(db, app, event):
                 and specialist.project(db, row["thread"]) == old["projectId"]
             )
         ):
-            retire(db, row["thread"])
+            inbox.retire(db, row["thread"])
         elif removed and row["actor"]:
             # A pending lookup can no longer bind the stale delegation.
             db.execute("DELETE FROM delegations WHERE thread=?", (row["thread"],))
@@ -148,7 +148,7 @@ def accept(db, config, delivery, event):
             raise web.HTTPForbidden()
         if kind == "OAuthApp":
             if action == "revoked" and new_control(db, event):
-                disable(db)
+                inbox.disable(db)
             return
         if event.get("appUserId") != app["app"]:
             raise web.HTTPForbidden()
@@ -159,7 +159,7 @@ def accept(db, config, delivery, event):
                 and app["team"] in removed
                 and new_control(db, event)
             ):
-                disable(db)
+                inbox.disable(db)
             return
         if action not in ("created", "prompted"):
             return
@@ -217,7 +217,7 @@ def record(db, config, app, event):
     if row["stopped"]:
         return
     if stop:
-        retire(db, thread, actor=actor, activity=activity)
+        inbox.retire(db, thread, actor=actor, activity=activity)
         return "stop:" + thread
     if not isinstance(body, str) or not body.strip():
         raise web.HTTPBadRequest()
@@ -227,11 +227,7 @@ def record(db, config, app, event):
             max_size=48000, actual_size=len(json.dumps(body))
         )
     key = "session:" + thread if created else "prompt:" + activity
-    inserted = db.execute(
-        """INSERT OR IGNORE INTO inbox(request,thread,actor,mode,body,activity,received)
-                        VALUES (?,?,?,'advice',?,?,?)""",
-        (key, thread, actor, body, activity, time.time()),
-    ).rowcount
+    inserted = inbox.record(db, key, thread, actor, "advice", body, activity)
     if not inserted:
         if db.execute(
             "SELECT 1 FROM inbox WHERE request=? AND thread=? AND actor=?",

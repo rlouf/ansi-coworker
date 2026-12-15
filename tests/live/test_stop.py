@@ -10,7 +10,7 @@ from fixture import Example, event, reply
 from test_runtime import TURN, RuntimeExample
 from test_workflow import CHANGE, CREATED, Board
 
-from ansi_coworker.bridge import listener, read_policy, state, webhooks
+from ansi_coworker.bridge import inbox, listener, read_policy, state, webhooks
 
 
 def stop(thread="thread", actor="human", activity="halt"):
@@ -85,14 +85,14 @@ class Controls(Example):
             ("late", reply("Proceed")),
         ):
             webhooks.accept(self.db, self.config, key, payload)
-        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        self.assertIsNone(self.db.execute(inbox.NEXT).fetchone())
         await self.start_receiver()
         self.assertIn("stopped", (await self.activity("response"))[0])
         await self.deliver(event("independent"))
         await self.activity("thought", "independent")
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(
-            self.db.execute(listener.NEXT).fetchone()["thread"], "independent"
+            self.db.execute(inbox.NEXT).fetchone()["thread"], "independent"
         )
 
     async def test_untrusted_control_and_ordinary_text_do_not_stop_work(self):
@@ -156,15 +156,15 @@ class Controls(Example):
             await self.deliver(event(name))
             await self.activity("thought", name)
         await self.deliver(change(teamId="unrelated", canceledAt=CREATED))
-        self.assertIsNotNone(self.db.execute(listener.NEXT).fetchone())
+        self.assertIsNotNone(self.db.execute(inbox.NEXT).fetchone())
         closed = change(state={"type": "canceled"}, updatedAt=CREATED)
         await self.deliver(closed)
         await self.deliver(reply("continue"))
-        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        self.assertIsNone(self.db.execute(inbox.NEXT).fetchone())
         await self.deliver(event("other", "different"))
         await self.activity("thought", "other")
         await self.deliver(closed)
-        self.assertEqual(self.db.execute(listener.NEXT).fetchone()["thread"], "other")
+        self.assertEqual(self.db.execute(inbox.NEXT).fetchone()["thread"], "other")
         self.assertEqual(len(self.calls), 3)
 
 

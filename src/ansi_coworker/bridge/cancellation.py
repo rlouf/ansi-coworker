@@ -3,7 +3,7 @@
 import json
 import struct
 
-from . import specialist, state
+from . import specialist, state, turns
 
 
 async def cancel_session(namespace, session, command):
@@ -44,8 +44,7 @@ async def drain(db, runtime, root):
                 {"op": "cancel", "cascade": True},
             )
         with state.transaction(db):
-            db.execute("DELETE FROM executions WHERE request=?", (request,))
-            db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
+            turns.finish(db, request)
         state.wake(root, "writer")
     # One issue shares one ansi session. An unrelated running turn must
     # finish before we can retire a parked wait using subtree cancellation.
@@ -82,6 +81,5 @@ async def drain(db, runtime, root):
             else:
                 targets = [row["request"]]
             for key in targets:
-                db.execute("DELETE FROM executions WHERE request=?", (key,))
-                db.execute("UPDATE inbox SET finished=1 WHERE request=?", (key,))
+                turns.finish(db, key)
         state.wake(root, "writer")

@@ -22,7 +22,15 @@ from test_work_log import PLAN, LogBoard
 from test_workflow import Board
 
 from ansi_coworker.__main__ import main
-from ansi_coworker.bridge import linear, listener, recovery, server, state, webhooks
+from ansi_coworker.bridge import (
+    inbox,
+    linear,
+    listener,
+    recovery,
+    server,
+    state,
+    webhooks,
+)
 
 
 async def wait_row(db, query):
@@ -88,9 +96,9 @@ class Delivery(Example):
         self.activities[key]["user"] = {"id": "another-app"}
         await self.deliver(event(prompt="another"))
         await wait_row(self.db, "SELECT 1 FROM outbox WHERE held")
-        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        self.assertIsNone(self.db.execute(inbox.NEXT).fetchone())
         self.db.execute("UPDATE inbox SET mode='worker' WHERE activity='another'")
-        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        self.assertIsNone(self.db.execute(inbox.NEXT).fetchone())
         held = self.cli()
         self.assertEqual(len(held), 1)
         self.assertEqual(held[0]["status"], "held")
@@ -114,7 +122,7 @@ class Delivery(Example):
             recovery.recover(self.db, key, confirm_absent=True)
         await self.deliver(event("second", "other"))
         await self.activity("thought", "second")
-        self.assertEqual(self.db.execute(listener.NEXT).fetchone()["thread"], "second")
+        self.assertEqual(self.db.execute(inbox.NEXT).fetchone()["thread"], "second")
         self.activities[key]["user"] = {"id": "app"}
         self.cli(key, "--retry")
         await wait_row(
@@ -129,9 +137,7 @@ class Delivery(Example):
         )
         self.assertEqual(self.activity_reads, [key, key])
         self.assertEqual(len(self.calls), 3)
-        self.assertEqual(
-            self.db.execute(listener.NEXT).fetchone()["activity"], "another"
-        )
+        self.assertEqual(self.db.execute(inbox.NEXT).fetchone()["activity"], "another")
         with self.assertRaises(ValueError):
             recovery.recover(self.db, key)
 
@@ -143,7 +149,7 @@ class Delivery(Example):
         await self.start_receiver()
         await wait_row(self.db, "SELECT 1 FROM outbox WHERE held")
         self.assertFalse(self.calls)
-        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        self.assertIsNone(self.db.execute(inbox.NEXT).fetchone())
         self.cli(job["id"], "--confirm-absent")
         _, key, _ = await self.activity("thought")
         self.assertEqual(key, job["id"])
@@ -446,7 +452,7 @@ class BoardRecovery(Board, Example):
         self.issue["state"] = {"id": "manual", "type": "started"}
         job = await wait_row(self.db, "SELECT * FROM outbox WHERE held")
         self.assertEqual(job["kind"], "board.ready")
-        self.assertFalse(self.db.execute(listener.NEXT).fetchone())
+        self.assertFalse(self.db.execute(inbox.NEXT).fetchone())
         self.assertFalse(self.received.qsize())
         self.assertEqual(self.writes, [{"stateId": "verify"}])
         self.assertEqual(self.issue["state"]["id"], "manual")
@@ -473,7 +479,7 @@ class LogRecovery(LogBoard, Example):
         state.wake(self.root, "writer")
         job = await wait_row(self.db, "SELECT * FROM outbox WHERE held")
         self.assertEqual(job["kind"], "work_log")
-        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        self.assertIsNone(self.db.execute(inbox.NEXT).fetchone())
         self.assertEqual(len(self.edits), 1)
         self.issue["description"] = self.edits[0]
         recovery.recover(self.db, job["id"])

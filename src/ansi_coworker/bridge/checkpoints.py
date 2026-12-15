@@ -54,20 +54,6 @@ def previous(db, thread):
     return json.loads(row[0])["snapshot"] if row else None
 
 
-def child_changed(db, child_id, key):
-    """A signed child state change refreshes only its saved, active parent."""
-    inserted = db.execute(
-        """INSERT OR IGNORE INTO inbox(request,thread,actor,mode,body,received,finished)
-        SELECT ?,i.thread,i.actor,'log_refresh','',?,1
-        FROM subissues c JOIN work_logs l USING(issue)
-        JOIN work_items i ON i.request=l.request JOIN work_log_settings
-        WHERE c.id=? AND i.stopped=0""",
-        (key, time.time(), child_id),
-    )
-    if inserted.rowcount:
-        state.enqueue(db, key, "work_log", "")
-
-
 def link(url):
     if not isinstance(url, str) or not re.fullmatch(
         r"https://linear\.app/[^\s<>()]+", url

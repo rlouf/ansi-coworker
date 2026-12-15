@@ -195,12 +195,12 @@ PROJECT = """query SampleProject($id: String!) {
 
 
 def retire(db):
-    from ansi_coworker.bridge import state
+    from ansi_coworker.bridge import inbox
 
     for row in db.execute(
         "SELECT thread FROM sample_threads JOIN threads USING(thread) WHERE stopped=0"
     ).fetchall():
-        state.retire(db, row["thread"])
+        inbox.retire(db, row["thread"])
 
 
 async def prepare(linear, token, args):

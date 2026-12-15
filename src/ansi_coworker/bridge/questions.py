@@ -2,7 +2,7 @@
 
 import json
 
-from . import specialist, state
+from . import state
 
 
 def prior_context(db, row, reserved=0):
@@ -34,40 +34,6 @@ def prior_context(db, row, reserved=0):
     return {"prior": prior[::-1]}
 
 
-def record_turn(db, row, event):
-    """The completed attempt commits the wait and its structured output together."""
-    result = event.get("payload", {}).get("result", {})
-    output = specialist.OUTPUT if row["mode"] == "worker" else "liaison.update"
-    updates = [
-        p["payload"]
-        for p in result.get("publish_event_requests", [])
-        if p["event_type"] == output and p["at"] is None
-    ]
-    request = row["request"]
-    waits = result.get("wait_requests", [])
-    if waits:
-        # Keep the native cancellation target until the runtime consumes or
-        # cancels it. Only a paired question can authorize a continuation.
-        db.execute("UPDATE executions SET waiting=1 WHERE request=?", (request,))
-        if row["mode"] == "delegate":
-            handle = question_handle(row, updates, waits)
-            if not handle:
-                # Do not bind any output of this attempt. Drain the unpaired
-                # native wait before publishing the next input on the issue.
-                db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
-                return retry(db, request)
-            db.execute("INSERT INTO questions VALUES(?,?,NULL)", (request, handle))
-    elif not updates:
-        db.execute("DELETE FROM executions WHERE request=?", (request,))
-
-    # Hold queued replies until the associated activity is in the outbox.
-    db.execute(
-        "UPDATE inbox SET attempt=?,finished=? WHERE request=?",
-        (event["id"], not updates, request),
-    )
-    return False
-
-
 def retry(db, request):
     state.enqueue(
         db,
@@ -96,23 +62,3 @@ def question_handle(row, updates, waits):
         and not wait.get("deadline")
     ):
         return wait["handle"]
-
-
-def match_reply(db, row, event):
-    # NEXT releases one reply at a time, even if several arrived during
-    # the previous turn. Each has its own authenticated inbox record.
-    data = event.get("payload", {})
-    if (
-        row["mode"] != "delegate"
-        or not row["activity"]
-        or data.get("event_type") != "linear.reply"
-        or data.get("matched_event_id") != row["event"]
-        or data.get("messages_omitted")
-        or [m["event_id"] for m in data.get("messages", [])] != [row["event"]]
-    ):
-        return False
-    return db.execute(
-        """UPDATE questions SET reply=? WHERE handle=? AND reply IS NULL
-        AND request IN (SELECT request FROM inbox WHERE thread=? AND actor=?)""",
-        (row["request"], data["handle"], row["thread"], row["actor"]),
-    ).rowcount
