@@ -12,9 +12,15 @@ import tempfile
 import unittest
 from contextlib import closing, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
-from aiohttp import ClientSession, UnixConnector, web
+from aiohttp import (
+    ClientConnectorDNSError,
+    ClientResponseError,
+    ClientSession,
+    UnixConnector,
+    web,
+)
 from aiohttp.test_utils import TestServer
 from click import unstyle
 from test_setup import ANSWERS, ORIGIN, ROOT, SECRET, SIGNING
@@ -26,6 +32,7 @@ from ansi_coworker import (
     funnel,
     guided,
     managed,
+    operations,
     prerequisites,
     provision,
     routing,
@@ -42,6 +49,20 @@ FUNNEL = f"https://{NODE}/oauth/callback"
 
 
 class Routes(unittest.IsolatedAsyncioTestCase):
+    async def test_gateway_starting_is_distinct_from_a_wrong_receipt(self):
+        app = web.Application()
+
+        async def starting(request):
+            return web.Response(status=530)
+
+        app.router.add_get(settings.CALLBACK, starting)
+        async with TestServer(app) as local, ClientSession() as client:
+            with self.assertRaises(ClientResponseError) as failed:
+                await routing.check_routes(
+                    client, str(local.make_url("/")).rstrip("/"), "nonce", b"", ""
+                )
+            self.assertEqual(failed.exception.status, 530)
+
     async def test_only_real_path_and_signed_bytes_reach_probe(self):
         app = routing.probe_app("nonce", b"raw", "digest")
         async with TestServer(app) as local, ClientSession() as client:
@@ -186,11 +207,31 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
         with (
             patch("click.termui.visible_prompt_func", side_effect=["2", "y"]),
             patch.object(bootstrap, "install", return_value=binary),
-            patch.object(routing, "verify"),
+            patch.object(routing, "RETRY_INTERVAL", 0),
+            patch.object(
+                routing,
+                "check_routes",
+                side_effect=[
+                    ClientConnectorDNSError(None, OSError()),
+                    ClientResponseError(None, (), status=530),
+                    None,
+                ],
+            ) as check,
         ):
             self.assertEqual(
                 endpoints.choose(self.services, QUICK.replace("new", "old")), QUICK
             )
+            self.assertEqual(check.await_count, 3)
+            self.assertEqual(
+                check.await_args_list[0].args[1:], check.await_args.args[1:]
+            )
+            self.assertIsNot(check.await_args_list[0].args[0], check.await_args.args[0])
+            output = self.output.getvalue()
+            self.assertIn("Cloudflare assigned", output)
+            self.assertIn("retries automatically", output)
+            self.assertIn("DNS lookup failed", output)
+            self.assertIn("HTTP 530", output)
+            self.assertNotIn("Retry the check", output)
             self.assertEqual(routing.current(self.services), QUICK)
             self.assertIn("Update BOTH URLs", self.output.getvalue())
             rules = (self.target.state / "quick.yml").read_text()
@@ -201,6 +242,35 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             self.assertTrue(self.services.running("tunnel"))
             self.services.rollback()
             self.assertFalse(self.services.running("tunnel"))
+
+    def test_tunnel_timeout_offers_another_check_without_reopening_the_tunnel(self):
+        with (
+            patch("click.termui.visible_prompt_func", side_effect=["2", "y", "y"]),
+            patch.object(operations, "apply", return_value=QUICK) as launch,
+            patch.object(routing, "TUNNEL_WAIT", 1),
+            patch.object(routing, "check_routes", side_effect=[TimeoutError(), None]),
+        ):
+            self.assertEqual(endpoints.choose(self.services, None), QUICK)
+        launch.assert_called_once()
+        self.assertIn(
+            "Automatic retries ended. HTTPS request timed out.", self.output.getvalue()
+        )
+        self.assertFalse((self.target.state / "public.sock").exists())
+
+    def test_no_startup_retry_for_misrouted_requests_or_a_running_receiver(self):
+        for active, error, message in (
+            (False, ValueError("Block GET /admin"), "Block GET /admin"),
+            (True, TimeoutError(), "HTTPS verification failed"),
+        ):
+            with (
+                self.subTest(active=active),
+                patch.object(
+                    routing, "check_routes", side_effect=[error, None]
+                ) as check,
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                routing.verify(self.target, QUICK, active=active)
+            check.assert_awaited_once()
 
     def test_interrupted_setup_closes_its_tunnel(self):
         def cancel(services, previous):
@@ -375,7 +445,9 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         ):
             self.assertEqual(endpoints.choose(self.services, None), FUNNEL)
             self.assertEqual(endpoints.choose(self.services, FUNNEL), FUNNEL)
-            probe.assert_awaited_with(self.target, FUNNEL, False, feedback=False)
+            probe.assert_awaited_with(
+                self.target, FUNNEL, False, feedback=False, progress=ANY
+            )
             self.assertEqual(probe.await_count, 2)
             download.assert_not_called()
         self.assertEqual(sudo.call_count, 2)

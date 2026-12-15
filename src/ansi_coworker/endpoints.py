@@ -125,8 +125,9 @@ def choose(services, previous):
                 ),
                 "No tunnel opened.",
             )
-            ui.busy("Opening a temporary tunnel…")
+            ui.busy("Starting Cloudflare Quick Tunnel…")
             redirect = operations.apply(change, approved=True, services=services)
+            ui.ok("Cloudflare assigned a temporary address")
         elif choice == "3":
             ui.note(wizard.HINTS["endpoint"])
             while True:
@@ -154,18 +155,29 @@ def choose(services, previous):
             from . import github_connection
 
             connection = github_connection.load(services.target) if active else None
-            ui.busy("Checking HTTPS, webhook signatures and private routes…")
-            routing.verify(
-                services.target,
-                redirect,
-                active=active,
-                feedback=bool(connection and connection.signing),
+            if not active and routing.socket_path(services.target, redirect):
+                provider = "Cloudflare" if routing.temporary(redirect) else "Tailscale"
+                ui.space()
+                ui.note(
+                    f"Waiting for the public {provider} address to reach this computer. "
+                    f"Setup retries automatically for up to {routing.TUNNEL_WAIT} seconds."
+                )
+            ui.busy(
+                "Checking the callback, signed webhook and blocked paths over HTTPS…"
             )
-            ui.ok("Both Linear routes verified")
+            with ui.countdown() as update:
+                routing.verify(
+                    services.target,
+                    redirect,
+                    active=active,
+                    feedback=bool(connection and connection.signing),
+                    progress=update,
+                )
+            ui.ok("Both Linear routes verified. Private paths are blocked.")
             return redirect
         except ValueError as exc:
             ui.warn(str(exc))
             if funnel.selected(services.target, redirect):
                 ui.note("New Funnel DNS records can take up to 10 minutes to appear.")
-            if not ui.confirm("Retry the public route check?"):
+            if not ui.confirm("Retry the check with the same public address?"):
                 raise

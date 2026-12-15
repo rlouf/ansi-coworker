@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -14,7 +15,14 @@ from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, web
+from aiohttp import (
+    ClientConnectorDNSError,
+    ClientError,
+    ClientResponseError,
+    ClientSession,
+    ClientTimeout,
+    web,
+)
 
 from . import bootstrap, funnel, settings
 from .host import private_file, require, until
@@ -26,6 +34,9 @@ RENEW = (
 WEBHOOK = "/webhooks/linear"
 CALLBACK = settings.CALLBACK
 DOMAIN = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+ADDRESS_WAIT = 45
+TUNNEL_WAIT = 120
+RETRY_INTERVAL = 2
 
 
 def temporary(redirect):
@@ -105,9 +116,12 @@ def tunnel(services):
         finally:
             connection.close()
 
+    target.progress(
+        f"Waiting for Cloudflare to assign a public address (up to {ADDRESS_WAIT} seconds)…"
+    )
     redirect = until(
         address,
-        45,
+        ADDRESS_WAIT,
         "No temporary URL yet. Check Cloudflare connectivity or use a stable hostname.",
     )
     record = services.record("tunnel")
@@ -157,6 +171,9 @@ async def check_routes(http, origin, token, body, signature, *, linear_only=Fals
         async with http.request(
             method, origin + path, allow_redirects=False, **options
         ) as response:
+            # A gateway can answer before the tunnel reaches the local socket.
+            if response.status >= 500:
+                response.raise_for_status()
             if status == 404:
                 require(
                     response.status in (404, 405),
@@ -208,7 +225,19 @@ async def temporary_site(app, path):
                         path.unlink()
 
 
-async def probe(target, redirect, active, *, feedback=False):
+def _connection_failure(error):
+    if isinstance(error, ClientConnectorDNSError):
+        return "DNS lookup failed"
+    if isinstance(error, ssl.SSLError):
+        return "TLS handshake failed"
+    if isinstance(error, ClientResponseError):
+        return f"Public endpoint returned HTTP {error.status}"
+    if isinstance(error, TimeoutError):
+        return "HTTPS request timed out"
+    return "Could not connect over HTTPS"
+
+
+async def probe(target, redirect, active, *, feedback=False, progress=None):
     origin = redirect.removesuffix(CALLBACK)
     token = None if active else secrets.token_hex(16)
     body = json.dumps({"probe": secrets.token_hex(16)}).encode()
@@ -219,31 +248,40 @@ async def probe(target, redirect, active, *, feedback=False):
         if active
         else temporary_site(probe_app(token, body, signature), path)
     )
-    async with (
-        site,
-        ClientSession(timeout=ClientTimeout(total=5), auto_decompress=False) as http,
-    ):
-        deadline = time.monotonic() + (30 if path and not active else 0)
+    async with site:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + TUNNEL_WAIT if path and not active else None
         while True:
             try:
-                await check_routes(
-                    http,
-                    origin,
-                    token,
-                    body,
-                    signature,
-                    linear_only=bool(path) and not feedback,
-                )
+                # Retry with a fresh connection and DNS cache, keeping the same
+                # local listener and receipt for the entire check.
+                async with (
+                    asyncio.timeout_at(deadline),
+                    ClientSession(
+                        timeout=ClientTimeout(total=5), auto_decompress=False
+                    ) as http,
+                ):
+                    await check_routes(
+                        http,
+                        origin,
+                        token,
+                        body,
+                        signature,
+                        linear_only=bool(path) and not feedback,
+                    )
                 return
-            except (ssl.SSLError, ClientError, TimeoutError, ValueError) as error:
-                if time.monotonic() < deadline:
-                    await asyncio.sleep(1)
-                    continue
-                if isinstance(error, ValueError):
-                    raise
+            except (ssl.SSLError, ClientError, TimeoutError) as error:
+                reason = _connection_failure(error)
+            if deadline is None:
                 raise ValueError(
-                    "HTTPS verification failed. Check DNS, TLS certificates and port 443."
-                ) from None
+                    f"HTTPS verification failed. {reason}. Check DNS, TLS certificates and port 443."
+                )
+            remaining = deadline - loop.time()
+            if remaining <= RETRY_INTERVAL:
+                raise ValueError(f"Automatic retries ended. {reason}.")
+            if progress:
+                progress(f"{reason} · retrying", math.ceil(remaining))
+            await asyncio.sleep(RETRY_INTERVAL)
 
 
 async def github_ping(redirect, signing):
@@ -292,13 +330,13 @@ def record_check(target, redirect, signing):
     )
 
 
-def verify(target, redirect, *, active=False, feedback=False):
+def verify(target, redirect, *, active=False, feedback=False, progress=None):
     require(
         settings.validate("endpoint", redirect.removesuffix(CALLBACK)) == redirect,
         "Check the HTTPS hostname in ./ansi-coworker configure.",
     )
     funnel.check(target, redirect)
-    asyncio.run(probe(target, redirect, active, feedback=feedback))
+    asyncio.run(probe(target, redirect, active, feedback=feedback, progress=progress))
 
 
 @dataclass(frozen=True)

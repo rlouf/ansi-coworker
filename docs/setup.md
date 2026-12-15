@@ -178,8 +178,18 @@ Publish GET `/oauth/callback` and POST `/webhooks/linear`. Add POST
 port and runtime private. For a tunnel, the target is a private Unix
 socket. Setup checks the TLS certificate, callback, signed request
 bytes, delivery headers and blocked paths before collecting app secrets.
-If verification fails, correct the proxy and retry the check. For a
-temporary URL, check outbound Cloudflare access or switch to your own host.
+
+Cloudflare can assign a Quick Tunnel URL before it works. First, setup
+waits up to 45 seconds for the address. It then sends test requests
+through that address back to this computer. You can leave the terminal
+open while it runs. No action in Linear is needed yet.
+
+For a new Quick Tunnel or Funnel, setup retries temporary DNS, TLS,
+connection and gateway failures for up to two minutes. It shows the last
+failure as it waits. If the check times out, retry with the same address.
+For repeated failures, check outbound access to the tunnel provider.
+If setup reports a wrong route, missing signature or exposed private
+path, correct the proxy before retrying.
 
 ### Tailscale Funnel
 
