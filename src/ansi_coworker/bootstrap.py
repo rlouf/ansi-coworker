@@ -166,6 +166,13 @@ if __name__ == "__main__":
             sys.exit(0)
         if sys.argv[1:2] != ["--launcher"]:
             sys.exit("Usage: bootstrap.py {ansi,boot} DIRECTORY")
+        if sys.argv[2:] in ([], ["-h"], ["--help"]) and not path("uv").is_file():
+            print(
+                "Usage: ./ansi-coworker [COMMAND] [OPTIONS]\n"
+                "Run ./ansi-coworker setup in a terminal to start or resume setup.\n"
+                "Install uv for all commands and their help."
+            )
+            sys.exit(0)
         if (
             sys.argv[2:] in (["setup", "--help"], ["setup", "-h"])
             and not path("uv").is_file()

@@ -306,8 +306,8 @@ class Connections(unittest.TestCase):
             patch.object(directory, "authorize", side_effect=AssertionError),
             patch.object(routing, "probe", side_effect=AssertionError),
         ):
-            for command in ("setup", "configure"):
-                output = self.fixture.cli(command, answers=[""])
+            for args in ((), ("setup",), ("configure",)):
+                output = self.fixture.cli(*args, answers=[""], tty=True)
                 self.assertIn("Operator (tester)", output)
                 self.assertIn("Start the agent", output)
                 self.assertIn("Change who can use ansi", output)

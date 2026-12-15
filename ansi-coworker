@@ -3,6 +3,9 @@
 set -eu
 umask 077
 cd "$(dirname "$0")"
+if [ "$#" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+    set -- setup
+fi
 if [ ! -f "$HOME/.local/state/ansi-coworker/receiver.env" ] &&
     [ ! -f "$HOME/.local/state/ansi-linear/receiver.env" ]; then
     if [ "$*" = "setup --github" ]; then

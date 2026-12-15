@@ -1,8 +1,9 @@
-"""Command-line entry point for the ansi-coworker checkout."""
+"""Command-line entry point for ansi-coworker."""
 
 import asyncio
 import os
 import sqlite3
+import sys
 from pathlib import Path
 
 import click
@@ -12,12 +13,20 @@ from .bridge import specialist
 from .install import Probe
 
 
-@click.group(context_settings={"help_option_names": ["-h", "--help"]})
-def cli():
+@click.group(
+    invoke_without_command=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+@click.pass_context
+def cli(ctx):
     """Connect ansi to Linear and GitHub.
 
     Run ansi-coworker setup to get started or resume a saved installation.
     """
+    if ctx.invoked_subcommand is None:
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            return ctx.invoke(setup)
+        click.echo(ctx.get_help())
 
 
 def exclusive(options, *names, required=False):

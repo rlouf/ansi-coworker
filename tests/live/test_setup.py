@@ -83,7 +83,7 @@ class Setup(unittest.TestCase):
             (destination / name).write_bytes(b"fixture")
         return destination
 
-    def cli(self, *args, answers=None, status=0):
+    def cli(self, *args, answers=None, status=0, tty=False):
         stream = io.StringIO()
         inputs = iter(answers or ())
 
@@ -98,6 +98,7 @@ class Setup(unittest.TestCase):
         with (
             patch.object(sys, "argv", ["ansi-coworker", *args]),
             patch.object(sys.stdin, "isatty", return_value=answers is not None),
+            patch.object(stream, "isatty", return_value=tty),
             patch("click.termui.visible_prompt_func", side_effect=answer),
             patch("getpass.getpass", side_effect=answer) as hidden,
             redirect_stdout(stream),
@@ -114,6 +115,35 @@ class Setup(unittest.TestCase):
         self.assertNotIn(SIGNING, output)
         self.hidden = hidden.call_count
         return output
+
+    def test_bare_command_needs_both_streams_and_respects_help(self):
+        for args, answers, tty in (
+            ((), None, False),
+            ((), None, True),
+            ((), [], False),
+            (("--help",), [], True),
+        ):
+            output = self.cli(*args, answers=answers, tty=tty)
+            self.assertIn("Usage: ansi-coworker", output)
+            self.assertFalse(self.target.state.exists())
+            self.assertFalse(self.calls)
+
+    def test_bare_command_starts_and_resumes_the_guided_interview(self):
+        with (
+            patch("ansi_coworker.prerequisites.prepare_tools"),
+            patch("ansi_coworker.prerequisites.verify_model"),
+            patch(
+                "ansi_coworker.endpoints.choose",
+                return_value=ORIGIN + settings.CALLBACK,
+            ),
+        ):
+            fresh = self.cli(answers=["client", SECRET, None], tty=True, status=130)
+            self.assertIn("Host and model", fresh)
+            self.assertEqual(self.target.draft.stat().st_mode & 0o777, 0o600)
+            resumed = self.cli(answers=[None], tty=True, status=130)
+            self.assertIn("Resuming with 3 saved answers", resumed)
+            self.assertEqual(self.hidden, 1)
+            self.assertFalse(self.target.receiver.exists())
 
     def test_standard_install_has_only_the_liaison_and_no_example_files(self):
         self.install_grant()
