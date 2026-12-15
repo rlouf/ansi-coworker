@@ -10,8 +10,8 @@ from . import github_setup, managed, operations, prerequisites, routing, ui, wiz
 from .bridge import linear, state
 from .host import require
 
-QUESTION = "What does packlist print with no arguments?"
-FOLLOWUP = "Does that include a newline?"
+QUESTION = "What is two plus three?"
+FOLLOWUP = "What do you get if you double that answer?"
 
 
 def approval(db, config):
@@ -218,7 +218,7 @@ def conversation(target, timeout=120):
             ui.ok(stage)
             initial = receipt
     ui.ok("Two deliveries confirmed. Check the answers in your Linear thread.")
-    ui.note("The sample should print nothing for an empty list, including no newline.")
+    ui.note("Check that the two answers were five and ten.")
 
 
 def setup(target, args):

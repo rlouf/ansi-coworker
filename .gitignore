@@ -26,5 +26,6 @@ config/local.toml
 *.sock
 workspace/packing-list/
 
-# Read-only source snapshot for the live question-answering agent
+# Generated specialist workspace and pre-extraction snapshot
+examples/packing/live/
 live/reference/

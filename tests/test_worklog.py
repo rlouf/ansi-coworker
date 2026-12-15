@@ -3,8 +3,8 @@
 import unittest
 
 from ansi_coworker import worklog
-from ansi_coworker.demo import FakeLinear, ScriptedWorker
-from ansi_coworker.sample import Settings, conversation
+from coworker_packing.demo import FakeLinear, ScriptedWorker
+from coworker_packing.sample import Settings, conversation
 
 
 class WorkLogTest(unittest.TestCase):

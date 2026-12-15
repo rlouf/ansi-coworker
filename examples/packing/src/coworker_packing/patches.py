@@ -5,8 +5,8 @@ import hashlib
 import json
 import time
 
-from .. import checkpoints, github, state, workflow
-from ..linear import Failure
+from ansi_coworker.bridge import checkpoints, github, state, workflow
+from ansi_coworker.bridge.linear import Failure
 from . import artifacts, drafts, worker
 
 

@@ -16,7 +16,7 @@ Use a regular user on x86-64 Linux, Python 3.11+, Git, Make,
 [ansi v0.10.0 release](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
 The patch checks need Debian-style libraries, `/usr/bin/python3`,
 util-linux and Bubblewrap with `--disable-userns` and working unprivileged
-user namespaces. The [sandbox](../src/ansi_coworker/bridge/packing_list/worker.py) refuses
+user namespaces. The [sandbox](../examples/packing/src/coworker_packing/worker.py) refuses
 to run proposed code directly on the host.
 
 On Ubuntu 24.04, AppArmor can prevent Bubblewrap from setting up its
@@ -93,7 +93,7 @@ only `live/`. Use new paths to avoid overwriting configuration.
 ```sh
 make prepare-live
 mkdir -p "$ANSI_LINEAR_STATE_DIR" "$ANSI_LINEAR_WORKSPACE/plugins"
-cp -R live/agents live/ansi.toml live/events live/reference live/skills "$ANSI_LINEAR_WORKSPACE/"
+cp -R examples/packing/live/. "$ANSI_LINEAR_WORKSPACE/"
 (cd live && ansi plugins install ../plugins/liaison-listener --no-connect)
 test -e "$ANSI_LINEAR_STATE_DIR/receiver.env" || install -m 600 config/linear.env.example "$ANSI_LINEAR_STATE_DIR/receiver.env"
 ```

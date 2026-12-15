@@ -14,7 +14,7 @@ from aiohttp import ClientSession, ClientTimeout, web
 
 from . import checkpoints, github, projects, state, workflow
 from .linear import SOURCE, Config, Failure, Linear, Uncertain, authorize
-from .packing_list import drafts, patches
+from . import specialist
 from .webhooks import accept, identifier, signed_json, verify
 
 logger = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ async def deliver(linear, row):
     else:
         await workflow.require_delivery(linear, row)
         if row["kind"].startswith("work."):
-            await patches.dispatch(linear, row)
+            await specialist.dispatch(linear, row)
         elif row["kind"] == "project.create":
             await projects.execute(linear, row)
         else:
@@ -241,7 +241,7 @@ def application(root, db, config, *, linear_only=False):
         if kind == "ping":
             return web.Response()
         if kind == "check_run":
-            if drafts.accept(db, config, delivery, event):
+            if specialist and specialist.accept(db, config, delivery, event):
                 state.wake(root, "writer")
         elif config.github.owner is None:
             raise web.HTTPServiceUnavailable()

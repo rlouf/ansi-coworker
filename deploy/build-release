@@ -15,10 +15,10 @@ git archive -o "$release/source.tar" "$rev"
 cd "$release"
 tar -xf source.tar
 rm source.tar
-uv sync --locked --extra live --extra runtime --no-editable --no-managed-python \
+uv sync --locked --extra live --extra runtime --group example --no-editable --no-managed-python \
     --python /usr/bin/python3 --link-mode copy
 make prepare-live
-mkdir live/plugins
+mkdir live/plugins live/reference
 /usr/bin/python3 -I src/ansi_coworker/bootstrap.py ansi bin
 /usr/bin/python3 -I src/ansi_coworker/bootstrap.py boot boot
 chmod -R u=rwX,go=rX .

@@ -1,11 +1,11 @@
 PYTHON ?= python3
-export PYTHONPATH := $(CURDIR)/src
+export PYTHONPATH := $(CURDIR)/src:$(CURDIR)/examples/packing/src
 
 .PHONY: demo test reset version check routing
 
 # Keep the sample usable with stock Python on a disconnected machine.
 demo reset:
-	$(PYTHON) -c 'from ansi_coworker.demo import $@; $@()'
+	$(PYTHON) -c 'from coworker_packing.demo import $@; $@()'
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v
@@ -13,12 +13,12 @@ test:
 
 .PHONY: test-setup test-offline check-docs walkthrough test-runtime test-vm test-drafts smoke-live receipts
 test-setup:
-	uv sync --locked --extra live --extra runtime
+	uv sync --locked --extra live --extra runtime --group example
 
 # No dependency resolution or downloads on the default regression path.
 profile = PATH="$(CURDIR)/.venv/bin:$$PATH" .venv/bin/python -I tests/live/profiles.py
 
-test-offline:
+test-offline: prepare-live
 	$(profile) offline
 
 check-docs: version
@@ -64,8 +64,7 @@ check-hooks: version
 	done
 
 prepare-live:
-	mkdir -p live/reference
-	cp examples/packing-list/packlist.py examples/packing-list/test_packlist.py examples/packing-list/TASK.md live/reference/
+	$(PYTHON) examples/packing/prepare.py
 
 test-live: check-hooks prepare-live
 	uv run --locked --extra live --extra runtime python -m unittest discover -s tests/live -v

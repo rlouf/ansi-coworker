@@ -21,7 +21,7 @@ from . import (
     state,
     turns,
 )
-from .packing_list import patches
+from . import specialist
 
 logger = logging.getLogger(__name__)
 # This is a persistent journal cursor. Renaming it would replay events on upgrade.
@@ -34,7 +34,7 @@ RUNTIME_EVENTS = turns.LIFECYCLE | {
     "runtime.attempt.completed",
 }
 
-NEXT = """
+NEXT = f"""
 SELECT i.*, org, team, EXISTS (
     SELECT 1 FROM project_drafts d WHERE d.request=i.request
 ) AS can_propose_project,
@@ -51,12 +51,7 @@ WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
 AND i.mode IN ('advice','delegate','github','worker','result')
 AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request=i.request AND o.kind='git.source' AND o.remote IS NULL)
 AND NOT EXISTS (SELECT 1 FROM blocked_threads b WHERE b.thread=i.thread)
--- Serialize revisions behind their correlated result, even during a restart.
-AND (i.mode IN ('worker','result') OR (
-    NOT EXISTS (SELECT 1 FROM patch_jobs j WHERE j.thread=i.thread
-                AND j.stage NOT IN ('done','ci','superseded','cancelled'))
-    AND NOT EXISTS (SELECT 1 FROM outbox o JOIN inbox b USING(request)
-        WHERE b.thread=i.thread AND o.kind='work.start' AND o.remote IS NULL)))
+{specialist.BLOCKED if specialist else ""}
 -- A second delegated task cannot replace an unanswered wait in this
 -- shared issue session. Mentions and feedback are still runnable.
 AND NOT (i.mode='delegate' AND EXISTS (
@@ -99,7 +94,7 @@ async def publish(db, runtime, row):
         "can_propose_project": bool(row["can_propose_project"]),
     }
     if row["mode"] in ("worker", "result"):
-        kind = "packing.request" if row["mode"] == "worker" else "work.finished"
+        kind = specialist.REQUEST if row["mode"] == "worker" else specialist.RESULT
         payload = json.loads(row["body"])
         payload.update(
             organization_id=row["org"],
@@ -113,8 +108,8 @@ async def publish(db, runtime, row):
     else:
         kind = "linear.reply" if row["activity"] else "linear.request"
         payload["actor_id"] = row["actor"]
-        if phase := patches.phase(db, row):
-            payload["sample_patch"] = phase
+        if specialist:
+            specialist.describe(db, row, payload)
         if repo := os.getenv("ANSI_LINEAR_GITHUB_REPO"):
             payload["github_repo"] = repo
             if repo.endswith("/*"):
@@ -156,7 +151,11 @@ def collect(db, event):
             return False
         db.execute("UPDATE listener_state SET last_event=?", (time.time(),))
         kind = event["type"]
-        proposal = kind == "packing.proposal" and event["source"] == "agent:packer"
+        proposal = bool(
+            specialist
+            and kind == specialist.OUTPUT
+            and event["source"] == "agent:" + specialist.AGENT
+        )
         update = proposal or (
             kind == "liaison.update" and event["source"] == "agent:liaison"
         )
@@ -178,9 +177,13 @@ def collect(db, event):
             f"""SELECT i.*, org, access IS NOT NULL AS enabled
                         FROM work_items i JOIN installation
                         WHERE {parent}
-                        AND CASE WHEN i.mode='worker' THEN 'agent/packer/packing-' || substr(request,8)
+                        AND CASE WHEN i.mode='worker' THEN ? || substr(request,8)
                             ELSE 'agent/liaison/linear-' || org || '-' || issue END = ?""",
-            (cause, event.get("session_id")),
+            (
+                cause,
+                specialist.SESSION if specialist else None,
+                event.get("session_id"),
+            ),
         ).fetchone()
         if not row or (update and proposal != (row["mode"] == "worker")):
             return False
@@ -244,11 +247,8 @@ def collect(db, event):
             return questions.record_turn(db, row, event)
         db.execute("DELETE FROM executions WHERE request=? AND waiting=0", (request,))
         db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
-        if row["mode"] == "worker":
-            patches.proposal(db, row, event.get("payload"))
-            return True
-        if row["mode"] == "result":
-            patches.handoff(db, row, event.get("payload"))
+        if specialist and row["mode"] in ("worker", "result"):
+            specialist.complete(db, row, event.get("payload"))
             return True
         data = event["payload"]
         if (
@@ -259,8 +259,7 @@ def collect(db, event):
                 {"body", "project"},
                 {"body", "outcome"},
                 {"body", "outcome", "work_log"},
-                {"body", "outcome", "empty"},
-                {"body", "outcome", "empty", "work_log"},
+                *(specialist.FIELDS if specialist else ()),
             )
             or not isinstance(data["body"], str)
             or not data["body"].strip()
@@ -281,8 +280,10 @@ def collect(db, event):
                 return questions.retry(db, request)
             body = checkpoints.queue(db, row, data)
             state.enqueue(db, request, "board.needs_input", "")
-            state.enqueue(db, request, "elicitation", patches.question(db, row, body))
-        elif patches.handle_update(db, row, data):
+            if specialist:
+                body = specialist.question(db, row, body)
+            state.enqueue(db, request, "elicitation", body)
+        elif specialist and specialist.handle_update(db, row, data):
             return True
         elif row["mode"] == "delegate" and (
             outcome == "ready" or (outcome == "resumed" and row["matched"])
@@ -351,7 +352,8 @@ async def bridge(root, db, runtime, sock):
 
     async def drain():
         async with lock:
-            await patches.schedule(db, root, group, tests)
+            if specialist:
+                await specialist.schedule(db, root, group, tests)
             await cancellation.drain(db, runtime, root)
             repositories.cleanup(root, db)
             while row := db.execute(NEXT).fetchone():
@@ -410,7 +412,7 @@ async def bridge(root, db, runtime, sock):
             await acknowledge(runtime.namespace, event["cursor"])
             if event["type"] in (
                 "liaison.update",
-                "packing.proposal",
+                specialist.OUTPUT if specialist else None,
                 "runtime.wait.matched",
                 "runtime.wait.cancelled",
                 "runtime.wait.timed_out",

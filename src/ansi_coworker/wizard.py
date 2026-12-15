@@ -418,16 +418,6 @@ def run(args, checkout):
         return
     if not ui.report(snapshot.checks):
         ui.note("See docs/setup.md for fixes. Run make demo for the offline example.")
-        if (
-            config is None
-            and not args.check
-            and sys.stdin.isatty()
-            and confirm("Run the offline example now?")
-        ):
-            from .demo import demo
-            from .sample import Settings
-
-            demo(Settings.load(checkout))
         raise SystemExit(1)
     if args.check:
         return

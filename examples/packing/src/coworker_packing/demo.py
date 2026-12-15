@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import worklog
+from ansi_coworker import worklog
 from .sample import Event, Settings, conversation
 
 

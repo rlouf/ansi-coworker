@@ -9,7 +9,7 @@ from datetime import datetime
 
 from aiohttp import web
 
-from . import checkpoints, github, projects, workflow
+from . import checkpoints, github, projects, specialist, workflow
 from .state import disable, enqueue, retire, transaction
 
 
@@ -109,9 +109,8 @@ def issue_control(db, app, event):
     cutoff = timestamp(issue.get("updatedAt") or event.get("createdAt"))
     # A delayed control for an old handoff must not stop a newer session.
     rows = db.execute(
-        """SELECT t.thread,d.actor,d.generation,s.project FROM threads t
+        """SELECT t.thread,d.actor,d.generation FROM threads t
         LEFT JOIN thread_origins o USING(thread) LEFT JOIN delegations d USING(thread)
-        LEFT JOIN sample_threads s USING(thread)
         WHERE t.issue=? AND (? IS NULL OR o.created IS NULL OR o.created<=?)""",
         (identifier(issue.get("id")), cutoff, cutoff),
     ).fetchall()
@@ -119,7 +118,12 @@ def issue_control(db, app, event):
         if (
             closed
             or (removed and row["generation"])
-            or (project_move and row["project"] == old["projectId"] and row["project"])
+            or (
+                project_move
+                and specialist
+                and old["projectId"]
+                and specialist.project(db, row["thread"]) == old["projectId"]
+            )
         ):
             retire(db, row["thread"])
         elif removed and row["actor"]:

@@ -32,3 +32,9 @@ ansi-coworker-git = "ansi_coworker.bridge.git_tools:main"
 ansi-linear = "ansi_coworker.__main__:main"
 ansi-linear-read-policy = "ansi_coworker.bridge.linear_policy:main"
 ansi-linear-github-policy = "ansi_coworker.bridge.github_policy:main"
+
+[dependency-groups]
+example = ["coworker-packing"]
+
+[tool.uv.sources]
+coworker-packing = {path = "examples/packing", editable = true}

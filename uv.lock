@@ -211,6 +211,11 @@ runtime = [
     { name = "ansi-runtime" },
 ]
 
+[package.dev-dependencies]
+example = [
+    { name = "coworker-packing" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'live'", specifier = ">=3.12,<4" },
@@ -219,6 +224,9 @@ requires-dist = [
     { name = "rich", specifier = ">=14,<16" },
 ]
 provides-extras = ["runtime", "live"]
+
+[package.metadata.requires-dev]
+example = [{ name = "coworker-packing", editable = "examples/packing" }]
 
 [[package]]
 name = "ansi-runtime"
@@ -242,6 +250,11 @@ sdist = { url = "https://files.pythonhosted.org/packages/45/37/edbf1b0707709013c
 wheels = [
     { url = "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl", hash = "sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37", size = 126163, upload-time = "2026-11-06T17:36:59.287Z" },
 ]
+
+[[package]]
+name = "coworker-packing"
+version = "0.1.0"
+source = { editable = "examples/packing" }
 
 [[package]]
 name = "frozenlist"

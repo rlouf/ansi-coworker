@@ -3,8 +3,7 @@
 import logging
 import time
 
-from . import state
-from .packing_list import patches
+from . import specialist, state
 
 LOG = logging.getLogger(__name__)
 GRACE_SECONDS = 5
@@ -39,11 +38,7 @@ def covered(db, row):
         return True
     # A worker may already have handed off to the sandbox, CI or liaison.
     if row["mode"] in ("worker", "result"):
-        stage = "writing" if row["mode"] == "worker" else "result"
-        return not db.execute(
-            "SELECT 1 FROM patch_jobs WHERE id=? AND thread=? AND stage=?",
-            (row["request"].split(":", 1)[1], row["thread"], stage),
-        ).fetchone()
+        return specialist.covered(db, row)
     return False
 
 
@@ -56,33 +51,20 @@ def report(db, row, reason):
     """Called under the journal transaction or the deadline transaction."""
     key = row["request"]
     finish(db, key)
-    if row["mode"] == "result":
-        # The host can still deliver a verified artifact or its recorded
-        # failure if the liaison never returns to write the introduction.
-        patches.handoff(db, row, None)
+    if row["mode"] in ("result", "worker"):
+        specialist.fail(db, row)
         return
-    if row["mode"] == "worker":
-        message = (
-            "I saved the brief and your decision, but the specialist stopped before "
-            "I could verify a patch. Ask the operator to check ansi, then reply here "
-            "to request a revision."
-        )
-        db.execute(
-            "UPDATE patch_jobs SET stage='done',failure=? WHERE id=? AND stage='writing'",
-            (message, key.removeprefix("worker:")),
-        )
-    else:
-        saved = "your PR feedback" if row["mode"] == "github" else "your request"
-        detail = {
-            "silent": "the turn ended without a usable reply",
-            "exhausted": "all attempts to produce a reply failed",
-            "permanent": "the turn failed and cannot retry automatically",
-        }[reason]
-        message = (
-            f"I saved {saved}, but {detail}. Ask the operator to check ansi. "
-            "Once it’s fixed, reply in this thread to continue. Check any existing "
-            "changes before repeating a request."
-        )
+    saved = "your PR feedback" if row["mode"] == "github" else "your request"
+    detail = {
+        "silent": "the turn ended without a usable reply",
+        "exhausted": "all attempts to produce a reply failed",
+        "permanent": "the turn failed and cannot retry automatically",
+    }[reason]
+    message = (
+        f"I saved {saved}, but {detail}. Ask the operator to check ansi. "
+        "Once it’s fixed, reply in this thread to continue. Check any existing "
+        "changes before repeating a request."
+    )
     from .github import draft_url, revision_receipt
 
     if url := draft_url(db, key):
@@ -97,7 +79,7 @@ def observe(db, row, event):
     """Follow a single authenticated input or its matched-wait continuation."""
     key, kind = row["request"], event["type"]
     payload = event.get("payload", {})
-    agent = "packer" if row["mode"] == "worker" else "liaison"
+    agent = specialist.AGENT if row["mode"] == "worker" else "liaison"
     if payload.get("target_agent", agent) != agent:
         return False
     previous = db.execute("SELECT * FROM turns WHERE request=?", (key,)).fetchone()
@@ -127,10 +109,7 @@ def observe(db, row, event):
             phase = "cancelled"
             finish(db, key)
             if row["mode"] in ("worker", "result"):
-                db.execute(
-                    "UPDATE patch_jobs SET stage='cancelled' WHERE id=?",
-                    (key.split(":", 1)[1],),
-                )
+                specialist.cancel(db, key)
         elif waiting(db, key):
             phase = "waiting"
         elif covered(db, row):

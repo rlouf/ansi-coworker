@@ -222,8 +222,7 @@ endpoint and update both URLs in Linear.
      mention menu. Paste the exact question and bracketed code from the
      terminal after the mention, then send the comment.
    - **Reply to ansi** in that same thread with the second question and its
-     new code. Check the answers yourself. The sample prints nothing,
-     including no newline.
+     new code. Check the answers yourself. Expect five, then ten.
 
 The wizard checks local records for a signed delivery, a completed turn
 and a response receipt. It never polls Linear. If it still waits after

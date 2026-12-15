@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 from ansi_coworker.bridge.linear import Config
 from ansi_coworker.install import Installation
 from ansi_coworker.provision import new_profile
-from ansi_coworker.sample import Settings
+from coworker_packing.sample import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config"

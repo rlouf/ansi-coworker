@@ -76,8 +76,8 @@ You can also [try the offline demo](#try-it-offline) without accounts or a VM.
 
 ## Example conversation
 
-By default, ansi answers questions about the included packing-list CLI.
-The second half of this example uses the optional
+The [optional example](examples/packing) adds a packing-list CLI and a
+specialist to demonstrate the
 [tested patch workflow](docs/linear.md#deliver-a-tested-patch).
 
 > **You** · @ansi What does packlist print with no arguments?
