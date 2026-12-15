@@ -251,6 +251,15 @@ def connect(root):
             db.execute(WORK_ITEMS)
             db.execute(DELIVERABLE)
             db.execute("PRAGMA user_version=5")
+    # Keep optional scheduling rules local to this connection. The on-disk
+    # views are also read by tools that do not load the example.
+    if specialist:
+        db.execute(specialist.SCHEDULABLE)
+    else:
+        db.execute(
+            """CREATE TEMP VIEW schedulable AS SELECT * FROM work_items
+            WHERE mode IN ('advice','delegate','github')"""
+        )
     return db
 
 

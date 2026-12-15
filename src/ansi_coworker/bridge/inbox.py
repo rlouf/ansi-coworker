@@ -78,7 +78,7 @@ def checked(db, request):
     )
 
 
-NEXT = f"""
+NEXT = """
 SELECT i.*, org, team, EXISTS (
     SELECT 1 FROM project_drafts d WHERE d.request=i.request
 ) AS can_propose_project,
@@ -91,12 +91,11 @@ SELECT i.*, org, team, EXISTS (
             SELECT 1 FROM inbox first WHERE first.thread=i.thread
             AND first.activity IS NULL AND first.mode='delegate')))
     ) AS check_board
-FROM work_items i JOIN installation
+FROM schedulable i JOIN installation
 WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
 AND i.mode IN ('advice','delegate','github','worker','result')
 AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request=i.request AND o.kind='git.source' AND o.remote IS NULL)
 AND NOT EXISTS (SELECT 1 FROM blocked_threads b WHERE b.thread=i.thread)
-{specialist.BLOCKED if specialist else ""}
 -- A second delegated task cannot replace an unanswered wait in this
 -- shared issue session. Mentions and feedback are still runnable.
 AND NOT (i.mode='delegate' AND EXISTS (
