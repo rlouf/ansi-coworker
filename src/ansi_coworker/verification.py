@@ -1,0 +1,133 @@
+"""Independent connection probes. A probe cannot approve or apply changes."""
+
+import asyncio
+import sqlite3
+from enum import StrEnum
+
+from aiohttp import ClientError
+
+from . import directory, github_connection, host, managed, manifest, routing, settings
+from .bridge import health
+from .github_app import GitHubError, api
+from .host import require
+from .install import Check
+
+
+class Probe(StrEnum):
+    MODEL = "Live model"
+    SERVICES = "Receiver and listener"
+    HTTPS = "HTTPS"
+    LINEAR = "Linear grant"
+    GITHUB = "GitHub"
+    FEEDBACK = "PR feedback"
+
+
+def _services(current):
+    require(not current.stale, "Reload the saved receiver settings in setup.")
+    target = current.target
+    with managed.database(target) as db:
+        result = asyncio.run(health.snapshot(db, target.state))
+    require(not result["alerts"], ", ".join(result["alerts"]))
+
+
+def _https(current):
+    require(
+        current.config and current.receiver and not current.expired,
+        "Start the receiver or renew the tunnel.",
+    )
+    routing.verify(current.target, current.config.redirect, active=True)
+
+
+def _linear(current):
+    require(current.authorized and current.config, "Authorize Linear first.")
+    asyncio.run(directory.installed(current.target, current.config))
+
+
+def _github(current):
+    gh = current.github
+    require(gh, "Connect GitHub first.")
+    if gh.app:
+        gh.app.validate(current.target.workspace)
+        owner, count = gh.app.verify()
+        require(owner["login"] + "/*" == gh.repo, "The GitHub App owner changed.")
+        return f"{gh.repo} · {count} repositories"
+    asyncio.run(github_connection.verify_account(gh.repo, gh.token))
+    return gh.repo
+
+
+class WrongWebhook(ValueError):
+    """The registered URL differs from the intended endpoint."""
+
+
+def _feedback(current):
+    gh = current.github
+    require(
+        current.config
+        and gh
+        and gh.signing
+        and current.receiver
+        and not current.expired
+        and not current.stale,
+        "Enable GitHub feedback and start the receiver first.",
+    )
+    redirect = current.config.redirect
+    if gh.app:
+        expected = redirect.removesuffix(settings.CALLBACK) + "/webhooks/github"
+        auth = gh.app.jwt()
+        hook = api(auth, "/app/hook/config")
+        require(isinstance(hook, dict), "Check the GitHub App webhook settings.")
+        if hook.get("url") != expected:
+            raise WrongWebhook("Update the GitHub App webhook URL in setup.")
+        app = api(auth, "/app")
+        require(
+            isinstance(app, dict)
+            and isinstance(app.get("events"), list)
+            and set(manifest.EVENTS).issubset(app["events"]),
+            "Enable issue comments, PR review comments and PR reviews on the GitHub App.",
+        )
+    require(
+        asyncio.run(routing.github_ping(redirect, gh.signing)),
+        "Check your public GitHub webhook route.",
+    )
+
+
+def verify(current, *, only=None, probe_model=False) -> tuple[Check, ...]:
+    """Collect every requested result, including failures, without writing state."""
+    probes = {
+        Probe.MODEL: lambda snapshot: host.model(True, snapshot.target.ansi),
+        Probe.SERVICES: _services,
+        Probe.HTTPS: _https,
+        Probe.LINEAR: _linear,
+        Probe.GITHUB: _github,
+        Probe.FEEDBACK: _feedback,
+    }
+    if only is None:
+        only = [Probe.SERVICES, Probe.HTTPS, Probe.LINEAR]
+        if probe_model:
+            only.insert(0, Probe.MODEL)
+        if current.github:
+            only.append(Probe.GITHUB)
+            if current.github.signing:
+                only.append(Probe.FEEDBACK)
+    results = []
+    for name in only:
+        try:
+            detail = probes[name](current)
+        except WrongWebhook as exc:
+            results.append(Check(name, False, str(exc), repair="update_hook"))
+        except (ValueError, GitHubError) as exc:
+            results.append(Check(name, False, str(exc)))
+        except (
+            ClientError,
+            OSError,
+            sqlite3.Error,
+            TypeError,
+            KeyError,
+            AttributeError,
+        ):
+            results.append(
+                Check(name, False, "Check the connection and private settings.")
+            )
+        else:
+            results.append(Check(name, True, detail or ""))
+    return tuple(results)

@@ -6,7 +6,7 @@ import time
 from contextlib import closing
 from types import SimpleNamespace
 
-from . import github_setup, managed, prerequisites, routing, ui, wizard
+from . import github_setup, managed, operations, prerequisites, routing, ui, wizard
 from .bridge import linear, state
 from .host import require
 
@@ -34,8 +34,15 @@ def approval(db, config):
 def connect(services, config):
     target = services.target
     ui.section("Connect Linear", 4)
-    services.receiver()
-    routing.verify(target, config.redirect, active=True)
+    current = operations.inspect(target)
+    operations.apply(
+        operations.plan(current, operations.Action.RECEIVER),
+        approved=True,
+        services=services,
+    )
+    current = operations.inspect(target)
+    (https,) = operations.verify(current, only=[operations.Probe.HTTPS])
+    require(https.ok, https.detail)
     with closing(state.connect(target.state)) as db:
         while not managed.authorized(db):
             try:
@@ -68,7 +75,7 @@ def connect(services, config):
             f"Linear app …{identity['app'][-6:]} connected to team …{identity['team'][-6:]}"
         )
         github = "Configured" if config.github else "Off"
-        if connection := github_setup.load(target):
+        if connection := current.github:
             github = "Configured" if connection.signing else "Off"
             if connection.signing:
                 ui.value(
@@ -91,7 +98,12 @@ def connect(services, config):
                 ("GitHub webhook", github),
             ]
         )
-    services.runtime()
+    current = operations.inspect(target)
+    operations.apply(
+        operations.plan(current, operations.Action.RUNTIME),
+        approved=True,
+        services=services,
+    )
 
 
 def waiting(initial):

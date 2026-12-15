@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 
 from aiohttp import web
 
-from . import ui, wizard
+from . import settings
 from .github_app import App, api, app_jwt
 from .host import require
 from .install import private_file
@@ -105,6 +105,8 @@ def registration_app(host, ticket, nonce, organization, hook, result):
 
 
 async def register(organization, hook):
+    from . import ui
+
     ticket, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     result = asyncio.get_running_loop().create_future()
     with socket.socket() as sock:
@@ -194,15 +196,17 @@ def exchange(target, config, code, hook):
         not key.exists() and not key.is_symlink(),
         "GitHub App key already exists. Reuse the saved installation.",
     )
-    wizard.save(key, pem)
-    wizard.save(pending(target), json.dumps(asdict(reg)))
+    settings.save(key, pem)
+    settings.save(pending(target), json.dumps(asdict(reg)))
     return reg
 
 
 def create(target, config):
+    from . import ui, wizard
+
     marker = pending(target)
     private_file(marker)
-    origin = config.redirect.removesuffix(wizard.CALLBACK)
+    origin = config.redirect.removesuffix(settings.CALLBACK)
     if marker.exists():
         try:
             reg = Registration(**json.loads(marker.read_text()))

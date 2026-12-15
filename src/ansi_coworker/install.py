@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
-from . import bootstrap, host, ui
+from . import bootstrap, host
 from .host import require
 
 LISTENER = "liaison-listener"
@@ -103,8 +104,17 @@ def doctor_failure(report):
     return f"ansi doctor failed ({names}). " if names else "ansi doctor failed. "
 
 
+@dataclass(frozen=True)
+class Check:
+    name: str
+    ok: bool
+    detail: str = ""
+    repair: str | None = None
+
+
 class Installation:
-    def __init__(self, checkout):
+    def __init__(self, checkout, *, progress=lambda _: None):
+        self.progress = progress
         self.checkout = checkout.resolve()
         self.home = Path.home()
         name = bootstrap.install_name()
@@ -242,8 +252,15 @@ class Installation:
                 "Review the existing liaison-listener. Its manifest differs from this checkout.",
             )
 
+    def tools_path(self):
+        path = os.environ["PATH"]
+        tool = bootstrap.path("ansi")
+        if tool.is_file() and shutil.which("ansi") != str(tool):
+            return str(tool.parent) + os.pathsep + path
+        return path
+
     def runtime_env(self):
-        from .wizard import existing
+        from .settings import existing
 
         env = child_env()
         if self.runtime.exists():
@@ -284,6 +301,7 @@ class Installation:
         if sys.platform == "darwin" and (binary := host.vfkit()):
             runtime["ANSI_VFKIT"] = binary
         runtime.update(
+            PATH=self.tools_path(),
             ANSI_SESSION_STORE=str(self.journal),
             ANSI_LINEAR_STATE_DIR=str(self.state),
             ANSI_LINEAR_WORKSPACE=str(self.workspace),
@@ -297,12 +315,12 @@ class Installation:
         return host.command(*args, cwd=self.checkout, env=self.runtime_env(), **kwargs)
 
     def binaries(self):
-        tool = bootstrap.path("ansi")
-        if tool.is_file() and shutil.which("ansi") != str(tool):
-            os.environ["PATH"] = str(tool.parent) + os.pathsep + os.environ["PATH"]
         host.version(self.ansi)
+        path = self.tools_path()
         require(
-            all(shutil.which(n) for n in ("ansi-runtime", "ansi-shell-guest")),
+            all(
+                shutil.which(n, path=path) for n in ("ansi-runtime", "ansi-shell-guest")
+            ),
             f"Install ansi-runtime and ansi-shell-guest alongside ansi v{bootstrap.ANSI_VERSION}.",
         )
 
@@ -322,18 +340,15 @@ class Installation:
             try:
                 result = check()
             except ValueError as exc:
-                yield title, False, str(exc)
+                yield Check(title, False, str(exc))
             except (OSError, KeyError, TypeError):
-                yield (
+                yield Check(
                     title,
                     False,
                     "Check the profile, file permissions and installed versions.",
                 )
             else:
-                yield title, True, result or ""
-
-    def check(self, *, model=True):
-        return ui.report(self.checks(model=model))
+                yield Check(title, True, result or "")
 
     def resources(self):
         return (
@@ -391,7 +406,7 @@ class Installation:
         for title, target, build in self.resources():
             if target.exists():
                 continue
-            ui.busy(f"Preparing {title}…")
+            self.progress(f"Preparing {title}…")
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             # Publish whole directories. Never stage anything in the guest mount.
             parent = self.data if target == self.workspace else target.parent

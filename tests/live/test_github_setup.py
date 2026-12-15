@@ -15,7 +15,15 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from test_setup import ANSWERS, ROOT, SECRET, SIGNING, TEAM
 
-from ansi_coworker import github_app, github_host, managed, routing, wizard
+from ansi_coworker import (
+    github_app,
+    github_connection,
+    github_host,
+    managed,
+    operations,
+    routing,
+    wizard,
+)
 from ansi_coworker import github_setup as setup
 from ansi_coworker.__main__ import main
 from ansi_coworker.bridge import github, linear, server, state
@@ -49,12 +57,21 @@ class GitHubSetup(unittest.TestCase):
                 (TEAM,),
             )
         self.services = managed.Services(target)
-        self.connection = setup.Connection(REPO, TOKEN, HOOK)
+        self.connection = github_connection.Connection(REPO, TOKEN, HOOK)
+
+    def activate(self, connection):
+        with (
+            patch.object(managed, "Services", return_value=self.services),
+            patch.object(github_connection, "prepare"),
+        ):
+            current = operations.inspect(self.target)
+            change = operations.plan(current, operations.GitHub(connection))
+            operations.apply(change, approved=True, services=self.services)
 
     def tearDown(self):
         for secret in (TOKEN, SECRET, SIGNING, HOOK):
             self.assertNotIn(secret, self.output.getvalue())
-        self.assertNotIn(setup.TOKEN, os.environ)
+        self.assertNotIn(github_connection.TOKEN, os.environ)
 
     def test_build_uses_pinned_source_and_proxy_without_receiver_credentials(self):
         root = self.target.data / "host"
@@ -133,12 +150,12 @@ class GitHubSetup(unittest.TestCase):
         self.assertIn("Choose the App for coding", self.output.getvalue())
         self.assertIn("/settings/installations/12345", self.output.getvalue())
         self.assertIn("follow-up commit", self.output.getvalue())
-        connection = setup.load(self.target)
+        connection = github_connection.load(self.target)
         self.assertEqual(connection.repo, "operator/*")
         self.assertEqual(connection.reviewer, "13")
         self.assertNotIn(github_app.KEY, connection.receiver())
-        self.assertNotIn(setup.TOKEN, connection.values())
-        self.assertEqual(connection.receiver()[setup.SIGNING], HOOK)
+        self.assertNotIn(github_connection.TOKEN, connection.values())
+        self.assertEqual(connection.receiver()[github_connection.SIGNING], HOOK)
         self.assertNotIn(key.read_text(), self.target.github.read_text())
         self.assertNotIn(api.call_args.args[0], self.output.getvalue())
         with patch.object(github_app, "api", return_value={"token": TOKEN}) as api:
@@ -163,7 +180,7 @@ class GitHubSetup(unittest.TestCase):
 
     def test_reusing_an_app_skips_new_credentials_and_keeps_webhook_guidance(self):
         app = github_app.App("41", "317", str(self.target.home / "coworker.pem"))
-        existing = setup.Connection("operator/*", "", HOOK, app, "13")
+        existing = github_connection.Connection("operator/*", "", HOOK, app, "13")
         account = {"type": "User", "id": 13, "login": "operator"}
         with (
             patch.object(github_app.App, "validate"),
@@ -186,7 +203,7 @@ class GitHubSetup(unittest.TestCase):
             patch.object(sys.stdin, "isatty", return_value=True),
             patch.object(Installation, "binaries"),
             patch.object(
-                setup, "verify_account", return_value=("operator", REPO)
+                github_connection, "verify_account", return_value=("operator", REPO)
             ) as verify,
             patch.object(github_host, "prepare"),
             patch.object(github_host, "runtime", return_value={}),
@@ -212,12 +229,12 @@ class GitHubSetup(unittest.TestCase):
         ):
             main()
             self.assertEqual(self.target.github.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(setup.load(self.target), self.connection)
+            self.assertEqual(github_connection.load(self.target), self.connection)
             verify.assert_awaited_once_with(REPO, TOKEN)
             self.assertIn("watch PR #42", self.output.getvalue())
             self.assertIn("/webhooks/github", self.output.getvalue())
             main()
-            self.assertEqual(setup.load(self.target).signing, "")
+            self.assertEqual(github_connection.load(self.target).signing, "")
             main()
             self.assertFalse(self.target.github.exists())
         self.assertEqual(self.target.receiver.read_bytes(), receiver)
@@ -239,7 +256,9 @@ class GitHubSetup(unittest.TestCase):
                 "click.termui.visible_prompt_func", side_effect=["2", REPO, "n", "n"]
             ),
             patch.object(wizard, "hidden", return_value=TOKEN),
-            patch.object(setup, "verify_account", return_value=("operator", REPO)),
+            patch.object(
+                github_connection, "verify_account", return_value=("operator", REPO)
+            ),
             patch.object(github_host, "prepare") as prepare,
         ):
             setup.setup(self.target)
@@ -248,9 +267,9 @@ class GitHubSetup(unittest.TestCase):
         self.assertTrue(self.target.receiver.exists())
 
     def test_read_only_config_does_not_send_token_to_receiver(self):
-        for connection in (self.connection, setup.Connection(REPO, TOKEN)):
+        for connection in (self.connection, github_connection.Connection(REPO, TOKEN)):
             with self.subTest(feedback=bool(connection.signing)):
-                setup.apply(self.services, connection)
+                self.activate(connection)
                 with (
                     patch.object(self.services, "launch") as launch,
                     patch("ansi_coworker.managed.until"),
@@ -258,14 +277,14 @@ class GitHubSetup(unittest.TestCase):
                     self.services.receiver()
                 env = launch.call_args.args[2]
                 if connection.signing:
-                    self.assertEqual(env[setup.SIGNING], HOOK)
+                    self.assertEqual(env[github_connection.SIGNING], HOOK)
                     self.assertEqual(env["ANSI_LINEAR_GITHUB_WEBHOOK"], "1")
                 else:
-                    self.assertNotIn(setup.TOKEN, env)
-                    self.assertNotIn(setup.SIGNING, env)
+                    self.assertNotIn(github_connection.TOKEN, env)
+                    self.assertNotIn(github_connection.SIGNING, env)
         self.target.github.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "0600"):
-            setup.load(self.target)
+            github_connection.load(self.target)
 
     def test_coding_workspace_upgrades_once_without_replacing_custom_files(self):
         target = self.target
@@ -304,11 +323,11 @@ class GitHubSetup(unittest.TestCase):
             tool.touch(mode=0o700)
         with patch.dict(os.environ, PATH=str(root / "bin")):
             env = self.connection.runtime(target)
-            self.assertNotIn(setup.TOKEN, target.runtime_env())
+            self.assertNotIn(github_connection.TOKEN, target.runtime_env())
             self.assertNotIn(HOOK, env.values())
             self.assertNotIn(SECRET, env.values())
-            self.assertEqual(env[setup.TOKEN], TOKEN)
-            self.assertEqual(env[setup.REPO], REPO)
+            self.assertEqual(env[github_connection.TOKEN], TOKEN)
+            self.assertEqual(env[github_connection.REPO], REPO)
             self.assertEqual(env["CODEX_HOME"], str(target.home / ".codex"))
             self.assertFalse(Path(env["HOME"]).is_relative_to(target.workspace.parent))
             (target.workspace / "plugins/github-reads").mkdir(parents=True)
@@ -316,8 +335,8 @@ class GitHubSetup(unittest.TestCase):
                 self.connection.runtime(target)
 
     def test_restart_failure_restores_previous_settings_and_keeps_tunnel(self):
-        old = setup.Connection(REPO, TOKEN)
-        setup.apply(self.services, old)
+        old = github_connection.Connection(REPO, TOKEN)
+        self.activate(old)
         with (
             patch.object(self.services, "running", return_value=True),
             patch.object(self.services, "stop") as stop,
@@ -327,12 +346,12 @@ class GitHubSetup(unittest.TestCase):
             ) as runtime,
             self.assertRaisesRegex(ValueError, "failed"),
         ):
-            setup.apply(self.services, self.connection)
+            self.activate(self.connection)
         self.assertEqual(
             [c.args[0] for c in stop.call_args_list], ["receiver", "runtime"]
         )
         self.assertEqual((receiver.call_count, runtime.call_count), (2, 2))
-        self.assertEqual(setup.load(self.target), old)
+        self.assertEqual(github_connection.load(self.target), old)
 
 
 class GitHubAPI(unittest.IsolatedAsyncioTestCase):
@@ -355,9 +374,12 @@ class GitHubAPI(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_get("/{path:.*}", handler)
         async with TestServer(app) as local:
-            with patch.object(setup, "API", str(local.make_url("/")).rstrip("/")):
+            with patch.object(
+                github_connection, "API", str(local.make_url("/")).rstrip("/")
+            ):
                 self.assertEqual(
-                    await setup.verify_account(REPO, TOKEN), ("operator", REPO)
+                    await github_connection.verify_account(REPO, TOKEN),
+                    ("operator", REPO),
                 )
                 self.assertEqual(
                     requests,
@@ -371,7 +393,7 @@ class GitHubAPI(unittest.IsolatedAsyncioTestCase):
                     ],
                 )
                 with self.assertRaisesRegex(ValueError, "permissions"):
-                    await setup.verify_account("denied/other", TOKEN)
+                    await github_connection.verify_account("denied/other", TOKEN)
 
     async def test_signed_probe_checks_the_real_receiver_without_waking_ansi(self):
         with (

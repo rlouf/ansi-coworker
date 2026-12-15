@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-from . import host, ui, wizard
+from . import host, settings
 from .host import require
 from .install import private_file
 
@@ -22,7 +22,7 @@ REPAIR = "Check 'tailscale funnel status'. Stop the agent and run ./ansi-coworke
 
 def selected(target, redirect):
     # A user-supplied ts.net hostname can have its own reverse proxy.
-    if not redirect.endswith(".ts.net" + wizard.CALLBACK):
+    if not redirect.endswith(".ts.net" + settings.CALLBACK):
         return False
     path = target.state / "funnel.url"
     private_file(path)
@@ -62,6 +62,8 @@ def address(*, interactive=False):
     )
     require(isinstance(status, dict), REPAIR)
     if interactive and status.get("BackendState") in ("NeedsLogin", "Stopped"):
+        from . import ui, wizard
+
         ui.note(
             "Follow Tailscale's sign-in link in your browser to connect this host to your tailnet."
         )
@@ -82,7 +84,7 @@ def address(*, interactive=False):
         and name.removesuffix(".").endswith(".ts.net"),
         "Enable MagicDNS for this tailnet and check the device's ts.net hostname.",
     )
-    return wizard.validate("endpoint", "https://" + name.removesuffix("."))
+    return settings.validate("endpoint", "https://" + name.removesuffix("."))
 
 
 def configured(target, redirect):
@@ -90,7 +92,9 @@ def configured(target, redirect):
     data = host.command(
         "tailscale", "funnel", "status", "--json", env=environment(), error=REPAIR
     )
-    authority = redirect.removeprefix("https://").removesuffix(wizard.CALLBACK) + ":443"
+    authority = (
+        redirect.removeprefix("https://").removesuffix(settings.CALLBACK) + ":443"
+    )
     proxy = "unix:" + str(target.state / SOCKET)
     expected = {
         "TCP": {"443": {"HTTPS": True}},
@@ -153,6 +157,8 @@ def available(target):
 
 
 def setup(target):
+    from . import ui, wizard
+
     ui.heading("Tailscale Funnel")
     if sys.platform == "darwin":
         ui.note(
@@ -162,7 +168,7 @@ def setup(target):
     ready = configured(target, redirect)
     if ready and selected(target, redirect):
         return redirect
-    ui.value("Public HTTPS address", redirect.removesuffix(wizard.CALLBACK))
+    ui.value("Public HTTPS address", redirect.removesuffix(settings.CALLBACK))
     ui.value("Private socket", target.state / SOCKET)
     ui.warn("Anyone on the internet can reach the Linear callback and signed webhook.")
     ui.note(
@@ -188,5 +194,5 @@ def setup(target):
             wizard.confirm("Use this existing public Funnel for ansi?"),
             "Funnel setup cancelled.",
         )
-    wizard.save(target.state / "funnel.url", redirect)
+    settings.save(target.state / "funnel.url", redirect)
     return redirect

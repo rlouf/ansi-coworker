@@ -63,21 +63,25 @@ def space(path):
     require(shutil.disk_usage(path).free >= 1 << 30, f"Free at least 1 GiB at {path}.")
 
 
-def binding(root, config, env):
+def identity(root):
     store = root / "bridge.sqlite"
     if store.is_file():
         with closing(sqlite3.connect(store.as_uri() + "?mode=ro", uri=True)) as db:
-            row = db.execute("SELECT client,team,org,app FROM installation").fetchone()
-        if row:
-            require(
-                row[:2] == (config.client, config.team), "Linear app or team mismatch"
-            )
-            for key, actual in zip(
-                ("LINEAR_ORGANIZATION_ID", "LINEAR_APP_USER_ID"), row[2:]
-            ):
-                require(env.get(key, actual) == actual, f"{key} mismatch")
-            return True
-    return False
+            return db.execute("SELECT client,team,org,app FROM installation").fetchone()
+    return None
+
+
+def check_binding(row, config, env):
+    if not row:
+        return False
+    require(row[:2] == (config.client, config.team), "Linear app or team mismatch")
+    for key, actual in zip(("LINEAR_ORGANIZATION_ID", "LINEAR_APP_USER_ID"), row[2:]):
+        require(env.get(key, actual) == actual, f"{key} mismatch")
+    return True
+
+
+def binding(root, config, env):
+    return check_binding(identity(root), config, env)
 
 
 def vfkit():

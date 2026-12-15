@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from . import routing, ui, wizard
+from . import routing, settings
 from .bridge import linear, state
 from .host import require
 from .install import private_file
@@ -71,7 +71,7 @@ class Grant:
 
 
 def save_names(target, labels):
-    wizard.save(target.state / "linear-names.json", json.dumps(labels))
+    settings.save(target.state / "linear-names.json", json.dumps(labels))
 
 
 def names(target):
@@ -117,11 +117,13 @@ def callback_app(nonce, result):
         )
 
     app = web.Application()
-    app.router.add_get(wizard.CALLBACK, accept, allow_head=False)
+    app.router.add_get(settings.CALLBACK, accept, allow_head=False)
     return app
 
 
 async def authorize(target, api):
+    from . import ui
+
     url, nonce, verifier = linear.authorization_request(api.config)
     result = asyncio.get_running_loop().create_future()
     path = routing.socket_path(target, api.config.redirect)
@@ -163,7 +165,7 @@ async def directory(api, access, team=None):
                 node.get("active") is not True or node.get("app") is not False
             ):
                 continue
-            uid = wizard.validate("team_id" if not team else "actor_ids", node["id"])
+            uid = settings.validate("team_id" if not team else "actor_ids", node["id"])
             if "," in uid:
                 raise linear.Failure()
             # Provider text is data, never terminal control sequences.
@@ -187,6 +189,8 @@ def clean(text):
 
 
 def select(entries, *, people=False):
+    from . import ui
+
     require(
         entries,
         "No active people in this team. Check Linear membership."
@@ -217,7 +221,7 @@ def select(entries, *, people=False):
 async def discover(target, values):
     credentials = Credentials(
         *(
-            values[wizard.key(field)]
+            values[settings.key(field)]
             for field in ("client_id", "client_secret", "endpoint")
         )
     )
@@ -281,35 +285,21 @@ async def installed(target, config, *, people=False):
         ) from None
 
 
-def permissions(services, config):
-    target = services.target
-    original = target.receiver.read_text()
-    members = asyncio.run(installed(target, config, people=True))
-    current = ", ".join(
-        members.get(uid, "…" + uid[-6:]) for uid in sorted(config.actors)
+def permissions(current):
+    from . import operations, ui, wizard
+
+    config = current.config
+    members = asyncio.run(installed(current.target, config, people=True))
+    ui.value(
+        "Currently allowed",
+        ", ".join(members.get(uid, "…" + uid[-6:]) for uid in sorted(config.actors)),
     )
-    ui.value("Currently allowed", current)
     people = select(members, people=True)
-    require(
-        config.project_creators <= people.keys(),
-        "Remove project creation privileges before removing those users.",
-    )
-    selected = {wizard.key("actor_ids"): ",".join(people)}
-    if config.actors == people.keys():
+    change = operations.plan(current, operations.Linear("people", {}, people=people))
+    if change.unchanged:
         ui.ok("Access unchanged.")
         return
     ui.value("Only these people will be allowed", ", ".join(people.values()))
-    if not wizard.confirm("Update Linear access and restart active services?"):
-        return
-    require(
-        target.receiver.read_text() == original,
-        "Settings changed. Review access again.",
-    )
-    services.replace(
-        target.receiver, wizard.render(original, selected), ["receiver", "runtime"]
-    )
-    labels = names(target)
-    save_names(
-        target, {config.team: labels.get(config.team, "…" + config.team[-6:]), **people}
-    )
-    ui.ok("Linear access updated.")
+    if wizard.confirm("Update Linear access and restart active services?"):
+        operations.apply(change, approved=True)
+        ui.ok("Linear access updated.")

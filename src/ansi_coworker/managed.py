@@ -16,13 +16,14 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import funnel, host, mac_service, routing, ui, wizard
+from . import funnel, host, mac_service, routing
 from .bridge import health, state
 from .bridge.linear import Config
-from .github_setup import check_receiver
-from .github_setup import load as github_connection
+from .github_connection import check_receiver
+from .github_connection import load as github_connection
 from .host import require, until
 from .install import private_file
+from .settings import CALLBACK, existing, locked, save
 
 ROLES = ("tunnel", "receiver", "runtime")
 
@@ -39,7 +40,7 @@ def local_env(target):
 def settings(target):
     private_file(target.receiver)
     require(target.receiver.exists(), "Run ./ansi-coworker setup first.")
-    values = wizard.existing(target.receiver.read_text())
+    values = existing(target.receiver.read_text())
     config = Config.load(values)
     host.binding(target.state, config, values)
     return values, config
@@ -152,7 +153,7 @@ class Services:
                 poller.register(fd, select.POLLIN)
                 require(poller.poll(30000), timeout)
             if fd is not None:
-                ui.ok(f"Stopped {role}.")
+                self.target.progress(f"Stopped {role}.")
         self.record(role).unlink(missing_ok=True)
         if child := self.children.pop(role, None):
             child.process.wait(timeout=3)
@@ -179,7 +180,7 @@ class Services:
                 data["config"] = hashlib.sha256(
                     self.target.receiver.read_bytes()
                 ).hexdigest()
-            wizard.save(self.record(role), json.dumps(data))
+            save(self.record(role), json.dumps(data))
             self.children[role] = Child(process, marker)
         except BaseException:
             process.terminate()
@@ -203,7 +204,7 @@ class Services:
                 if contents is None:
                     path.unlink(missing_ok=True)
                 else:
-                    wizard.save(path, contents)
+                    save(path, contents)
             for role in running:
                 getattr(self, role)()
         except BaseException:
@@ -213,7 +214,7 @@ class Services:
             if original is None:
                 path.unlink(missing_ok=True)
             else:
-                wizard.save(path, original)
+                save(path, original)
             for role in running:
                 getattr(self, role)()
             raise
@@ -270,7 +271,7 @@ class Services:
             return health.running(target.state, "writer")
 
         until(ready, 20, "Receiver startup timed out. Check ./ansi-coworker status.")
-        ui.ok("Receiver running")
+        target.progress("Receiver running")
 
     def runtime(self):
         target = self.target
@@ -283,7 +284,7 @@ class Services:
                     not health.running(target.state, "listener"),
                     "A separate listener already owns the store. Stop it before starting.",
                 )
-                ui.busy(
+                target.progress(
                     "Starting the runtime and listener. The first VM boot can take a few minutes…"
                 )
                 connection = github_connection(target)
@@ -310,7 +311,7 @@ class Services:
                 600,
                 "Listener did not connect. Check ./ansi-coworker status and retry setup.",
             )
-        ui.ok("Runtime and listener connected")
+        target.progress("Runtime and listener connected")
 
 
 def status(target):
@@ -321,7 +322,7 @@ def status(target):
         access = "clone and open drafts" if connection.app else "read only"
         print(f"  GitHub   {connection.repo} ({access}, {events})")
     if funnel.check(target, config.redirect):
-        print(f"  Tailscale Funnel   {config.redirect.removesuffix(wizard.CALLBACK)}")
+        print(f"  Tailscale Funnel   {config.redirect.removesuffix(CALLBACK)}")
     expired = routing.expired(services, config.redirect)
     for role in ROLES:
         if role != "tunnel" or services.record(role).exists():
@@ -358,10 +359,13 @@ def stop_all(services):
     for role in ROLES:
         services.stop(role)
     if (services.target.state / "funnel.url").is_file():
-        print("  Tailscale manages Funnel separately. Check tailscale funnel status.")
+        services.target.progress(
+            "Tailscale manages Funnel separately. Check tailscale funnel status."
+        )
 
 
 def uninstall(target):
+    from . import ui
     from .bridge.server import revoke
 
     store = target.state / "bridge.sqlite"
@@ -370,7 +374,7 @@ def uninstall(target):
         "No guided Linear installation found. For a manual installation, load the receiver environment first.",
     )
     root = state.directory(local_env(target))
-    with wizard.locked(target):
+    with locked(target):
         private_file(store)
         _, config = settings(target)
         require(
@@ -388,26 +392,22 @@ def uninstall(target):
 
 
 def run(command, target):
+    from . import ui
+
     target.paths(stopping=command in ("stop", "uninstall"))
     if command == "status":
         return status(target)
     if command == "uninstall":
         return uninstall(target)
-    with wizard.locked(target):
+    with locked(target):
         services = Services(target)
         if command == "stop":
             stop_all(services)
             print("  Credentials, workspace and journal retained.")
             return
-        if command == "doctor":
-            from .control import inspect, verify
-
-            if not verify(target, inspect(target), probe_model=True):
-                raise SystemExit(1)
-            return
         _, config = settings(target)
         require(not routing.expired(services, config.redirect), routing.RENEW)
-        require(target.check(), "Fix the host checks above, then retry.")
+        require(ui.report(target.checks()), "Fix the host checks above, then retry.")
         try:
             funnel.check(target, config.redirect)
             services.receiver()
