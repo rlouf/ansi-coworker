@@ -451,6 +451,11 @@ access. It flags any request already sent to Linear whose outcome is
 uncertain. Check the issue or project list before retrying. Removing access
 or closing an issue is silent.
 
+The receiver remembers the latest closure time for each issue across restarts.
+It ignores delayed sessions created at or before that time and sessions with
+no creation time on a previously closed issue. After reopening, start a new
+conversation. A late copy of the old closure cannot stop a newer session.
+
 With the runtime offline, cancellation of a running turn or saved wait
 finishes when you restart it with the same state directory. If a separate
 conversation on the same issue is running, ansi lets that turn finish

@@ -30,6 +30,42 @@ def change(**updates):
 
 
 class Controls(Example):
+    async def test_close_before_creation_survives_restart_and_reordered_controls(self):
+        await self.client.close()
+        close = change(state={"type": "completed"}, updatedAt=CREATED)
+        older = change(state={"type": "canceled"}, updatedAt="2026-03-01T09:00:00Z")
+        webhooks.accept(self.db, self.config, "close", close)
+        with closing(state.connect(self.root)) as db:
+            webhooks.accept(db, self.config, "older", older)
+            for name, when in (
+                ("earlier", "2026-03-01T09:59:59Z"),
+                ("equal", CREATED),
+                ("unknown", None),
+            ):
+                with self.subTest(name=name):
+                    request = event(name)
+                    request["agentSession"]["createdAt"] = when
+                    webhooks.accept(db, self.config, name, request)
+                    webhooks.accept(db, self.config, "again", close)
+                    self.assertIsNone(inbox.claim(db))
+                    self.assertIsNone(db.execute("SELECT 1 FROM outbox").fetchone())
+            fresh = event("reopened")
+            fresh["agentSession"]["createdAt"] = "2026-03-01T10:00:01Z"
+            webhooks.accept(db, self.config, "new", fresh)
+            webhooks.accept(
+                db, self.config, "late", change(archivedAt=CREATED, updatedAt=CREATED)
+            )
+            self.assertEqual(inbox.claim(db)["thread"], "reopened")
+
+    async def test_undated_close_uses_signed_delivery_time(self):
+        await self.client.close()
+        close = change(trashed=True)
+        webhooks.accept(self.db, self.config, "close", close)
+        webhooks.accept(self.db, self.config, "old", event())
+        self.assertIsNone(inbox.claim(self.db))
+        webhooks.accept(self.db, self.config, "new", event("elsewhere", "other"))
+        self.assertEqual(inbox.claim(self.db)["thread"], "elsewhere")
+
     async def token(self, request):
         result = await super().token(request)
         if getattr(self, "revoke_during_exchange", False):

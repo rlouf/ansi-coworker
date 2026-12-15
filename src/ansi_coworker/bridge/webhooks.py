@@ -106,13 +106,24 @@ def issue_control(db, app, event):
     project_move = "projectId" in old and old["projectId"] != issue.get("projectId")
     if not (closed or removed or project_move) or not new_control(db, event):
         return
+    issue_id = identifier(issue.get("id"))
     cutoff = timestamp(issue.get("updatedAt") or event.get("createdAt"))
+    if closed:
+        # A close may arrive before the first session for this issue. Retain
+        # only the latest cutoff, even when controls arrive in reverse order.
+        if cutoff is None:
+            cutoff = event["webhookTimestamp"] / 1000
+        db.execute(
+            """INSERT INTO issue_closures VALUES(?,?,?,?)
+            ON CONFLICT(org,team,issue) DO UPDATE SET cutoff=max(cutoff,excluded.cutoff)""",
+            (app["org"], app["team"], issue_id, cutoff),
+        )
     # A delayed control for an old handoff must not stop a newer session.
     rows = db.execute(
         """SELECT t.thread,d.actor,d.generation FROM threads t
         LEFT JOIN thread_origins o USING(thread) LEFT JOIN delegations d USING(thread)
         WHERE t.issue=? AND (? IS NULL OR o.created IS NULL OR o.created<=?)""",
-        (identifier(issue.get("id")), cutoff, cutoff),
+        (issue_id, cutoff, cutoff),
     ).fetchall()
     for row in rows:
         if (
@@ -216,6 +227,18 @@ def record(db, config, app, event):
         raise web.HTTPForbidden()
     if row["stopped"]:
         return
+    when = (
+        timestamp(session.get("createdAt")) if created or not row["started"] else None
+    )
+    if not row["started"]:
+        closed = db.execute(
+            "SELECT cutoff FROM issue_closures WHERE org=? AND team=? AND issue=?",
+            (app["org"], app["team"], issue_id),
+        ).fetchone()
+        if closed and (when is None or when <= closed["cutoff"]):
+            if created:
+                inbox.retire(db, thread)
+            return
     if stop:
         inbox.retire(db, thread, actor=actor, activity=activity)
         return "stop:" + thread
@@ -259,7 +282,7 @@ def record(db, config, app, event):
         github.grant(db, key, config.git_installation, text)
     projects.receive(db, config, key, thread, actor, body, created)
     if created:
-        if (when := timestamp(session.get("createdAt"))) is not None:
+        if when is not None:
             db.execute("INSERT INTO thread_origins VALUES(?,?)", (thread, when))
         workflow.candidate(db, event, thread, actor, app["app"])
         db.execute("UPDATE threads SET started=1 WHERE thread=?", (thread,))
