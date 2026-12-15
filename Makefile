@@ -1,5 +1,5 @@
 PYTHON ?= python3
-export PYTHONPATH := $(CURDIR)/src:$(CURDIR)/examples/packing/src
+export PYTHONPATH := $(CURDIR)/src:$(CURDIR)/examples/packing/src:$(CURDIR)/tools
 
 .PHONY: demo test reset version check routing
 
@@ -21,7 +21,14 @@ profile = PATH="$(CURDIR)/.venv/bin:$$PATH" .venv/bin/python -I tests/live/profi
 test-offline: prepare-live
 	$(profile) offline
 
-check-docs: version
+.PHONY: contracts check-contracts
+contracts:
+	$(PYTHON) tools/render_contracts.py
+
+check-contracts:
+	$(PYTHON) tools/render_contracts.py --check
+
+check-docs: version check-contracts
 	.venv/bin/python -I tests/check_docs.py
 
 walkthrough: version prepare-live

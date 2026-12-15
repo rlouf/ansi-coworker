@@ -3,6 +3,9 @@
 import hashlib
 import re
 
+LINE_LIMIT = 400
+TITLE_LIMIT = 120
+SUBISSUE_LIMIT = 3
 FIELDS = {
     "plan": "Plan",
     "decisions": "Decisions",
@@ -29,10 +32,10 @@ def valid(data):
         return False
     titles = data.get("subissues", [])
     return (
-        all(line(data.get(k), 400) for k in FIELDS)
+        all(line(data.get(k), LINE_LIMIT) for k in FIELDS)
         and isinstance(titles, list)
-        and len(titles) <= 3
-        and all(line(t, 120) for t in titles)
+        and len(titles) <= SUBISSUE_LIMIT
+        and all(line(t, TITLE_LIMIT) for t in titles)
     )
 
 

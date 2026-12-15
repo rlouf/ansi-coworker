@@ -134,3 +134,15 @@ follow [backup and restore](deployment.md#back-up-and-inspect-an-offline-restore
 For a foreground test, stop both processes and run `ansi-coworker uninstall`
 in the receiver shell. Confirm revocation before purging the paired stores,
 app secrets and any optional tokens.
+
+## Change a Linear event contract
+
+Edit [contracts.py](../src/ansi_coworker/contracts.py), then run `make contracts`.
+Commit the regenerated files with the change. ansi needs both the event file
+and the inline output schema in the agent header. `make check-contracts`
+verifies the checked-in copies, and the listener validates replies against
+the same definition. The optional packing-list workspace extends its own copy.
+
+A delegated `work_log` with no `outcome` reports progress without advancing
+the issue to review. A project proposal follows its own approval flow.
+The receiver still checks the active thread and permissions on every write.

@@ -163,6 +163,22 @@ class Milestones(LogBoard, RuntimeExample):
         await self.activity("thought")
         return (await self.activity("elicitation" if question else "response"))[0]
 
+    async def test_progress_without_outcome_replies_without_moving_to_review(self):
+        async def progress(trigger):
+            self.assertEqual(trigger["payload"]["mode"], "delegate")
+            return {"body": "Tests are running.", "work_log": PLAN}
+
+        self.answer = progress
+        async with self.runtime():
+            await self.deliver(event())
+            await self.activity("thought")
+            body, _, _ = await self.activity("response")
+        self.assertIn("Tests are running.", body)
+        self.assertIn(PLAN["evidence"], self.issue["description"])
+        self.assertEqual(self.issue["state"]["id"], "active")
+        self.assertEqual(len(self.edits), 1)
+        self.assertFalse(self.creations)
+
     async def test_plan_decision_evidence_survive_restart_and_outside_edits(self):
         self.log = PLAN
         async with self.runtime():

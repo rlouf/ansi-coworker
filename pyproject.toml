@@ -21,6 +21,7 @@ runtime = [
 ]
 live = [
   "aiohttp>=3.12,<4",
+  "jsonschema>=4.23,<5",
 ]
 
 [project.scripts]

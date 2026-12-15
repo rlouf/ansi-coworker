@@ -34,41 +34,82 @@
       "type": "string",
       "minLength": 1
     },
-    "prior": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "from": {"enum": ["human", "ansi"]},
-          "body": {"type": "string"}
-        },
-        "required": ["from", "body"],
-        "additionalProperties": false
-      }
-    },
-    "previous_work_log": {
-      "type": "object",
-      "properties": {
-        "plan": {"type": "string", "minLength": 1, "maxLength": 400},
-        "decisions": {"type": "string", "minLength": 1, "maxLength": 400},
-        "evidence": {"type": "string", "minLength": 1, "maxLength": 400},
-        "next": {"type": "string", "minLength": 1, "maxLength": 400},
-        "subissues": {
-          "type": "array", "maxItems": 3,
-          "items": {"type": "string", "minLength": 1, "maxLength": 120}
-        }
-      },
-      "required": ["plan", "decisions", "evidence", "next"],
-      "additionalProperties": false
-    },
-    "prior_incomplete": {"type": "boolean"},
     "mode": {
       "enum": [
         "advice",
         "delegate"
       ]
     },
-    "pr_target": {"type": "string", "minLength": 1},
+    "prior": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "enum": [
+              "human",
+              "ansi"
+            ]
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "body"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "previous_work_log": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "decisions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "next": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "subissues": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        }
+      },
+      "required": [
+        "plan",
+        "decisions",
+        "evidence",
+        "next"
+      ],
+      "additionalProperties": false
+    },
+    "prior_incomplete": {
+      "type": "boolean"
+    },
+    "pr_target": {
+      "type": "string",
+      "minLength": 1
+    },
     "github_repo": {
       "type": "string",
       "minLength": 1
@@ -79,6 +120,7 @@
   },
   "required": [
     "organization_id",
+    "team_id",
     "issue_id",
     "agent_session_id",
     "actor_id",
