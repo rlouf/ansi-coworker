@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 import smoke
 import test_patch as sample
+from coworker_packing import patches
+from coworker_packing import worker as packing
 from evidence import observe
 from fixture import event, reply
 from scripted import Scripted
@@ -17,13 +19,15 @@ from test_work_log import AGREED, PLAN, LogBoard
 
 from ansi_coworker.bridge import (
     github_policy,
+    inbox,
     linear,
     linear_policy,
+    listener,
     read_policy,
     server,
     state,
+    webhooks,
 )
-from coworker_packing import worker as packing
 
 
 class Conversations(LogBoard, Scripted):
@@ -250,6 +254,34 @@ class SampleReview(sample.PatchFixture, Scripted):
     async def asyncSetUp(self):
         self.enterContext(patch.object(packing, "probe"))
         await super().asyncSetUp()
+
+    async def test_pending_sample_defers_its_thread_but_preserves_worker_address(self):
+        await self.client.close()
+        for thread in ("thread", "other"):
+            mention = event(thread, issue=thread + "-issue")
+            mention["agentSession"]["sourceCommentId"] = "comment"
+            webhooks.accept(self.db, self.config, thread, mention)
+        state.enqueue(self.db, "session:thread", "work.start", "")
+        self.assertEqual(self.db.execute(inbox.NEXT).fetchone()["thread"], "other")
+        # A child payload cannot change the destination supplied by the host.
+        patches.internal(
+            self.db,
+            "session:thread",
+            "worker",
+            "job",
+            {
+                "agent_session_id": "other",
+                "issue_id": "other-issue",
+                "request_id": "bad",
+            },
+        )
+        self.db.execute("UPDATE inbox SET event='done',finished=1 WHERE thread='other'")
+        row = inbox.claim(self.db)
+        self.assertEqual(row["request"], "worker:job")
+        await listener.publish(self.db, self, row)
+        payload = await self.take("packing.request")
+        self.assertEqual(payload["request_id"], "worker:job")
+        self.assertEqual(payload["issue_id"], "thread-issue")
 
     async def test_decision_after_restart_reaches_review(self):
         async with self.worker():

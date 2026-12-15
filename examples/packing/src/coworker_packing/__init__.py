@@ -5,8 +5,7 @@ import json
 AGENT = "packer"
 SESSION = "agent/packer/packing-"
 OUTPUT = "packing.proposal"
-REQUEST = "packing.request"
-RESULT = "work.finished"
+EVENTS = {"worker": "packing.request", "result": "work.finished"}
 
 
 def extend(schema):
@@ -60,14 +59,20 @@ CREATE TABLE IF NOT EXISTS check_events (
 );
 """
 
-BLOCKED = """
+SCHEDULABLE = """
 -- Serialize revisions behind their correlated result, even during a restart.
-AND (i.mode IN ('worker','result') OR (
+CREATE TEMP VIEW schedulable AS
+SELECT i.* FROM work_items i WHERE i.mode IN ('worker','result') OR (
     NOT EXISTS (SELECT 1 FROM patch_jobs j WHERE j.thread=i.thread
                 AND j.stage NOT IN ('done','ci','superseded','cancelled'))
     AND NOT EXISTS (SELECT 1 FROM outbox o JOIN inbox b USING(request)
-        WHERE b.thread=i.thread AND o.kind='work.start' AND o.remote IS NULL)))
+        WHERE b.thread=i.thread AND o.kind='work.start' AND o.remote IS NULL))
 """
+
+
+def event(row):
+    """The host supplies the authenticated address after decoding the task."""
+    return EVENTS[row["mode"]], json.loads(row["body"])
 
 
 def cancel_thread(db, thread):

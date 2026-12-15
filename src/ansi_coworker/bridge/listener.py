@@ -36,58 +36,60 @@ CONSUMER = "ansi-linear"
 
 
 async def publish(db, runtime, row):
-    payload = {
-        "organization_id": row["org"],
-        "team_id": row["team"],
-        "issue_id": row["issue"],
-        "agent_session_id": row["thread"],
-        "request_id": row["request"],
-        "body": row["body"],
-        "mode": row["mode"],
-        "can_propose_project": bool(row["can_propose_project"]),
-    }
-    if row["mode"] in ("worker", "result"):
-        kind = specialist.REQUEST if row["mode"] == "worker" else specialist.RESULT
-        payload = json.loads(row["body"])
-        payload.update(
-            organization_id=row["org"],
-            issue_id=row["issue"],
-            agent_session_id=row["thread"],
-            request_id=row["request"],
-        )
-    elif row["mode"] == "github":
-        kind = "github.feedback"
-        payload.update(json.loads(row["feedback"]))
+    if specialist and row["mode"] in specialist.EVENTS:
+        kind, payload = specialist.event(row)
     else:
-        kind = "linear.reply" if row["activity"] else "linear.request"
-        payload["actor_id"] = row["actor"]
-        if specialist:
-            specialist.describe(db, row, payload)
-        if repo := os.getenv("ANSI_LINEAR_GITHUB_REPO"):
-            payload["github_repo"] = repo
-            if repo.endswith("/*"):
-                grant = db.execute(
-                    "SELECT repo FROM repo_grants WHERE request=?", (row["request"],)
-                ).fetchone()
-                if grant:
-                    payload["pr_target"] = grant["repo"]
-        if row["activity"]:
-            payload["activity_id"] = row["activity"]
-            if row["mode"] == "delegate":
-                summary = checkpoints.previous(db, row["thread"])
-                if summary and len(json.dumps(summary)) < 7000:
-                    payload["previous_work_log"] = summary
-                payload.update(
-                    questions.prior_context(
-                        db, row, len(json.dumps(payload.get("previous_work_log")))
-                    )
-                )
+        kind, payload = conversation(db, row)
+    # Apply the authenticated destination last for every event type.
+    payload.update(
+        organization_id=row["org"],
+        issue_id=row["issue"],
+        agent_session_id=row["thread"],
+        request_id=row["request"],
+    )
     receipt = await runtime.publish(
         kind,
         payload,
         idempotency_key=f"linear:{row['org']}:{row['request']}",
     )
     inbox.published(db, row["request"], receipt["event_id"])
+
+
+def conversation(db, row):
+    payload = {
+        "team_id": row["team"],
+        "body": row["body"],
+        "mode": row["mode"],
+        "can_propose_project": bool(row["can_propose_project"]),
+    }
+    if row["mode"] == "github":
+        payload.update(json.loads(row["feedback"]))
+        return "github.feedback", payload
+
+    kind = "linear.reply" if row["activity"] else "linear.request"
+    payload["actor_id"] = row["actor"]
+    if specialist:
+        specialist.describe(db, row, payload)
+    if repo := os.getenv("ANSI_LINEAR_GITHUB_REPO"):
+        payload["github_repo"] = repo
+        if repo.endswith("/*"):
+            grant = db.execute(
+                "SELECT repo FROM repo_grants WHERE request=?", (row["request"],)
+            ).fetchone()
+            if grant:
+                payload["pr_target"] = grant["repo"]
+    if row["activity"]:
+        payload["activity_id"] = row["activity"]
+        if row["mode"] == "delegate":
+            summary = checkpoints.previous(db, row["thread"])
+            if summary and len(json.dumps(summary)) < 7000:
+                payload["previous_work_log"] = summary
+            payload.update(
+                questions.prior_context(
+                    db, row, len(json.dumps(payload.get("previous_work_log")))
+                )
+            )
+    return kind, payload
 
 
 def collect(db, event):
@@ -109,7 +111,7 @@ def collect(db, event):
 def respond(db, row, event):
     """Translate a correlated agent result into ordered, authorized effects."""
     request = row["request"]
-    if specialist and row["mode"] in ("worker", "result"):
+    if specialist and row["mode"] in specialist.EVENTS:
         specialist.complete(db, row, event.get("payload"))
         return True
     data = event.get("payload")
