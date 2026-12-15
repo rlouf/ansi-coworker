@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS listener_state (
 CREATE TABLE IF NOT EXISTS thread_origins (
     thread TEXT PRIMARY KEY REFERENCES threads, created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS issue_closures (
+    org TEXT NOT NULL, team TEXT NOT NULL, issue TEXT NOT NULL, cutoff REAL NOT NULL,
+    PRIMARY KEY (org,team,issue)
+);
 CREATE TABLE IF NOT EXISTS github_watches (
     id INTEGER PRIMARY KEY, repo TEXT NOT NULL COLLATE NOCASE, number INTEGER NOT NULL,
     thread TEXT NOT NULL REFERENCES threads, actor TEXT NOT NULL, since INTEGER NOT NULL,
