@@ -119,7 +119,7 @@ def failed(db, row, err):
     denied = err.status in (400, 403, 404)
     if not uncertain:
         if row["mode"] == "stop" and denied:
-            inbox.command(db, row["request"], "withdrawn")
+            inbox.retire(db, row["thread"])
             return
         if row["kind"] == "project.create" and (
             denied or (row["tries"] >= 3 and err.status != 429)

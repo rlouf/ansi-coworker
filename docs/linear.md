@@ -487,6 +487,12 @@ updates off, stop the receiver, run `ansi-coworker workflow --disable` and
 restart it. Recheck the mapping after changing the team's workflow.
 Upgrade the receiver, listener, agent and event schemas together.
 
+Disabling board updates leaves an outstanding question in its original thread.
+The receiver still checks the handoff before accepting the delegating person's
+answer. If Linear is unavailable, the answer stays ahead of later replies.
+After retries are exhausted, inspect the held `board.start` operation with
+`ansi-coworker deliveries` and retry it once Linear is available.
+
 | What happens | Effect on the issue |
 | --- | --- |
 | Mention, GitHub feedback or uncertain origin | Advice only. No board change. |

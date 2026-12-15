@@ -261,8 +261,10 @@ def active(linear, request, *, delivery=False):
         FROM work_items i JOIN delegations d USING(thread)
         JOIN installation LEFT JOIN workflow w ON w.singleton=1
         WHERE request=? AND i.stopped=0 AND access IS NOT NULL AND team=?
-        AND (? OR (w.singleton=1 AND i.actor=d.actor
-                   AND i.mode IN ('checking','delegate','log_refresh','worker','result')))
+        AND (? OR (i.actor=d.actor AND (
+            (w.singleton=1 AND i.mode IN ('delegate','log_refresh','worker','result'))
+            OR (i.board_check='pending' AND (w.singleton=1 OR
+                (d.generation IS NOT NULL AND i.activity IS NOT NULL))))))
     """,
         (request, linear.config.team, delivery),
     ).fetchone()
@@ -346,7 +348,16 @@ async def execute(linear, job):
         ):
             raise Uncertain("cannot confirm board update")
         return patch
-    patch = changes(row, session["issue"], action)
+    patch = changes(row, session["issue"], action) if row["progress"] else None
+    if (
+        patch is None
+        and action == "board.start"
+        and row["activity"]
+        and row["generation"]
+    ):
+        # A verified answer still belongs to the original conversation when
+        # board editing is off or the issue is outside the configured states.
+        return {}
     if patch is None or not active(linear, key):
         return None
     if not row["generation"]:
@@ -391,16 +402,21 @@ async def execute(linear, job):
 async def dispatch(linear, job):
     """Commit label ownership, the board receipt and any runnable turn together."""
     db = linear.db
+    bound_start = job["kind"] == "board.start" and job["generation"] is not None
     try:
         patch = await execute(linear, job)
     except Failure as err:
-        if err.retry_edit(db, job):
+        # Never turn an unavailable handoff lookup into an advice reply.
+        # The writer retries in order, then holds this thread for recovery.
+        if bound_start or err.retry_edit(db, job):
             raise
         LOG.warning(
             "Could not verify or update the Linear workflow. Check the installed app."
         )
         patch = None
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        if bound_start:
+            raise Failure() from None
         LOG.warning("Unexpected Linear workflow data. Withholding board access.")
         patch = None
     with state.transaction(db):
@@ -418,8 +434,8 @@ async def dispatch(linear, job):
                 )
         elif state.pending(db, job):
             raise Uncertain("cannot verify board update")
-        if job["kind"] == "board.start":
-            inbox.checked(db, job["request"], allowed)
+        if allowed and job["kind"] == "board.start":
+            inbox.checked(db, job["request"])
         db.execute(
             "UPDATE outbox SET remote=?,sent=?,problem=NULL WHERE id=?",
             ("applied" if allowed else "skipped", time.time(), job["id"]),

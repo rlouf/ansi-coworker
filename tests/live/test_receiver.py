@@ -43,6 +43,12 @@ class ReceiverTest(Example):
         )
         row = inbox.claim(self.db)
         self.assertTrue(row["check_board"])
+        self.assertEqual(
+            tuple(
+                self.db.execute("SELECT mode,board_check FROM work_items").fetchone()
+            ),
+            ("advice", "pending"),
+        )
         self.assertIsNone(inbox.claim(self.db))
         self.assertEqual(
             self.db.execute(
@@ -52,7 +58,7 @@ class ReceiverTest(Example):
         )
         with state.transaction(self.db):
             inbox.retire(self.db, row["thread"])
-        inbox.checked(self.db, row["request"], True)
+        inbox.checked(self.db, row["request"])
         self.assertIsNone(
             self.db.execute("SELECT 1 FROM inbox WHERE mode='delegate'").fetchone()
         )
@@ -95,6 +101,14 @@ class ReceiverTest(Example):
         await self.start_receiver()
         self.assertEqual(self.db.execute(inbox.NEXT).fetchone()["thread"], "allowed")
         self.assertIsNone(self.db.execute("SELECT 1 FROM delivery_queue").fetchone())
+        self.assertEqual(
+            tuple(
+                self.db.execute(
+                    "SELECT mode,withdrawn FROM inbox WHERE request='prompt:removed'"
+                ).fetchone()
+            ),
+            ("advice", 1),
+        )
         await self.client.close()
         self.config = original
         await self.start_receiver()
