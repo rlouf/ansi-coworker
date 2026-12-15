@@ -5,9 +5,13 @@ import secrets
 import time
 from uuid import uuid4
 
+from jsonschema import Draft202012Validator
+
+from ..contracts import PROJECT
 from . import state
 from .linear import Failure, Uncertain
 
+PROJECT_VALIDATOR = Draft202012Validator(PROJECT)
 CREATE = """mutation CreateProject($input: ProjectCreateInput!) {
   projectCreate(input: $input) { success project { id url } }
 }"""
@@ -80,14 +84,11 @@ def receive(db, config, key, thread, actor, body, created):
 
 def propose(db, request, project, body):
     """Store exactly the fields the requester will review. No target IDs in model output."""
-    if not isinstance(project, dict) or set(project) != {"name", "summary"}:
-        return False
-    name, summary = project["name"], project["summary"]
-    if not all(
-        isinstance(s, str) and s.strip() and s.isprintable() and len(s) <= limit
-        for s, limit in ((name, 100), (summary, 240))
+    if not PROJECT_VALIDATOR.is_valid(project) or not all(
+        value.strip() and value.isprintable() for value in project.values()
     ):
         return False
+    name, summary = project["name"], project["summary"]
     code = secrets.token_hex(6)
     changed = db.execute(
         """UPDATE project_drafts SET id=?,code=?,name=?,summary=?,overview=?,status='pending'

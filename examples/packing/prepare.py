@@ -1,8 +1,11 @@
 """Build a separate, disposable workspace for the specialist demonstration."""
 
-import json
 import shutil
 from pathlib import Path
+
+from ansi_coworker.contracts import events
+from coworker_packing import extend
+from render_contracts import render
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -31,25 +34,19 @@ def prepare():
     (OUT / "reference").mkdir()
     for name in ("packlist.py", "test_packlist.py", "TASK.md"):
         shutil.copyfile(ROOT / "examples/packing-list" / name, OUT / "reference" / name)
-    for name in ("linear.request", "linear.reply", "liaison.update"):
-        path = OUT / "events" / (name + ".json")
-        schema = json.loads(path.read_text())
-        props = schema["properties"]
-        if name == "liaison.update":
-            props["outcome"]["enum"].append("implement")
-            props["empty"] = {"type": "string", "enum": ["array", "silent"]}
-        else:
-            props["sample_patch"] = {"enum": ["ask", "decision", "revision"]}
-        path.write_text(json.dumps(schema, indent=2) + "\n")
+    schemas = events()
+    for name in ("linear.request", "linear.reply"):
+        schemas[name]["properties"]["sample_patch"] = {
+            "enum": ["ask", "decision", "revision"]
+        }
+    schemas["liaison.update"] = extend(schemas["liaison.update"])
     agent = OUT / "agents/liaison.md"
     agent.write_text(
-        agent.read_text()
-        .replace("  - linear.request", "  - work.finished\n  - linear.request")
-        .replace(
-            "resumed]}",
-            "resumed, implement]}\n      empty: {type: string, enum: [array, silent]}",
+        agent.read_text().replace(
+            "  - linear.request", "  - work.finished\n  - linear.request"
         )
     )
+    render(OUT, schemas)
     skill = OUT / "skills/answer/SKILL.md"
     skill.write_text(
         skill.read_text().split("For code changes without the GitHub App")[0]

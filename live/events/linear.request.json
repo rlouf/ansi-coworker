@@ -36,7 +36,10 @@
         "delegate"
       ]
     },
-    "pr_target": {"type": "string", "minLength": 1},
+    "pr_target": {
+      "type": "string",
+      "minLength": 1
+    },
     "github_repo": {
       "type": "string",
       "minLength": 1
@@ -47,6 +50,7 @@
   },
   "required": [
     "organization_id",
+    "team_id",
     "issue_id",
     "agent_session_id",
     "actor_id",

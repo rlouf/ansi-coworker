@@ -7,7 +7,22 @@ SESSION = "agent/packer/packing-"
 OUTPUT = "packing.proposal"
 REQUEST = "packing.request"
 RESULT = "work.finished"
-FIELDS = ({"body", "outcome", "empty"}, {"body", "outcome", "empty", "work_log"})
+
+
+def extend(schema):
+    """The example adds an outcome and one decision to the common result."""
+    from copy import deepcopy
+
+    schema = deepcopy(schema)
+    props = schema["properties"]
+    props["outcome"]["enum"].append("implement")
+    props["empty"] = {"type": "string", "enum": ["array", "silent"]}
+    schema["dependentSchemas"]["empty"] = {
+        "required": ["outcome"],
+        "properties": {"outcome": {"const": "implement"}},
+    }
+    return schema
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sample_profile (

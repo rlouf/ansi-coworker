@@ -15,33 +15,108 @@ limits:
   steps: 60
 output:
   event: liaison.update
-  schema:
-    type: object
-    properties:
-      body: {type: string, minLength: 1, maxLength: 8000}
-      outcome: {type: string, enum: [ready, question, resumed]}
-      work_log:
-        type: object
-        properties:
-          plan: {type: string, minLength: 1, maxLength: 400}
-          decisions: {type: string, minLength: 1, maxLength: 400}
-          evidence: {type: string, minLength: 1, maxLength: 400}
-          next: {type: string, minLength: 1, maxLength: 400}
-          subissues:
-            type: array
-            maxItems: 3
-            items: {type: string, minLength: 1, maxLength: 120}
-        required: [plan, decisions, evidence, next]
-        additionalProperties: false
-      project:
-        type: object
-        properties:
-          name: {type: string, minLength: 1, maxLength: 100}
-          summary: {type: string, minLength: 1, maxLength: 240}
-        required: [name, summary]
-        additionalProperties: false
-    required: [body]
-    additionalProperties: false
+  schema: {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000,
+          "pattern": "\\S"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "question",
+            "resumed"
+          ]
+        },
+        "work_log": {
+          "type": "object",
+          "properties": {
+            "plan": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            },
+            "decisions": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            },
+            "next": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            },
+            "subissues": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            }
+          },
+          "required": [
+            "plan",
+            "decisions",
+            "evidence",
+            "next"
+          ],
+          "additionalProperties": false
+        },
+        "project": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            }
+          },
+          "required": [
+            "name",
+            "summary"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "additionalProperties": false,
+      "dependentSchemas": {
+        "project": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "outcome"
+                ]
+              },
+              {
+                "required": [
+                  "work_log"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
 ---
 
 Answer the current Linear request or handle GitHub feedback for the

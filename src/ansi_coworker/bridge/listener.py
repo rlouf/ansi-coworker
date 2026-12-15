@@ -10,6 +10,9 @@ from contextlib import closing
 from pathlib import Path
 
 from ansi import ProtocolError, Runtime
+from jsonschema import Draft202012Validator
+
+from ..contracts import UPDATE
 
 from . import (
     cancellation,
@@ -24,6 +27,10 @@ from . import (
 from . import specialist
 
 logger = logging.getLogger(__name__)
+UPDATE_VALIDATOR = Draft202012Validator(UPDATE)
+SPECIALIST_VALIDATOR = (
+    Draft202012Validator(specialist.extend(UPDATE)) if specialist else None
+)
 # This is a persistent journal cursor. Renaming it would replay events on upgrade.
 CONSUMER = "ansi-linear"
 RUNTIME_EVENTS = turns.LIFECYCLE | {
@@ -250,20 +257,9 @@ def collect(db, event):
         if specialist and row["mode"] in ("worker", "result"):
             specialist.complete(db, row, event.get("payload"))
             return True
-        data = event["payload"]
-        if (
-            not isinstance(data, dict)
-            or set(data)
-            not in (
-                {"body"},
-                {"body", "project"},
-                {"body", "outcome"},
-                {"body", "outcome", "work_log"},
-                *(specialist.FIELDS if specialist else ()),
-            )
-            or not isinstance(data["body"], str)
-            or not data["body"].strip()
-            or len(data["body"]) > 8000
+        data = event.get("payload")
+        if not UPDATE_VALIDATOR.is_valid(data) and not (
+            SPECIALIST_VALIDATOR and SPECIALIST_VALIDATOR.is_valid(data)
         ):
             return False
         outcome = data.get("outcome")
@@ -291,6 +287,9 @@ def collect(db, event):
             body = checkpoints.queue(db, row, data)
             state.enqueue(db, request, "board." + outcome, "")
             state.enqueue(db, request, "response", body)
+        elif row["mode"] == "delegate" and outcome is None and "work_log" in data:
+            # A progress report is not permission to move the issue to review.
+            state.enqueue(db, request, "response", checkpoints.queue(db, row, data))
         elif "project" not in data:
             state.enqueue(db, request, "response", data["body"])
         elif not projects.propose(db, request, data["project"], data["body"]):
