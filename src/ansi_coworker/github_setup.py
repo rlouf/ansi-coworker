@@ -316,7 +316,7 @@ def signed_route(current):
 
 
 def setup(target):
-    from . import operations, prerequisites
+    from . import operations
 
     ui.section("Connect GitHub")
     current = operations.inspect(target)
@@ -414,7 +414,7 @@ def setup(target):
     )
     if change.create:
         ui.note(
-            "Applying downloads GitHub MCP Server 2.3.0 and builds a private ansi runtime with MCP call hooks. This needs Git and Rust 1.91+ and can take several minutes."
+            "Setup downloads GitHub MCP Server 2.3.0 and checks both MCP hooks with the prebuilt ansi release."
         )
     if change.restart:
         ui.value("Restart after active turns finish", ", ".join(change.restart))
@@ -428,8 +428,6 @@ def setup(target):
                 "Your new GitHub App is registered. Repeat setup --github to finish connecting it."
             )
         return
-    if change.create:
-        prerequisites.prepare_rust(current)
     operations.apply(change, approved=True)
     ui.ok("GitHub settings saved")
     if not current.runtime:

@@ -1,10 +1,7 @@
 """Private ansi host for the official, read-only GitHub MCP server."""
 
 import os
-import shutil
-import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 from . import bootstrap, host
@@ -12,8 +9,6 @@ from .github_app import OWNER
 from .host import require
 from .install import LISTENER
 
-# Same host revision as the SDK. Releases 0.10.0 and 0.10.1 lack MCP hooks.
-REVISION = "487cfbd4ca74082a6027f1b5146d9a99099ce718"
 PLUGIN = "github-reads"
 WORK = "github-work"
 SERVER = "github-mcp-server"
@@ -23,7 +18,9 @@ CODING_WORKSPACE = "work-v3"
 
 def home(target, coding=False):
     profile = "github-app" if coding else "github-host"
-    return target.data / f"{profile}-{REVISION[:12]}"
+    # Keep the existing private workspace when upgrading a source-built host.
+    legacy = target.data / f"{profile}-487cfbd4ca74"
+    return legacy if legacy.exists() else target.data / profile
 
 
 def coding_workspace(target, root):
@@ -47,140 +44,62 @@ def manifests(target, coding):
     return {**common, PLUGIN: plugins / PLUGIN}
 
 
-def build(root, *, progress=lambda _: None):
-    """Build only the two host binaries. Keep using the release's Linux guest."""
-    require(
-        shutil.which("cargo") and shutil.which("git"),
-        "Install Git and Rust 1.91 or later, then retry ./ansi-coworker setup --github.",
-    )
-    progress(
-        "Building ansi with MCP call hooks. The first build can take several minutes…"
-    )
+def _plugins(target, root, release, *, install=()):
+    """Check policy hooks on new and reused profiles without credentials."""
     env = {
-        k: os.environ[k]
-        for k in (
-            "PATH",
-            "HOME",
-            "CARGO_HOME",
-            "RUSTUP_HOME",
-            "SSL_CERT_FILE",
-            "SSL_CERT_DIR",
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "NO_PROXY",
-            "http_proxy",
-            "https_proxy",
-            "no_proxy",
-        )
-        if k in os.environ
+        "HOME": str(root),
+        "PATH": os.pathsep.join((str(release), str(root / "bin"), os.environ["PATH"])),
     }
-    with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
-
-        def run(*cmd):
-            result = subprocess.run(
-                cmd,
-                cwd=tmp,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                check=False,
-            )
-            require(
-                result.returncode == 0,
-                f"{cmd[0]} {cmd[1]} failed. Check GitHub access, disk space and Rust 1.91+. See docs/runtime.md.",
-            )
-            return result.stdout.strip()
-
-        run("git", "init", "-q")
-        run("git", "fetch", "--depth=1", "https://github.com/rlouf/ansi.git", REVISION)
-        run("git", "checkout", "--detach", "FETCH_HEAD")
-        require(
-            run("git", "rev-parse", "HEAD") == REVISION.encode(),
-            "Unexpected ansi revision.",
-        )
-        command = [
-            "cargo",
-            "build",
-            "--locked",
-            "--release",
-            "--bin",
+    for name, source in install:
+        host.command(
             "ansi",
-            "--bin",
-            "ansi-runtime",
-        ]
-        started = time.monotonic()
-        with subprocess.Popen(
-            command,
-            cwd=tmp,
+            "plugins",
+            "install",
+            source,
+            "--no-connect",
+            cwd=target.checkout / "live",
             env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ) as build:
-            try:
-                while True:
-                    try:
-                        result = build.wait(timeout=30)
-                        break
-                    except subprocess.TimeoutExpired:
-                        elapsed = int(time.monotonic() - started)
-                        progress(
-                            f"Building the GitHub runtime… {elapsed // 60}:{elapsed % 60:02} elapsed"
-                        )
-            except BaseException:
-                build.terminate()
-                raise
-        require(
-            result == 0,
-            "Cargo build failed. Check Rust 1.91+, disk space and the build steps in docs/runtime.md.",
+            raw=True,
+            error=f"Could not install {name} in the private profile.",
         )
-        for name in ("ansi", "ansi-runtime"):
-            shutil.copy(Path(tmp) / "target/release" / name, root / "bin" / name)
+    info = host.command(
+        "ansi",
+        "plugins",
+        "show",
+        PLUGIN,
+        "--json",
+        cwd=target.checkout / "live",
+        env=env,
+        error="Could not verify the GitHub plugin.",
+    )
+    require(
+        all(
+            info.get("hooks", {}).get(h) == ["ansi-coworker-github-policy"]
+            for h in ("before-call", "after-call")
+        ),
+        "GitHub requires both MCP policy hooks. See docs/runtime.md.",
+    )
 
 
 def prepare(target, *, coding=False):
     """Publish a complete host only after checking both hooks without credentials."""
+    # Reuse the checksum-pinned host and guest installed by guided setup.
+    if not bootstrap.path("ansi").is_file():
+        target.progress(f"Downloading and verifying ansi {bootstrap.ANSI_VERSION}…")
+    release = bootstrap.install("ansi").parent
     dest = home(target, coding)
     if dest.exists():
+        require(
+            dest.resolve() == dest and dest.is_dir(), "Check the private GitHub host."
+        )
+        _plugins(target, dest, release)
         return
     with tempfile.TemporaryDirectory(dir=target.data) as tmp:
         root = Path(tmp) / "host"
         root.mkdir()
+        target.progress("Downloading and verifying GitHub MCP Server…")
         bootstrap.unpack(SERVER, root / "bin")
-        build(root, progress=target.progress)
-        env = {
-            "HOME": str(root),
-            "PATH": str(root / "bin") + os.pathsep + os.environ["PATH"],
-        }
-        for name, source in manifests(target, coding).items():
-            host.command(
-                "ansi",
-                "plugins",
-                "install",
-                source,
-                "--no-connect",
-                cwd=target.checkout / "live",
-                env=env,
-                raw=True,
-                error=f"Could not install {name} in the private profile.",
-            )
-        info = host.command(
-            "ansi",
-            "plugins",
-            "show",
-            PLUGIN,
-            "--json",
-            cwd=target.checkout / "live",
-            env=env,
-            error="Could not verify the GitHub plugin.",
-        )
-        require(
-            all(
-                info.get("hooks", {}).get(h) == ["ansi-coworker-github-policy"]
-                for h in ("before-call", "after-call")
-            ),
-            "GitHub requires both MCP policy hooks. See docs/runtime.md.",
-        )
+        _plugins(target, root, release, install=manifests(target, coding).items())
         (root / ".ansi/models.toml").symlink_to(target.profile)
         if coding:
             coding_workspace(target, root)
@@ -205,16 +124,19 @@ def runtime(target, env, connection):
             and manifest.read_bytes() == (source / "plugin.yaml").read_bytes(),
             f"Check the {name} manifest before using GitHub.",
         )
-    for name in ("ansi", "ansi-runtime", SERVER):
-        binary = root / "bin" / name
+    release = bootstrap.path("ansi").parent
+    for binary in (
+        release / "ansi",
+        release / "ansi-runtime",
+        release / "ansi-shell-guest",
+        root / "bin" / SERVER,
+    ):
         require(
             binary.resolve() == binary
             and binary.is_file()
             and os.access(binary, os.X_OK),
             message,
         )
-    guest = shutil.which("ansi-shell-guest", path=env["PATH"])
-    require(guest, "Install the paired ansi-shell-guest binary.")
     if connection.app:
         env.update(connection.app.values())
         env[OWNER] = connection.reviewer or "0"
@@ -224,8 +146,10 @@ def runtime(target, env, connection):
         env,
         HOME=str(root),
         CODEX_HOME=str(target.home / ".codex"),
-        PATH=str(root / "bin") + os.pathsep + env["PATH"],
-        MINIMAL_VM_EXECUTOR=guest,
+        # Older GitHub profiles also contain private builds of ansi. Always
+        # select the paired release first, leaving those files untouched.
+        PATH=os.pathsep.join((str(release), str(root / "bin"), env["PATH"])),
+        MINIMAL_VM_EXECUTOR=str(release / "ansi-shell-guest"),
         ANSI_LINEAR_GITHUB_REPO=connection.repo,
         ANSI_LINEAR_WORKSPACE=str(workspace),
         ANSI_SHELL_WORKSPACE_ROOT=str(workspace.parent),

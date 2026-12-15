@@ -26,7 +26,7 @@ make test-offline
 See the [test profiles](verification.md#run-the-regression-suite) to check
 the released ansi listener, the guest skill or the optional draft PR publisher.
 For the full suite including both read plugins, first
-[build ansi with MCP call hooks](runtime.md#build-ansi-with-mcp-call-hooks).
+[verify the MCP call hooks](runtime.md#verify-mcp-call-hooks).
 
 ```sh
 make test-live
@@ -49,11 +49,10 @@ It covers the trusted plugin, HTTPS, reboot test, offline backup and recovery.
 The foreground commands below are for an interactive test.
 
 For live use, choose a dedicated account with a KVM-capable host, persistent
-local storage and a configured [default ansi model](https://github.com/rlouf/ansi/blob/v0.10.0/docs/models-and-environment.md).
+local storage and a configured [default ansi model](https://github.com/rlouf/ansi/blob/v0.11.0/docs/models-and-environment.md).
 Use a model approved to see the issue text and thread context. Only invite
 people who may share context with other readers of the same issue.
-For ansi v0.10.0 on Linux, use the [tested guest boot setup](runtime.md#linux-guest-boot-on-ansi-v0100)
-to avoid a virtio console error before the agent can run its first command.
+On Linux, use the [matching boot bundle](runtime.md#linux-guest-boot).
 
 Run these commands from the repository root in each terminal. Keep the
 same state directory paired with the same ansi journal across restarts.
@@ -131,7 +130,7 @@ agent uses shared credentials and cannot verify each reader's membership.
 
 ## Connect Linear reads
 
-Use [the pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks) and
+Use [the pinned ansi release](runtime.md#verify-mcp-call-hooks) and
 the [linear-reads plugin](../plugins/linear-reads/plugin.yaml) in this
 checkout. It connects directly to `https://mcp.linear.app/mcp` with the
 `read` OAuth scope. The receiver keeps its own app credentials for
@@ -192,7 +191,7 @@ For an existing wizard installation, run
 App** to clone, edit and open drafts across installed repositories.
 The following instructions cover manual read-only installations.
 
-Start with [the pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
+Start with [the pinned ansi release](runtime.md#verify-mcp-call-hooks).
 Install the official [GitHub MCP Server v2.3.0](https://github.com/github/github-mcp-server/releases/tag/v2.3.0)
 as `github-mcp-server` on the runtime host's `PATH`. Verify the downloaded
 binary against its published checksum. Test the mounted tools against a
@@ -235,7 +234,7 @@ the runtime and, if PR wakeups are enabled, the receiver with the new
 environment.** The server can stay connected across calls.
 
 The [host policy](../src/ansi_coworker/bridge/github_policy.py) uses
-[ansi's call hooks](https://github.com/rlouf/ansi/blob/487cfbd4ca74082a6027f1b5146d9a99099ce718/docs/plugins.md#mcp-call-hooks).
+[ansi's call hooks](https://github.com/rlouf/ansi/blob/v0.11.0/docs/plugins.md#mcp-call-hooks).
 It requires the configured token, the exact repository and an active root
 liaison session. It passes the request ID privately between checks.
 Stop, revocation or a new turn on the same issue discards a late result.
@@ -360,7 +359,7 @@ the watches. Repeat the watch command after re-enabling.
 1. In Linear's workspace API settings, create an [OAuth app](https://linear.app/developers/agents)
    and name it **ansi** or choose a name of your own. For the app icon use
    [ansi.png](../assets/ansi.png), a 512 × 512 export of the
-   [ansi symbol](https://github.com/rlouf/ansi/blob/v0.10.0/docs/logo/ansi-symbol-white.svg)
+   [ansi symbol](https://github.com/rlouf/ansi/blob/v0.11.0/docs/logo/ansi-symbol-white.svg)
    on a dark background.
 2. Set the exact redirect URI to `https://ansi.example.org/oauth/callback`
    and the webhook URL to `https://ansi.example.org/webhooks/linear`, replacing

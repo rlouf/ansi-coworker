@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from . import (
+    bootstrap,
     directory,
     funnel,
     github_connection,
@@ -169,11 +170,15 @@ def inspect(target, *, model=True) -> Inspection:
             checks.append(Check(name, False, "Check the private installation files."))
         return fallback
 
+    gh = read("GitHub settings", lambda: github_connection.load(target))
+    # Existing GitHub installations need the verified bundle even if a
+    # matching system CLI is already on PATH.
+    ansi_ready = capabilities[HostCheck.ANSI] and (
+        not gh or bootstrap.path("ansi").is_file()
+    )
     tools = read(
         "Host tools",
-        lambda: tuple(
-            provision.available_tools(ansi_ready=capabilities[HostCheck.ANSI])
-        ),
+        lambda: tuple(provision.available_tools(ansi_ready=ansi_ready)),
         (),
     )
     model_files = read("Model files", lambda: ModelFiles.read(target))
@@ -189,7 +194,6 @@ def inspect(target, *, model=True) -> Inspection:
         return config
 
     config = read("Linear settings", linear) if original else None
-    gh = read("GitHub settings", lambda: github_connection.load(target))
     if config:
         read(
             "Receiver settings",
@@ -383,7 +387,7 @@ def plan(current: Inspection, action: Request) -> Plan:
         github_connection.check_receiver(current.values)
         connection = action.connection
         github_connection.receiver_env(current.values, connection)
-        build = (
+        new_profile = (
             connection
             and github_host.home(current.target, bool(connection.app))
             not in current.installed_hosts
@@ -391,7 +395,10 @@ def plan(current: Inspection, action: Request) -> Plan:
         receiver = any(c and (c.signing or c.app) for c in (current.github, connection))
         roles = tuple(r for r in current.running if receiver or r == "runtime")
         return Plan(
-            current, action, create=("GitHub host",) if build else (), restart=roles
+            current,
+            action,
+            create=("GitHub host",) if new_profile else (),
+            restart=roles,
         )
     if action in (Action.RECEIVER, Action.RELOAD, Action.RUNTIME):
         require(
@@ -517,7 +524,7 @@ def _apply_github(change, services):
     connection = change.action.connection
     if connection:
         github_connection.prepare(target, connection)
-    # A private build may take minutes. Recheck the approved settings afterwards.
+    # Recheck the approved settings after downloading and verifying the plugins.
     _preflight(change, services, prepared=True)
     services.replace(
         target.github,

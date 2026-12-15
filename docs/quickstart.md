@@ -13,7 +13,7 @@ to a disposable Linear team. Neither path publishes to GitHub.
 Start at the root of a fresh [ansi-coworker checkout](../README.md#try-it-offline).
 Use a regular user on x86-64 Linux, Python 3.11+, Git, Make,
 [uv](https://docs.astral.sh/uv/getting-started/installation/) and the
-[ansi v0.10.0 release](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
+[ansi v0.11.0 release](https://github.com/rlouf/ansi/releases/tag/v0.11.0).
 The patch checks need Debian-style libraries, `/usr/bin/python3`,
 util-linux and Bubblewrap with `--disable-userns` and working unprivileged
 user namespaces. The [sandbox](../examples/packing/src/coworker_packing/worker.py) refuses
@@ -29,14 +29,14 @@ Install the matching CLI, runtime and guest together. Use a fresh directory.
 Stop if the SHA-256 check fails.
 
 ```sh
-bin="$HOME/.local/opt/ansi-0.10.0/bin"
+bin="$HOME/.local/opt/ansi-0.11.0/bin"
 mkdir -p "$(dirname "$bin")"
 python3 -I src/ansi_coworker/bootstrap.py ansi "$bin"
 export PATH="$bin:$PATH"
 ansi --version
 ```
 
-The [installer](../src/ansi_coworker/bootstrap.py) checks SHA-256 before extraction. Expect `ansi 0.10.0`. Fetch the locked dependencies,
+The [installer](../src/ansi_coworker/bootstrap.py) checks SHA-256 before extraction. Expect `ansi 0.11.0`. Fetch the locked dependencies,
 including the [pinned Python SDK](../pyproject.toml), then run the test.
 
 ```sh
@@ -78,7 +78,7 @@ Only paths are shared between the shells.
 
 ```sh
 umask 077
-export PATH="$PWD/.venv/bin:$HOME/.local/opt/ansi-0.10.0/bin:$PATH"
+export PATH="$PWD/.venv/bin:$HOME/.local/opt/ansi-0.11.0/bin:$PATH"
 export ANSI_LINEAR_STATE_DIR="$HOME/.local/state/ansi-coworker"
 export ANSI_LINEAR_WORKSPACE="$HOME/.local/share/ansi-coworker/work/live"
 ```
@@ -162,13 +162,13 @@ is broad. The host checks authority again for each operation. Expect
 `Installed. You can close this tab.` A new link invalidates the old one.
 
 **B · Runtime.** Install a fresh [model profile](../config/models.toml.example)
-and prepare the [verified Linux boot files](runtime.md#linux-guest-boot-on-ansi-v0100)
+and prepare the [verified Linux boot files](runtime.md#linux-guest-boot)
 once. Adapt the model ID to one available to your account.
 
 ```sh
 mkdir -p "$HOME/.ansi"
 test -e "$HOME/.ansi/models.toml" || install -m 600 config/models.toml.example "$HOME/.ansi/models.toml"
-python3 -I src/ansi_coworker/bootstrap.py boot "$HOME/.local/share/ansi-coworker/boot-v0.10.0"
+python3 -I src/ansi_coworker/bootstrap.py boot "$HOME/.local/share/ansi-coworker/boot-v0.11.0"
 ```
 
 Have your secret manager supply `ANTHROPIC_API_KEY` **only to B** for
@@ -177,8 +177,8 @@ The probe makes a small billable request. Run the following in B.
 Check for a ready model and the installed listener before proceeding.
 
 ```sh
-export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-coworker/boot-v0.10.0/vmlinuz"
-export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-coworker/boot-v0.10.0/initramfs.cpio.gz"
+export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-coworker/boot-v0.11.0/vmlinuz"
+export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-coworker/boot-v0.11.0/initramfs.cpio.gz"
 cd "$ANSI_LINEAR_WORKSPACE"
 export ANSI_SHELL_WORKSPACE_ROOT="$(dirname "$PWD")"
 ansi doctor &&

@@ -72,7 +72,7 @@ sub-issues remain suggestions.
 
 In the dedicated runtime user's `~/.ansi/models.toml`, adapt the
 [example](../config/models.toml.example) using the pinned
-[model configuration reference](https://github.com/rlouf/ansi/blob/v0.10.0/docs/models-and-environment.md).
+[model configuration reference](https://github.com/rlouf/ansi/blob/v0.11.0/docs/models-and-environment.md).
 Keep one default. Set `model` to an available model ID, select its API
 and point `api_key_env` at a runtime-only environment variable. Keep the
 profile name `liaison` or update the doctor command to match.
@@ -90,7 +90,7 @@ Pick the smallest permission set that covers the job.
 | Goal | Change |
 | --- | --- |
 | Answer about another local project | Replace the **reference copy** with a reviewed, credential-free snapshot. Update [the liaison](../live/agents/liaison.md) and [answer skill](../live/skills/answer/SKILL.md) to point at it. Keep `reference/` read-only in [ansi.toml](../live/ansi.toml). The sample preparation command restores the packing-list files, so change it too for a permanent fork. |
-| Read from GitHub or Linear | Use the [pinned build with MCP hooks](runtime.md#build-ansi-with-mcp-call-hooks) and install only the needed [read plugins](linear.md#choose-data-sources). For GitHub restrict the token and `ANSI_LINEAR_GITHUB_REPO` to the same `owner/repository`. For Linear use a reader with limited visibility. The default systemd preflight admits only the listener. Review that trust boundary before changing it. |
+| Read from GitHub or Linear | Use the [release with MCP hooks](runtime.md#verify-mcp-call-hooks) and install only the needed [read plugins](linear.md#choose-data-sources). For GitHub restrict the token and `ANSI_LINEAR_GITHUB_REPO` to the same `owner/repository`. For Linear use a reader with limited visibility. The default systemd preflight admits only the listener. Review that trust boundary before changing it. |
 | Wake on PR feedback | [Configure the signed webhook](linear.md#configure-the-optional-webhook) and link a PR in an active thread with `watch PR #42`. Only the connected GitHub user's new comments, inline comments and submitted reviews on linked PRs wake the agent. Replies go back to that Linear thread. |
 | Deliver a packing-list patch from a different checkout | Set `--sample-repo` to a trusted local Git checkout and `--sample-base` to a reviewed commit. Preserve the three [original files](../examples/packing-list) and layout. The worker reads committed bytes and returns a private patch. |
 | Publish to GitHub | Follow the [draft PR setup](draft-pr.md) for a disposable repository, a separate publishing credential and signed check events. New drafts are watched automatically when owner feedback is enabled. |

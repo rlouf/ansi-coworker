@@ -3,6 +3,7 @@
 import io
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,11 +17,15 @@ from aiohttp.test_utils import TestServer
 from test_setup import ANSWERS, ROOT, SECRET, SIGNING, TEAM
 
 from ansi_coworker import (
+    bootstrap,
+    control,
     github_app,
     github_connection,
     github_host,
     managed,
+    manifest,
     operations,
+    provision,
     routing,
     settings,
     ui,
@@ -76,33 +81,70 @@ class GitHubSetup(unittest.TestCase):
             self.assertNotIn(secret, self.output.getvalue())
         self.assertNotIn(github_connection.TOKEN, os.environ)
 
-    def test_build_uses_pinned_source_and_proxy_without_receiver_credentials(self):
-        root = self.target.data / "host"
-        (root / "bin").mkdir(parents=True)
-        proxy = "https://proxy.example.org"
+    def test_profiles_share_verified_release_and_check_both_hooks_without_credentials(
+        self,
+    ):
+        target = self.target
+        release = bootstrap.path("ansi").parent
+        release.mkdir(parents=True)
+        for name in ("ansi", "ansi-runtime", "ansi-shell-guest"):
+            (release / name).touch(mode=0o700)
+        policy = ["ansi-coworker-github-policy"]
+        hooks = {"before-call": policy, "after-call": policy}
+
+        def install_server(name, dest):
+            self.assertEqual(name, "github-mcp-server")
+            dest.mkdir()
+            (dest / name).touch(mode=0o700)
+
+        def plugins(*args, env, **kwargs):
+            (Path(env["HOME"]) / ".ansi").mkdir(exist_ok=True)
+            return {"hooks": hooks}
+
         with (
             patch.dict(
                 os.environ,
-                HTTPS_PROXY=proxy,
                 GITHUB_PERSONAL_ACCESS_TOKEN=TOKEN,
                 LINEAR_CLIENT_SECRET=SECRET,
             ),
-            patch("shutil.which", return_value="/bin/tool"),
-            patch("subprocess.run") as git,
-            patch("subprocess.Popen") as cargo,
-            patch("shutil.copy"),
+            patch.object(bootstrap, "unpack", side_effect=install_server) as unpack,
+            patch.object(github_host.host, "command", side_effect=plugins) as command,
+            patch("subprocess.Popen", side_effect=AssertionError),
         ):
-            git.return_value.returncode = 0
-            git.return_value.stdout = github_host.REVISION.encode()
-            cargo.return_value.__enter__.return_value.wait.return_value = 0
-            github_host.build(root)
-        self.assertIn(github_host.REVISION, git.call_args_list[1].args[0])
-        self.assertIn("--locked", cargo.call_args.args[0])
-        for call in (*git.call_args_list, cargo.call_args):
-            env = call.kwargs["env"]
-            self.assertEqual(env["HTTPS_PROXY"], proxy)
-            self.assertNotIn(TOKEN, env.values())
-            self.assertNotIn(SECRET, env.values())
+            for coding in (True, False):
+                github_host.prepare(target, coding=coding)
+                github_host.prepare(target, coding=coding)
+                self.assertFalse(
+                    (github_host.home(target, coding) / "bin/ansi").exists()
+                )
+            self.assertEqual(unpack.call_count, 2)
+            self.assertEqual(
+                sum(call.args[2] == "show" for call in command.call_args_list), 4
+            )
+            for call in command.call_args_list:
+                self.assertEqual(call.args[0:2], ("ansi", "plugins"))
+                env = call.kwargs["env"]
+                self.assertEqual(
+                    shutil.which("ansi", path=env["PATH"]), str(release / "ansi")
+                )
+                self.assertEqual(set(env), {"PATH", "HOME"})
+
+    def test_missing_hook_does_not_publish_github_profile(self):
+        target = self.target
+        with (
+            patch.object(bootstrap, "install", return_value=bootstrap.path("ansi")),
+            patch.object(bootstrap, "unpack"),
+            patch.object(
+                github_host.host,
+                "command",
+                return_value={
+                    "hooks": {"before-call": ["ansi-coworker-github-policy"]}
+                },
+            ),
+            self.assertRaisesRegex(ValueError, "both MCP policy hooks"),
+        ):
+            github_host.prepare(target)
+        self.assertFalse(github_host.home(target).exists())
 
     def test_app_wizard_selects_an_installation_and_keeps_signing_separate(self):
         key = self.target.home / "coworker.pem"
@@ -199,8 +241,57 @@ class GitHubSetup(unittest.TestCase):
         self.assertNotIn("generate a private key", self.output.getvalue())
         self.assertIn("/webhooks/github", self.output.getvalue())
 
+    def test_upgrade_before_resuming_registration_keeps_linear_and_old_boot(self):
+        target = self.target
+        receiver = target.receiver.read_bytes()
+        pending = manifest.pending(target)
+        pending.write_text("pending")
+        previous = target.data / "boot-v0.10.0"
+        previous.mkdir()
+        (previous / "vmlinuz").write_text("previous")
+        shutil.copytree(ROOT / "live", target.workspace, dirs_exist_ok=True)
+        shutil.copytree(target.source, target.plugin)
+
+        def unpack(tool, dest):
+            names = {
+                "ansi": ("ansi", "ansi-runtime", "ansi-shell-guest"),
+                "boot": ("vmlinuz", "initramfs.cpio.gz"),
+            }
+            dest.mkdir()
+            for name in names[tool]:
+                (dest / name).touch(mode=0o700)
+            return dest
+
+        def command(*args, **kwargs):
+            if args == ("ansi", "--version"):
+                if bootstrap.path("ansi").exists():
+                    return f"ansi {bootstrap.ANSI_VERSION}".encode()
+                return b"ansi 0.10.0"
+            self.assertEqual(args, ("ansi", "doctor", "--json"))
+
+        with (
+            patch.object(
+                provision, "available_tools", return_value=(operations.Tool.ANSI,)
+            ),
+            patch.object(bootstrap, "unpack", side_effect=unpack) as downloads,
+            patch("ansi_coworker.host.command", side_effect=command),
+            patch.object(ui, "confirm", side_effect=[True, True]),
+            patch.object(setup, "setup") as resume,
+        ):
+            control.connect_github(target)
+            resume.assert_called_once_with(target)
+            self.assertEqual(
+                [c.args[0] for c in downloads.call_args_list], ["ansi", "boot"]
+            )
+        self.assertTrue((target.boot / "initramfs.cpio.gz").is_file())
+        self.assertEqual((previous / "vmlinuz").read_text(), "previous")
+        self.assertEqual(pending.read_text(), "pending")
+        self.assertEqual(target.receiver.read_bytes(), receiver)
+        self.assertTrue(operations.inspect(target, model=False).authorized)
+
     def test_existing_installation_can_connect_rotate_and_disconnect(self):
         receiver = self.target.receiver.read_bytes()
+        self.target.boot.mkdir()
         with (
             patch.object(sys, "argv", ["ansi-coworker", "setup", "--github"]),
             patch.object(sys.stdin, "isatty", return_value=True),
@@ -314,7 +405,7 @@ class GitHubSetup(unittest.TestCase):
 
     def test_runtime_keeps_secrets_out_of_workspace_and_checks_manifest(self):
         target = self.target
-        root = github_host.home(target)
+        root = target.data / "github-host-487cfbd4ca74"
         for name in (github_host.PLUGIN, github_host.LISTENER):
             plugin = root / ".ansi/plugins" / name
             plugin.mkdir(parents=True)
@@ -325,8 +416,24 @@ class GitHubSetup(unittest.TestCase):
         for name in ("ansi", "ansi-runtime", github_host.SERVER, "ansi-shell-guest"):
             tool = root / "bin" / name
             tool.touch(mode=0o700)
+        release = bootstrap.path("ansi").parent
+        release.mkdir(parents=True)
+        for name in ("ansi", "ansi-runtime", "ansi-shell-guest"):
+            (release / name).touch(mode=0o700)
         with patch.dict(os.environ, PATH=str(root / "bin")):
             env = self.connection.runtime(target)
+            self.assertEqual(env["HOME"], str(root))
+            for name in ("ansi", "ansi-runtime", "ansi-shell-guest"):
+                self.assertEqual(
+                    shutil.which(name, path=env["PATH"]), str(release / name)
+                )
+            self.assertEqual(
+                env["MINIMAL_VM_EXECUTOR"], str(release / "ansi-shell-guest")
+            )
+            self.assertEqual(
+                shutil.which(github_host.SERVER, path=env["PATH"]),
+                str(root / "bin" / github_host.SERVER),
+            )
             self.assertNotIn(github_connection.TOKEN, target.runtime_env())
             self.assertNotIn(HOOK, env.values())
             self.assertNotIn(SECRET, env.values())

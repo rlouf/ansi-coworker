@@ -1,6 +1,5 @@
 """Pinned tools and boot files for setup, deployment and CI. Runs before uv exists."""
 
-import gzip
 import hashlib
 import io
 import os
@@ -10,11 +9,11 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-ANSI_VERSION = "0.10.0"
+ANSI_VERSION = "0.11.0"
 RELEASE = f"rlouf/ansi/releases/download/v{ANSI_VERSION}"
 DIGESTS = {
-    "x86_64": "e519b3746c3b1979e923bd5c92583036faec0f9c854b5f27704f31776a99a8ed",
-    "aarch64": "07a4ced5d7adbb1117901168824b1ba6374a9aa5b4e1013f6936fe166ae5d01d",
+    "x86_64": "6b2fa727e47aade719cbf2639540f20dc0a990ee57f1cbc12fa1709a2f0971a4",
+    "aarch64": "dd4396d0ba91754ac5b18ca8afb93a61d1428337ab6b19871d5b255172356aa0",
 }
 LINUX = {
     "github-mcp-server": (
@@ -29,7 +28,7 @@ LINUX = {
     ),
     "ansi": (
         f"{RELEASE}/ansi-{ANSI_VERSION}-x86_64-unknown-linux-gnu.tar.gz",
-        "940bf6e87b2d0f093b8af3229ad7fc82e9bbcc24dc305dc88dbbc19864d1d2c2",
+        "8c211540872d9102d11ccc4a8e4905da248c5403304deb4ccd2db1ab4ff686aa",
         ("ansi", "ansi-runtime", "ansi-shell-guest"),
     ),
     "cloudflared": (
@@ -51,7 +50,7 @@ MACOS = {
     ),
     "ansi": (
         f"{RELEASE}/ansi-{ANSI_VERSION}-aarch64-apple-darwin.tar.gz",
-        "9d7790e374fc34c2acb3a4f4998f1250620c608a7be5c07cc75776a890f5f1a0",
+        "dd926c6906690fe2ecf3564efb3249f070e602ae7731a37ff966f968ff4b9cdf",
         ("ansi", "ansi-runtime", "ansi-shell-guest"),
     ),
     "cloudflared": (
@@ -76,18 +75,6 @@ def tools():
     raise ValueError(
         "Use Apple Silicon macOS or x86-64 Linux, or run make demo offline."
     )
-
-
-def single_open(initrd):
-    # The Linux virtio console only permits one opener. Share the
-    # read/write descriptor between the guest's stdin and stdout.
-    old = b"--guest-stdio < /dev/virtio-ports/ansi-executor > /dev/virtio-ports/ansi-executor"
-    new = b"--guest-stdio 0<> /dev/virtio-ports/ansi-executor 1>&0"
-    cpio = gzip.decompress(initrd)
-    if not cpio.startswith(b"070701") or cpio.count(old) != 1:
-        raise ValueError("Unexpected ansi v0.10.0 initramfs")
-    # Keep the newc file length, offsets, modes and ownership intact.
-    return gzip.compress(cpio.replace(old, new.ljust(len(old))), mtime=0)
 
 
 def unpack(tool, destination):
@@ -116,8 +103,6 @@ def unpack(tool, destination):
                 with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
                     for member in members:
                         contents = archive.extractfile(member).read()
-                        if member == "initramfs.cpio.gz" and sys.platform == "linux":
-                            contents = single_open(contents)
                         target = stage / Path(member).name
                         target.write_bytes(contents)
                         target.chmod(0o600 if tool == "boot" else 0o700)

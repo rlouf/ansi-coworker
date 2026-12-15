@@ -10,6 +10,8 @@ from test_clarification import BRIEF, DECISION, Clarifications
 from test_repositories import run_git_review
 from test_runtime import TURN, WORKSPACE, RuntimeExample
 
+from ansi_coworker.bootstrap import ANSI_VERSION
+
 
 class GuestTools:
     brief = BRIEF
@@ -129,7 +131,7 @@ class Guest(GuestTools, Clarifications):
         data = home / ".local/share/ansi-coworker"
         self.env["ANSI_LINEAR_WORKSPACE"] = str(data / "work/live")
         self.env["ANSI_SHELL_WORKSPACE_ROOT"] = str(data / "work")
-        boot = data / "boot-v0.10.0"
+        boot = data / f"boot-v{ANSI_VERSION}"
         self.env["MINIMAL_VM_KERNEL"] = str(boot / "vmlinuz")
         self.env["MINIMAL_VM_INITRD"] = str(boot / "initramfs.cpio.gz")
         del self.env["ANSI_SHELL_CONTROLLER"]
@@ -137,11 +139,8 @@ class Guest(GuestTools, Clarifications):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        measurements["linux_boot"] = (
-            "v0.10.0 on vfkit"
-            if sys.platform == "darwin"
-            else "v0.10.0 with single-open virtio console"
-        )
+        backend = "vfkit" if sys.platform == "darwin" else "QEMU"
+        measurements["linux_boot"] = f"v{ANSI_VERSION} on {backend}"
         self.filter_override = None  # The guest must stage the wait, never the SDK.
 
     async def test_restart_releases_worker_and_later_followup_still_routes(self):

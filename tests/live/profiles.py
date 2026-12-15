@@ -20,6 +20,8 @@ RESTART = "test_restart_releases_worker_and_later_followup_still_routes"
 RUNTIME = [
     "test_runtime.RuntimeTest",
     "test_repositories.GitMounted",
+    "test_github.GitHubTest",
+    "test_linear_reads.LinearReadTest",
     "test_github_feedback.FeedbackRuntimeTest",
     "test_clarification.Clarifications",
     "test_workflow.WorkflowTests",

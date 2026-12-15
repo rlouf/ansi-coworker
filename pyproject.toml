@@ -15,10 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Use the same revision as the host with MCP call hooks in docs/runtime.md.
-runtime = [
-  "ansi-runtime @ git+https://github.com/rlouf/ansi.git@487cfbd4ca74082a6027f1b5146d9a99099ce718#subdirectory=sdk/python",
-]
+runtime = ["ansi-runtime==0.1.1"]
 live = [
   "aiohttp>=3.12,<4",
   "jsonschema>=4.23,<5",

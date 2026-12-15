@@ -4,7 +4,7 @@ set -eu
 umask 077
 cd "$(dirname "$0")"
 if ! command -v ansi >/dev/null; then
-    export PATH="$HOME/.local/opt/ansi-0.10.0/bin:$PATH"
+    export PATH="$HOME/.local/opt/ansi-0.11.0/bin:$PATH"
 fi
 if ! command -v uv >/dev/null; then
     command -v python3 >/dev/null || { echo "Install Python 3 or uv to begin." >&2; exit 1; }

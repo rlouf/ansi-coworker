@@ -54,9 +54,8 @@ def run(
     if guided_setup and github:
         ui.banner("GitHub")
         installation.paths()
-        installation.binaries()
         with settings.locked(installation):
-            github_setup.setup(installation)
+            connect_github(installation)
         return
     edit_settings = interactive and command == "configure" and not only
     if (
@@ -182,6 +181,24 @@ def feedback(current):
     ui.report([result])
 
 
+def connect_github(target):
+    # A previous release has its own boot bundle. Upgrade in place before
+    # asking for GitHub credentials or resuming a saved App registration.
+    upgrading = target.receiver.exists() and not target.boot.exists()
+    if upgrading:
+        prerequisites.prepare_tools(target)
+    target.binaries()
+    if upgrading:
+        current = operations.inspect(target, model=False)
+        if current.config and current.authorized:
+            change = operations.plan(current, operations.Linear("setup", {}))
+            wizard.review(change)
+            if not ui.confirm(f"Prepare the host for ansi {bootstrap.ANSI_VERSION}?"):
+                return
+            operations.apply(change, approved=True)
+    github_setup.setup(target)
+
+
 def perform(current, action):
     target = current.target
     services = managed.Services(target)
@@ -192,7 +209,7 @@ def perform(current, action):
     elif action == "feedback":
         feedback(current)
     elif action == "github":
-        github_setup.setup(target)
+        connect_github(target)
     elif action == "people":
         wizard.permissions(current)
     elif action == "settings":

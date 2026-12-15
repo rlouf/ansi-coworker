@@ -106,7 +106,7 @@ flowchart LR
 ```
 
 The receiver saves each request before acknowledging it. It can accept
-work while [ansi](https://github.com/rlouf/ansi/releases/tag/v0.10.0)
+work while [ansi](https://github.com/rlouf/ansi/releases/tag/v0.11.0)
 is down. The listener drains pending work when the runtime returns.
 A parked question uses no worker slot. Neither process polls Linear for
 issues. Only the receiver writes to Linear.
@@ -116,7 +116,7 @@ issues. Only the receiver writes to Linear.
 | Path | What you need | What runs and what it costs |
 | --- | --- | --- |
 | [Replay the conversation](#try-it-offline) | Git, Make, Python 3.11+ | Scripted events and replies. No accounts, network after cloning or API fees. |
-| [Run real ansi locally](#verify-a-change-locally) | Linux, uv, ansi v0.10.0, Git and Bubblewrap | A real restart, tests and a reviewable diff with a scripted model and local APIs. No keys or provider charges. |
+| [Run real ansi locally](#verify-a-change-locally) | Linux, uv, ansi v0.11.0, Git and Bubblewrap | A real restart, tests and a reviewable diff with a scripted model and local APIs. No keys or provider charges. |
 | [Connect a Linear test team](#interactive-setup) | Linear admin access, a model and an awake Apple Silicon Mac or Linux host | Real replies on either platform. Optional private patches on Linux. No GitHub integration required. |
 | [Publish a draft PR](docs/draft-pr.md) | The connected installation, a disposable GitHub repository, publishing credential and signed check webhook | Creates branches and draft PRs. GitHub Actions minutes and storage may cost extra. Merging stays with you. |
 

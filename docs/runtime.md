@@ -1,32 +1,24 @@
 # Run the sample with ansi
 
 Use [uv](https://docs.astral.sh/uv/) and run commands from the repository
-root. The offline exercise and routing checks work with
-[ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0).
-The first SDK install needs network access to the public dependencies.
-See the [regression suite](verification.md#run-the-regression-suite) for
-the offline, release, VM and draft PR checks. These work without MCP hooks.
+root. The [quickstart](quickstart.md#install-the-local-tools) installs the
+CLI, runtime and guest from [ansi v0.11.0](https://github.com/rlouf/ansi/releases/tag/v0.11.0).
+The [Python SDK](../pyproject.toml) comes from PyPI as `ansi-runtime==0.1.1`.
+The first install needs network access. See the [regression suite](verification.md#run-the-regression-suite)
+for offline, release, VM and draft PR checks.
 
-## Build ansi with MCP call hooks
+## Verify MCP call hooks
 
-Linear and GitHub reads, `make test-live` and `make test-github` use the host checks
-in [ansi PR #62](https://github.com/rlouf/ansi/pull/62). Build the same
-revision as the [Python SDK](../pyproject.toml) with Rust 1.91+.
-These commands put both `ansi` and `ansi-runtime` on your current shell's
-`PATH` and leave any system installation intact.
+The release includes [before-call and after-call hooks](https://github.com/rlouf/ansi/blob/v0.11.0/docs/plugins.md#mcp-call-hooks)
+for GitHub and Linear reads. Guided setup checks the GitHub policy hooks
+automatically. To check both read plugins manually after the quickstart,
+run this from the checkout.
 
 ```sh
-ansi_src="$HOME/.local/src/ansi-coworker-host"
-git clone https://github.com/rlouf/ansi.git "$ansi_src"
-git -C "$ansi_src" checkout --detach 487cfbd4ca74082a6027f1b5146d9a99099ce718
-(cd "$ansi_src" && cargo build --locked --release --bins)
-export PATH="$ansi_src/target/release:$PATH"
+export PATH="$HOME/.local/opt/ansi-0.11.0/bin:$PATH"
 make check-hooks
 ```
 
-In each new runtime or test terminal, repeat the `PATH` export with the same
-source directory. Keep the checkout for [Linux guest setup](https://github.com/rlouf/ansi/blob/487cfbd4ca74082a6027f1b5146d9a99099ce718/crates/shell/LINUX.md).
-The development build and the published release both report `ansi 0.10.0`.
 `make check-hooks` installs and inspects both read manifests in a temporary
 profile without connecting to either service or changing your plugins.
 
@@ -56,24 +48,19 @@ event ID and that the two sessions contain three turns and one turn.
 It shuts the runtime down and discards its temporary journal. This checks
 routing only. The model and VM steps below are separate.
 
-## Linux guest boot on ansi v0.10.0
+## Linux guest boot
 
-The [v0.10.0 Linux boot script](https://github.com/rlouf/ansi/blob/v0.10.0/scripts/build_microvm_boot.sh#L469)
-opens the same virtio console twice. The second open can fail with
-`Resource busy` before the shell starts. The host can report only a
-closed channel. `make test-vm` uses a private copy of that release's boot
-bundle with one change. The guest opens the console for reading and
-writing once, then duplicates that descriptor for standard output.
+Guided setup and `make test-vm` use the matching boot bundle from the
+release. The [guest startup script](https://github.com/rlouf/ansi/blob/v0.11.0/scripts/build_microvm_boot.sh)
+opens the virtio console once. The [installer](../src/ansi_coworker/bootstrap.py)
+verifies the archive's SHA-256 and extracts the kernel and initramfs unchanged.
 
-To use the same workaround on a dedicated Linux host, run the following
-once from a reviewed checkout. Use a fresh directory outside the workspace.
-The [helper](../src/ansi_coworker/bootstrap.py) uses the Python standard library.
-It checks the release archive's SHA-256 for x86-64 or arm64 and requires
-one exact match for the affected line before writing the two files.
+For manual setup, download the bundle once to a fresh directory outside
+the workspace.
 
 ```sh
 mkdir -p "$HOME/.local/share/ansi-coworker"
-python3 -I src/ansi_coworker/bootstrap.py boot "$HOME/.local/share/ansi-coworker/boot-v0.10.0"
+python3 -I src/ansi_coworker/bootstrap.py boot "$HOME/.local/share/ansi-coworker/boot-v0.11.0"
 ```
 
 Set these variables in the runtime environment before starting ansi,
@@ -81,21 +68,20 @@ including on restarts. The helper leaves installed executables and
 cached boot assets untouched.
 
 ```sh
-export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-coworker/boot-v0.10.0/vmlinuz"
-export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-coworker/boot-v0.10.0/initramfs.cpio.gz"
+export MINIMAL_VM_KERNEL="$HOME/.local/share/ansi-coworker/boot-v0.11.0/vmlinuz"
+export MINIMAL_VM_INITRD="$HOME/.local/share/ansi-coworker/boot-v0.11.0/initramfs.cpio.gz"
 ```
 
-Remove both overrides when upgrading to a release with a corrected boot
-bundle. The CLI normally fetches the latest boot assets independently
-of its own version.
+Keep these paths paired with your CLI version. Replace any references to
+older, locally patched boot files when upgrading.
 
 ## Run the task in the VM
 
-Use a regular user on [Linux with QEMU and KVM](https://github.com/rlouf/ansi/blob/v0.10.0/crates/shell/LINUX.md)
+Use a regular user on [Linux with QEMU and KVM](https://github.com/rlouf/ansi/blob/v0.11.0/crates/shell/LINUX.md)
 or Apple Silicon macOS with vfkit. Configure a default model with
 `ansi init` if needed. Keep model credentials on the host. A live run can
 incur provider charges and the initial VM setup downloads its image.
-For the tested Linux setup, use the [boot instructions above](#linux-guest-boot-on-ansi-v0100).
+For the tested Linux setup, use the [boot instructions above](#linux-guest-boot).
 
 In one terminal, prepare a clean copy and start a foreground runtime with
 a dedicated journal outside the guest workspace.

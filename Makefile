@@ -50,7 +50,7 @@ receipts:
 	@.venv/bin/python -I tests/live/receipts.py
 
 version:
-	@test "$$(ansi --version)" = "ansi 0.10.0" || { echo "Install ansi v0.10.0 first."; exit 1; }
+	@test "$$(ansi --version)" = "ansi 0.11.0" || { echo "Install ansi v0.11.0 first."; exit 1; }
 
 check: version
 	cd workspace && ansi doctor && ansi agents graph
@@ -67,7 +67,7 @@ check-hooks: version
 		ansi plugins install "../plugins/$$plugin" --no-connect >/dev/null && \
 		ansi plugins show "$$plugin" --json | \
 		$(PYTHON) -c 'import json, sys; h=json.load(sys.stdin)["hooks"]; sys.exit(not (h["before-call"] and h["after-call"]))' || \
-		{ echo "Build ansi with MCP call hooks as described in docs/runtime.md."; exit 1; }; \
+		{ echo "Install the paired ansi release as described in docs/runtime.md."; exit 1; }; \
 	done
 
 prepare-live:

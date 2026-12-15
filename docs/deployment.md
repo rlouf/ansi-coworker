@@ -41,8 +41,8 @@ credentials or socket. The model still sees authorized issue content.
 This baseline installs the listener and supports delegated work on the
 read-only sample. Start without [optional MCP reads](linear.md#choose-data-sources)
 or [GitHub publishing](draft-pr.md). Those need their own credentials,
-sandbox setup and an explicit review of the plugin allowlist. The stock
-release lacks the MCP hooks needed for the read plugins.
+sandbox setup and an explicit review of the plugin allowlist. The pinned
+release includes [MCP call hooks](runtime.md#verify-mcp-call-hooks).
 
 ## Install a reviewed release
 
@@ -71,7 +71,7 @@ admin=$base/current/deploy/as-host
 
 Stop on any error. The [build](../deploy/build-release) uses the system
 Python 3.12 and `uv.lock`, installs a non-editable wheel, verifies the
-v0.10.0 release archive and prepares its [Linux boot fix](runtime.md#linux-guest-boot-on-ansi-v0100).
+ansi v0.11.0 release archive and extracts its matching [Linux boot files](runtime.md#linux-guest-boot).
 The installer verifies the units and runs the following trusted plugin
 installation once. It leaves both services stopped.
 

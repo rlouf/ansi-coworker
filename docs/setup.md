@@ -112,7 +112,7 @@ variables and absolute paths. For systemd, follow the
 ## Check the host
 
 1. **Tools.** With your approval, the [launcher](../ansi-coworker) can install
-   uv 0.13.9 and ansi 0.10.0, including the runtime and shell guest, under
+   uv 0.13.9 and ansi 0.11.0, including the runtime and shell guest, under
    `~/.local/opt/ansi-coworker`. It checks [pinned SHA-256 digests](../src/ansi_coworker/bootstrap.py).
    uv installs the locked Python dependencies in `.venv`. The wizard
    checks vfkit on macOS. On Linux it offers to install QEMU on apt-based
@@ -312,6 +312,11 @@ in the existing checkout. You can keep the agent and tunnel running.
 ./ansi-coworker setup --github
 ```
 
+If you started on an older release, run `git pull --ff-only` first. The
+wizard can install the new ansi binaries and boot files without changing
+your Linear authorization or workspace. If you already created an App,
+choose **Resume GitHub App installation** to finish connecting it.
+
 Choose a GitHub App to work on code, or **Personal token** to answer questions
 about one repository. Review who can use ansi in your Linear team. Those
 users can share repository content with the model and the people reading
@@ -380,9 +385,10 @@ manually. This also works without forwarding an SSH port.
 ### What applying GitHub access does
 
 For both registration methods, the wizard downloads the official GitHub MCP
-Server v2.3.0, checks its checksum and builds a private [ansi runtime](runtime.md#build-ansi-with-mcp-call-hooks).
-The first build needs Git and Rust 1.91+ and takes several minutes. App
-authentication uses OpenSSL. The App profile uses the bundled coding workspace
+Server v2.3.0 and verifies its checksum. It reuses the prebuilt ansi v0.11.0
+release in the private cache, downloading it once if needed. No Rust toolchain
+is required. Setup checks [both MCP policy hooks](runtime.md#verify-mcp-call-hooks)
+before connecting. App authentication uses OpenSSL. The App profile uses the bundled coding workspace
 with your existing model, journal and Linear grant. Your original workspace
 and personal ansi profile stay in place. Let active turns finish before
 applying changes because the receiver and runtime restart.

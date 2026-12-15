@@ -26,27 +26,26 @@ non-loopback Python socket connections.
 | Command | What it exercises | Additional requirements |
 | --- | --- | --- |
 | `make walkthrough` | One mention and one delegated patch across a restart. Local Linear and model fixtures, real listener, journal, sandbox tests and Git checks. | [Pinned CLI, Linux and Bubblewrap](quickstart.md#install-the-local-tools) |
-| `make check-docs` | Check local links and headings, Bash syntax and sample configurations in a clean profile. | Git, Bash and ansi v0.10.0 |
+| `make check-docs` | Check local links and headings, Bash syntax and sample configurations in a clean profile. | Git, Bash and ansi v0.11.0 |
 | `make test-offline` | Signed delivery, routing, authorization, conflicts, recovery, sample review and the original CLI tests. The sandbox verdict is scripted. Git checks and applies the actual diff in a disposable checkout. | None after setup |
-| `make test-runtime` | Installed listener, SDK, real journal, native waits, restart, resume, cancellations and terminal failures. The model stages waits through the mounted action over 9P. Guest commands are disabled. | [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0) |
+| `make test-runtime` | Installed listener, SDK, MCP read policies, real journal, native waits, restart, resume, cancellations and terminal failures. The model stages waits through the mounted action over 9P. Guest commands are disabled. | [ansi v0.11.0](https://github.com/rlouf/ansi/releases/tag/v0.11.0) |
 | `make test-vm` | The same delegation and restart scenario with the scripted model calling Bash in a real guest. It must run `linear-turn --wait` and read the matched decision using `linear-turn` after restart. | The release, Linux, QEMU and usable KVM |
 | `make test-drafts` | Draft PRs, signed CI checks, revisions and recovery. Real sandbox tests and local Git clones behind a simulated GitHub API. | The release, Bubblewrap, util-linux and system Python |
-| `make test-live` | Full integration suite including both MCP read plugins. Reports skips when sandbox tools are missing. | [Build with MCP hooks](runtime.md#build-ansi-with-mcp-call-hooks) |
+| `make test-live` | Full integration suite including both MCP read plugins. Reports skips when sandbox tools are missing. | [Release with MCP hooks](runtime.md#verify-mcp-call-hooks) |
 
 Keep the release's `ansi`, `ansi-runtime` and `ansi-shell-guest` together
-on `PATH`. For [guest setup](https://github.com/rlouf/ansi/blob/v0.10.0/crates/shell/LINUX.md),
+on `PATH`. For [guest setup](https://github.com/rlouf/ansi/blob/v0.11.0/crates/shell/LINUX.md),
 run as a regular user with access to `/dev/kvm`. Install `qemu-system-x86`
 on x86-64 or `qemu-system-arm` on arm64. The temporary profile downloads
-the boot bundle and OCI image. It uses the original v0.10.0 binaries and
-kernel with a [one-line Linux initramfs fix](runtime.md#linux-guest-boot-on-ansi-v0100)
-to open the virtio console once. An explicit VM run fails if the host lacks KVM.
+the [matching boot bundle](runtime.md#linux-guest-boot) and OCI image.
+It uses the release kernel and initramfs unchanged. An explicit VM run fails if the host lacks KVM.
 All these profiles use synthetic provider data and scripted model replies.
 Only the [manual smoke check](#live-verification-still-needed) contacts Linear.
 
 ### Reading the evidence
 
-The Apple Silicon job checks the macOS downloads, runs the setup and
-process lifecycle tests and restarts the real listener with a local model
+The Apple Silicon job checks the macOS downloads, runs the setup, MCP
+policy and process lifecycle tests and restarts the real listener with a local model
 fixture. It runs the vfkit guest test only when the runner exposes hardware
 virtualization. Check the job log for a skipped guest boot.
 
@@ -117,7 +116,7 @@ decision. A real Linear app and a live model still require the manual check.
 ## Recorded local run
 
 All 152 tests in `make test-live` passed in groups on Linux with
-Python 3.12 and the [pinned ansi build](runtime.md#build-ansi-with-mcp-call-hooks).
+Python 3.12 and the [ansi build used for that run](https://github.com/rlouf/ansi/tree/487cfbd4ca74082a6027f1b5146d9a99099ce718).
 The HTTP endpoints for Linear and the model ran on loopback.
 The [payload builder](../tests/live/fixture.py) uses synthetic IDs and
 shortened event bodies based on the [webhook schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).

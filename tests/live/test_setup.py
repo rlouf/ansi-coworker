@@ -55,7 +55,7 @@ class Setup(unittest.TestCase):
         self.enterContext(patch.object(host, "command", side_effect=self.command))
         self.enterContext(patch.object(bootstrap, "unpack", side_effect=self.boot))
         self.calls = []
-        self.version = b"ansi 0.10.0"
+        self.version = f"ansi {bootstrap.ANSI_VERSION}".encode()
 
     def command(self, *args, env, **kwargs):
         self.assertNotIn(SECRET, env.values())
@@ -487,7 +487,7 @@ class Setup(unittest.TestCase):
         self.version = b"ansi 0.9.9"
         self.kvm.side_effect = ValueError("Check /dev/kvm")
         output = self.cli("setup", "--prepare-only", answers=["y"], status=1)
-        self.assertIn("install the paired ansi v0.10.0", output)
+        self.assertIn(f"install the paired ansi v{bootstrap.ANSI_VERSION}", output)
         self.assertIn("/dev/kvm", output)
         self.assertIn("make demo", output)
         self.assertEqual(self.hidden, 0)

@@ -35,14 +35,15 @@ jobs:
           .venv/bin/python -I src/ansi_coworker/bootstrap.py boot "$RUNNER_TEMP/boot"
           echo "$RUNNER_TEMP/ansi-bin" >> "$GITHUB_PATH"
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-      - name: Exercise setup, private sockets and the real listener across a restart
+      - name: Exercise setup, MCP read policies and the real listener across a restart
         env:
           # A short, canonical root keeps fixture socket paths inside sockaddr_un.
           TMPDIR: /private/tmp
           PYTHONPATH: tests/live
         run: |
-          make version
+          make check-hooks
           python -m unittest -v test_setup test_guided test_connections test_operations test_macos \
+            test_github_setup test_github test_linear_reads \
             test_runtime.RuntimeTest.test_real_listener_restart_followup_and_destination
       - name: Boot the vfkit guest when the host exposes virtualization
         env:
@@ -92,7 +93,7 @@ jobs:
         if: matrix.profile == 'release'
         run: |
           set -o pipefail
-          make check-docs
+          make check-hooks check-docs
           make demo
           make test
           # Only show sandbox diagnostics for a fixed, credential-free probe.

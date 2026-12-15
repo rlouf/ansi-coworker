@@ -149,7 +149,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         )
         home = root / "home"
         home.mkdir(mode=0o700)
-        # ansi 0.10.0's read-only doctor rejects older projection schemas.
+        # ansi's read-only doctor rejects older projection schemas.
         # Neither the wizard nor the real runtime should open this journal.
         personal = home / ".ansi/ansi.sqlite"
         personal.parent.mkdir(mode=0o700)

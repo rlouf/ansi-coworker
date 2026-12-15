@@ -220,7 +220,7 @@ example = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'live'", specifier = ">=3.12,<4" },
-    { name = "ansi-runtime", marker = "extra == 'runtime'", git = "https://github.com/rlouf/ansi.git?subdirectory=sdk%2Fpython&rev=487cfbd4ca74082a6027f1b5146d9a99099ce718" },
+    { name = "ansi-runtime", marker = "extra == 'runtime'", specifier = "==0.1.1" },
     { name = "click", specifier = ">=8.2,<9" },
     { name = "jsonschema", marker = "extra == 'live'", specifier = ">=4.23,<5" },
     { name = "rich", specifier = ">=14,<16" },
@@ -232,8 +232,12 @@ example = [{ name = "coworker-packing", editable = "examples/packing" }]
 
 [[package]]
 name = "ansi-runtime"
-version = "0.1.0"
-source = { git = "https://github.com/rlouf/ansi.git?subdirectory=sdk%2Fpython&rev=487cfbd4ca74082a6027f1b5146d9a99099ce718#487cfbd4ca74082a6027f1b5146d9a99099ce718" }
+version = "0.1.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/4c/89/ec09b9fefa4209ae2a5ab44ed71e8dab08c4427345ab12d1fb4856690136/ansi_runtime-0.1.1.tar.gz", hash = "sha256:ee0f2e44bb456d8a02fc25dd7eb01fb231708dc6fa3be3cf149b45d4813bb5db", size = 13380, upload-time = "2026-12-14T16:37:43.189Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fd/2e/9a891b8b815820285492be49b6e488207ad4d6ebfed7e972d8592f8abdc6/ansi_runtime-0.1.1-py3-none-any.whl", hash = "sha256:a8c593bb4cbcf5d941945954a51f3c0debdd211e8148c3be4a55c169c59f6858", size = 13512, upload-time = "2026-12-14T16:37:42.061Z" },
+]
 
 [[package]]
 name = "attrs"

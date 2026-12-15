@@ -21,7 +21,6 @@ class Tool(Enum):
     SESSION = "sg"
     VFKIT = "vfkit"
     ANSI = "ansi"
-    RUST = "rust"
 
 
 def brew():
@@ -31,8 +30,6 @@ def brew():
 def available_tools(*, ansi_ready):
     """Offer only supported repairs. Probing a host never installs anything."""
     if sys.platform == "darwin":
-        if not shutil.which("cargo") and brew():
-            yield Tool.RUST
         if not host.vfkit():
             if not brew():
                 return
@@ -69,7 +66,7 @@ def install_tool(tool):
 
     if tool is Tool.ANSI:
         bootstrap.install("ansi")
-    elif tool in (Tool.RUST, Tool.VFKIT):
+    elif tool is Tool.VFKIT:
         run(
             brew(),
             "install",

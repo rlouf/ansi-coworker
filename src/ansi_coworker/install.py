@@ -368,7 +368,7 @@ class Installation:
             self.source,
             "--no-connect",
             cwd=self.checkout / "live",
-            env={"HOME": str(stage), "PATH": os.environ["PATH"]},
+            env={"HOME": str(stage), "PATH": self.tools_path()},
             raw=True,
             error="Could not install liaison-listener. Review its manifest and retry.",
         )

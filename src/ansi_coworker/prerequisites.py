@@ -18,19 +18,10 @@ def prepare_tools(installation):
         Tool.ANSI: f"Install ansi {bootstrap.ANSI_VERSION}, runtime and guest privately in ~/.local/opt/{bootstrap.install_name()}?",
     }
     for tool in current.tools:
-        if tool is Tool.RUST:
-            continue  # Offered only when building GitHub support.
         change = operations.plan(current, tool)
         if not ui.confirm(prompts[tool]):
             return
         operations.apply(change, approved=True)
-
-
-def prepare_rust(current):
-    if Tool.RUST in current.tools:
-        change = operations.plan(current, Tool.RUST)
-        if ui.confirm("Install Rust with Homebrew for this build?"):
-            operations.apply(change, approved=True)
 
 
 def model(installation, *, replace=False):

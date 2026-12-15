@@ -17,15 +17,18 @@ Start with the [short conversation](../README.md), [local walkthrough](quickstar
 or [single-host setup](deployment.md). The base workflow needs no GitHub
 credentials. Publishing [draft PRs](draft-pr.md) is optional.
 
-## Compatibility
+## Compatibility on 14 December 2026
+
+These results describe the original test run. For the current release and
+its bundled MCP hooks, see [runtime setup](runtime.md).
 
 | Component | Configuration exercised |
 | --- | --- |
 | Source | `ansi-coworker` 0.1.0 from [project metadata](../pyproject.toml), proposed tag `v0.1.0` |
-| Runtime | [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0) with its matching runtime and shell guest. Python SDK pinned to `487cfbd4` in [uv.lock](../uv.lock). |
+| Runtime | [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0) with its matching runtime and shell guest. Python SDK pinned to `487cfbd4` in the [tested lockfile](https://github.com/rlouf/ansi-coworker/blob/d5db166e69319640e6142d7e38faf86d16a8e0e9/uv.lock). |
 | Clean clone | Debian 13 x86-64, Python 3.12.14, uv 0.13.9, Git 2.56.1, Bubblewrap 0.12.0. Local APIs, real listener, journal, Git and isolated tests. |
-| Hosted installation | Ubuntu 24.04 x86-64, systemd, Caddy 2.10.2 with local TLS, QEMU/KVM, [Linux guest boot fix](runtime.md#linux-guest-boot-on-ansi-v0100) and the Ubuntu Bubblewrap profile. |
-| Optional integrations | The read plugins require the [build with MCP hooks](runtime.md#build-ansi-with-mcp-call-hooks). No live MCP accounts, GitHub publication or draft CI are part of this test. |
+| Hosted installation | Ubuntu 24.04 x86-64, systemd, Caddy 2.10.2 with local TLS, QEMU/KVM, a local Linux guest boot fix and the Ubuntu Bubblewrap profile. |
+| Optional integrations | The read plugins required a separate build with MCP hooks. No live MCP accounts, GitHub publication or draft CI are part of this test. |
 
 ## Observed results
 
