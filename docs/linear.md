@@ -334,6 +334,21 @@ network interruption, retry with the same files in the same order. For a
 different change, start a new request. For a reservation made before upload
 digests were recorded, check GitHub for the existing branch or draft first.
 
+If GitHub accepts a draft but the connection drops before confirmation,
+`health` reports `draft_unconfirmed`. After the turn finishes, use the
+`request` from the `github.draft` entry in `unresolved_writes` to look it up.
+
+```sh
+./ansi-coworker recover-draft "$request"
+```
+
+Run this in the installed checkout or the manual runtime profile with the
+original GitHub App settings. It only reads GitHub and prints the URL after
+matching the repository, base, branch and exact commit. An ambiguous or
+missing match stays unresolved. Inspect GitHub before starting new work.
+Manual recovery saves the receipt without enabling a watch. To receive
+feedback, use the watch command in the original active Linear thread.
+
 Unwatching cancels outstanding feedback for that PR. Linear Stop or issue
 closure ends all watches in the affected thread. A reply already sent or
 a push already in flight cannot be recalled. To disable the integration, remove the GitHub

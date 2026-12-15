@@ -200,6 +200,47 @@ def deliveries(**options):
     run(**options)
 
 
+@cli.command("recover-draft")
+@click.argument("request")
+def recover_draft(request):
+    """Look up a missing draft receipt without pushing or creating a PR."""
+    from contextlib import closing, nullcontext
+
+    from . import github_connection, managed, settings
+    from .bridge import repositories, state
+    from .github_app import App, GitHubError
+    from .host import require
+    from .install import Installation
+
+    target = None if os.getenv("ANSI_LINEAR_STATE_DIR") else Installation(Path.cwd())
+    try:
+        with settings.locked(target) if target else nullcontext():
+            if target:
+                _, config = managed.settings(target)
+                gh = github_connection.load(target)
+                require(gh and gh.app, "Connect the original GitHub App first.")
+                app, scope = gh.app, gh.repo
+                reviewer, actors = gh.reviewer if gh.signing else "", config.actors
+                env = managed.local_env(target)
+            else:
+                # The manual runtime profile has no verified Linear access list.
+                env = os.environ
+                app, scope = App.load(), env["ANSI_LINEAR_GITHUB_REPO"]
+                reviewer, actors = "", ()
+            app.validate(Path(env["ANSI_LINEAR_WORKSPACE"]))
+            root = state.directory(env)
+            require((root / "bridge.sqlite").is_file(), "No receiver store found.")
+            with closing(state.connect(root)) as db:
+                url = repositories.recover_draft(
+                    db, request, app, scope, reviewer=reviewer, actors=actors
+                )
+    except GitHubError as exc:
+        raise ValueError(str(exc)) from None
+    except (KeyError, TypeError, AttributeError):
+        raise ValueError("Check the GitHub App profile and draft on GitHub.") from None
+    click.echo(url)
+
+
 if specialist:
     from coworker_packing.cli import register, workflow_options
 

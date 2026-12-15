@@ -102,6 +102,8 @@ async def snapshot(db, root, delivery=None):
         alerts.append("delivery_held")
     if queue["retrying"]:
         alerts.append("delivery_retrying")
+    if db.execute("SELECT 1 FROM pending_drafts LIMIT 1").fetchone():
+        alerts.append("draft_unconfirmed")
     counts = db.execute("""SELECT
         count(*) FILTER(WHERE i.finished=0 AND i.event IS NULL) AS pending_inbox,
         count(*) FILTER(WHERE e.waiting=1) AS parked,
@@ -154,7 +156,11 @@ async def snapshot(db, root, delivery=None):
             for row in db.execute("""
             SELECT o.id,o.request,o.kind,o.held,o.problem,p.effect,p.started
             FROM outbox o LEFT JOIN pending_writes p USING(id)
-            WHERE p.id IS NOT NULL OR o.held ORDER BY o.position LIMIT 25""")
+            WHERE p.id IS NOT NULL OR o.held
+            UNION ALL
+            SELECT 'draft:' || request,request,'github.draft',1,'check GitHub',
+                   'GitHub draft creation',started FROM pending_drafts
+            ORDER BY started LIMIT 25""")
         ],
     }
     if delivery:

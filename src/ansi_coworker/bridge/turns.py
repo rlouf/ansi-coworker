@@ -240,6 +240,11 @@ def report(db, row, reason):
 
     if url := draft_url(db, key):
         message = f"I opened a draft PR at {url}. The final summary was interrupted."
+    elif db.execute("SELECT 1 FROM pending_drafts WHERE request=?", (key,)).fetchone():
+        message = (
+            "I couldn’t confirm whether GitHub created the draft PR. "
+            "Ask the operator to recover the draft before retrying."
+        )
     if receipt := revision_receipt(db, key):
         message = f"{receipt} The final summary was interrupted."
     state.enqueue(db, key, "error", message)
