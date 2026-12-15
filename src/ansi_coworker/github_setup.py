@@ -235,6 +235,28 @@ def instructions(connection, redirect):
         )
 
 
+def signed_route(current):
+    from . import operations
+
+    (result,) = operations.verify(current, only=[operations.Probe.SIGNATURE])
+    target, redirect = current.target, current.config.redirect
+    if result.ok:
+        routing.record_check(target, redirect, current.github.signing)
+        ui.ok("Signed GitHub webhook reached the receiver")
+        return True
+    (target.state / "github-route.checked").unlink(missing_ok=True)
+    ui.warn(result.detail)
+    if routing.temporary(redirect):
+        ui.note(
+            "For an older tunnel, run ./ansi-coworker stop and repeat setup. Update both Linear URLs and the GitHub webhook URL."
+        )
+    else:
+        ui.note(
+            "Check POST /webhooks/github in your HTTPS proxy, then retry setup --github."
+        )
+    return False
+
+
 def setup(target):
     from . import operations, prerequisites
 
@@ -260,7 +282,7 @@ def setup(target):
         )
         if not choice:
             if existing.signing and current.receiver:
-                routing.check_github(config.redirect, existing.signing, target=target)
+                signed_route(current)
             instructions(existing, config.redirect)
             return
         if choice == "2":
@@ -347,11 +369,11 @@ def setup(target):
             )
         return
     if change.create:
-        prerequisites.prepare_rust()
+        prerequisites.prepare_rust(current)
     operations.apply(change, approved=True)
     ui.ok("GitHub settings saved")
     if not current.runtime:
         ui.note("Run ./ansi-coworker setup to start the agent.")
     if connection.signing and current.receiver:
-        routing.check_github(config.redirect, connection.signing, target=target)
+        signed_route(operations.inspect(target))
     instructions(connection, config.redirect)

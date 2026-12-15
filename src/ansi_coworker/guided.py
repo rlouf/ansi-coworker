@@ -82,7 +82,7 @@ def connect(services, config):
                     "GitHub webhook URL",
                     config.redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
                 )
-                routing.check_github(config.redirect, connection.signing, target=target)
+                github_setup.signed_route(current)
         elif config.github and routing.socket_path(target, config.redirect):
             github = "Off · this tunnel only accepts Linear"
         ui.rows(

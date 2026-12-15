@@ -8,6 +8,7 @@ import sys
 import tempfile
 import tomllib
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 from . import bootstrap, host
@@ -102,6 +103,23 @@ def doctor_failure(report):
         and check.get("name") in known
     )
     return f"ansi doctor failed ({names}). " if names else "ansi doctor failed. "
+
+
+class Probe(StrEnum):
+    PROFILE = "Default model"
+    MODEL = "Live model"
+    SERVICES = "Receiver and listener"
+    HTTPS = "HTTPS"
+    LINEAR = "Linear grant"
+    GITHUB = "GitHub"
+    FEEDBACK = "GitHub App webhook settings"
+    SIGNATURE = "Signed GitHub webhook"
+
+
+class HostCheck(StrEnum):
+    STORAGE = "Private storage"
+    WORKSPACE = "Workspace and plugins"
+    ANSI = f"ansi {bootstrap.ANSI_VERSION}"
 
 
 @dataclass(frozen=True)
@@ -326,9 +344,9 @@ class Installation:
 
     def checks(self, *, model=True):
         checks = (
-            ("Private storage", self.paths),
-            ("Workspace and plugins", self.inspect),
-            (f"ansi {bootstrap.ANSI_VERSION}", self.binaries),
+            (HostCheck.STORAGE, self.paths),
+            (HostCheck.WORKSPACE, self.inspect),
+            (HostCheck.ANSI, self.binaries),
             (
                 "vfkit" if sys.platform == "darwin" else "QEMU and KVM",
                 host.virtualization,
@@ -349,6 +367,9 @@ class Installation:
                 )
             else:
                 yield Check(title, True, result or "")
+                continue
+            if title is HostCheck.STORAGE:
+                return  # Do not inspect more files or run binaries through unsafe paths.
 
     def resources(self):
         return (

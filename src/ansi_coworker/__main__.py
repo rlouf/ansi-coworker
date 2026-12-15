@@ -11,6 +11,7 @@ import click
 
 from . import ui, wizard
 from .demo import demo, reset
+from .install import Probe
 from .sample import Settings, conversation
 
 
@@ -90,20 +91,11 @@ def configure(**options):
     run_wizard("configure", options)
 
 
-def manage(command, *, workspace=False):
+def manage(command):
     from . import managed
     from .install import Installation
 
-    target = Installation(Path.cwd(), progress=ui.busy)
-    if workspace:
-        raise SystemExit(target.show_workspace_doctor())
-    if command == "doctor":
-        from . import control, operations
-
-        if not control.check(operations.inspect(target), probe_model=True):
-            raise SystemExit(1)
-        return
-    managed.run(command, target)
+    managed.run(command, Installation(Path.cwd(), progress=ui.busy))
 
 
 @cli.command()
@@ -130,9 +122,27 @@ def status():
     is_flag=True,
     help="Show private workspace diagnostics, even during setup.",
 )
-def doctor(workspace):
+@click.option(
+    "--only",
+    type=click.Choice([probe.name.lower() for probe in Probe]),
+    multiple=True,
+    help="Check just this connection. Repeat to combine checks. Only model makes a billable request.",
+)
+def doctor(workspace, only):
     """Check the live model, services, Linear and any GitHub connection."""
-    manage("doctor", workspace=workspace)
+    from .install import Installation
+
+    exclusive({"workspace": workspace, "only": only}, "workspace", "only")
+    target = Installation(Path.cwd())
+    if workspace:
+        raise SystemExit(target.show_workspace_doctor())
+
+    from . import control, operations
+
+    probes = tuple(Probe[name.upper()] for name in only) or None
+    current = operations.inspect(target, model=not only)
+    if not control.check(current, only=probes, probe_model=True):
+        raise SystemExit(1)
 
 
 cli.command()(demo)

@@ -1,130 +1,49 @@
-"""First-run prerequisites for the guided installation."""
+"""Ask the operator about the available host and model plans."""
 
 import os
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
-import tomllib
-from pathlib import Path
 
-from . import bootstrap, host, ui, wizard
+from . import bootstrap, operations, ui, wizard
 from .host import require
-
-
-def prepare_linux():
-    device = Path("/dev/kvm")
-    if os.uname().machine != "x86_64" or not device.is_char_device():
-        return  # The normal host report includes the offline demo.
-    if (
-        not shutil.which("qemu-system-x86_64")
-        and shutil.which("sudo")
-        and shutil.which("apt-get")
-        and wizard.confirm("Install qemu-system-x86 with sudo apt-get for the microVM?")
-    ):
-        for action in (
-            ["update"],
-            ["install", "--no-install-recommends", "qemu-system-x86"],
-        ):
-            require(
-                subprocess.run(["sudo", "apt-get", *action], check=False).returncode
-                == 0,
-                "Check apt and sudo permissions, then rerun ./ansi-coworker setup.",
-            )
-    if not os.access(device, os.R_OK | os.W_OK):
-        import grp
-        import pwd
-
-        user = pwd.getpwuid(os.getuid()).pw_name
-        group = grp.getgrgid(device.stat().st_gid)
-        if group.gr_name == "kvm" and shutil.which("sg") and shutil.which("sudo"):
-            if group.gr_gid not in os.getgrouplist(user, os.getgid()):
-                if not wizard.confirm(
-                    f"Give {user} access to /dev/kvm with sudo usermod -aG kvm?"
-                ):
-                    return
-                require(
-                    subprocess.run(
-                        ["sudo", "usermod", "-aG", "kvm", user], check=False
-                    ).returncode
-                    == 0,
-                    "Ask an administrator for access to /dev/kvm.",
-                )
-            if group.gr_gid not in os.getgroups() and os.getgid() != group.gr_gid:
-                ui.busy("Continuing in the kvm group for this session.")
-                os.execlp("sg", "sg", "kvm", "-c", "exec ./ansi-coworker setup")
-        return
-    return True
+from .operations import Probe, Tool
 
 
 def prepare_tools(installation):
-    if sys.platform == "darwin":
-        if not host.vfkit():
-            brew = shutil.which("brew") or shutil.which("/opt/homebrew/bin/brew")
-            if not brew or not wizard.confirm(
-                "Install vfkit with Homebrew for ansi's microVM?"
-            ):
-                return
-            require(
-                subprocess.run([brew, "install", "vfkit"], check=False).returncode == 0,
-                "Check Homebrew, then retry 'brew install vfkit'.",
-            )
-    elif not prepare_linux():
-        return
-    try:
-        installation.binaries()
-    except ValueError:
-        if wizard.confirm(
-            f"Install ansi {bootstrap.ANSI_VERSION}, runtime and guest privately in ~/.local/opt/{bootstrap.install_name()}?"
-        ):
-            tool = bootstrap.install("ansi")
-            os.environ["PATH"] = str(tool.parent) + os.pathsep + os.environ["PATH"]
+    current = operations.inspect(installation, model=False)
+    prompts = {
+        Tool.QEMU: "Install qemu-system-x86 with sudo apt-get for the microVM?",
+        Tool.KVM: "Give this account access to /dev/kvm with sudo usermod -aG kvm?",
+        Tool.SESSION: "Continue setup in the kvm group for this session?",
+        Tool.VFKIT: "Install vfkit with Homebrew for ansi's microVM?",
+        Tool.ANSI: f"Install ansi {bootstrap.ANSI_VERSION}, runtime and guest privately in ~/.local/opt/{bootstrap.install_name()}?",
+    }
+    for tool in current.tools:
+        if tool is Tool.RUST:
+            continue  # Offered only when building GitHub support.
+        change = operations.plan(current, tool)
+        if not wizard.confirm(prompts[tool]):
+            return
+        operations.apply(change, approved=True)
 
 
-def new_profile(provider, name):
-    """Let ansi supply its model defaults without a key or a billable probe."""
-    variable = provider.upper() + "_API_KEY"
-    with tempfile.TemporaryDirectory() as home:
-        host.command(
-            "ansi",
-            "init",
-            "--name=liaison",
-            f"--provider={provider}",
-            f"--model={name}",
-            f"--api-key-env={variable}",
-            "--no-verify",
-            env={"HOME": home, "PATH": os.environ["PATH"]},
-            cwd=home,
-            raw=True,
-            error="Could not initialize the model. Check the provider and model ID.",
-        )
-        return variable, (Path(home) / ".ansi/models.toml").read_text()
+def prepare_rust(current):
+    if Tool.RUST in current.tools:
+        change = operations.plan(current, Tool.RUST)
+        if wizard.confirm("Install Rust with Homebrew for this build?"):
+            operations.apply(change, approved=True)
 
 
 def model(installation, *, replace=False):
-    profile = installation.profile
-    contents = None
-    if profile.exists():
+    current = operations.inspect(installation, model=False)
+    require(current.model, "Check the private model files.")
+    name = None
+    if current.model.profile is not None:
         if not replace:
-            try:
-                host.model(False, installation.ansi)
-            except ValueError:
-                pass  # The configured provider may just need a key.
-            else:
+            (profile,) = operations.verify(current, only=[Probe.PROFILE])
+            if profile.ok:
                 ui.ok("Using your default ansi model")
-                return
-        defaults = [
-            m.get("api_key_env")
-            for m in tomllib.loads(profile.read_text()).get("models", [])
-            if m.get("default")
-        ]
-        require(
-            len(defaults) == 1
-            and defaults[0] in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"),
-            "Check the default model and credentials in ~/.ansi/models.toml.",
-        )
-        variable = defaults[0]
+                return current
+        variable = current.model.variable()
         ui.note(
             "Enter a key for your existing model. Check its URL in ~/.ansi/models.toml."
         )
@@ -157,29 +76,27 @@ def model(installation, *, replace=False):
             if re.fullmatch(r"[A-Za-z0-9._:-]+", name):
                 break
             ui.warn("Enter a model ID available to this account.")
-        variable, contents = new_profile(provider, name)
+        variable = provider.upper() + "_API_KEY"
     ui.note("Your key stays in a private runtime.env file for restarts.")
     key = os.getenv(variable)
     if not key or not wizard.confirm(f"Save the existing {variable} from this shell?"):
         ui.note("Paste your API key and press Enter. The terminal hides what you type.")
         key = wizard.hidden(ui.prompt(f"{variable} (hidden) > "))
-    require(key.strip() and key.isprintable(), "Supply a model key and retry setup.")
+    change = operations.plan(current, operations.Model(variable, key, name))
     require(
         wizard.confirm("Save these model settings in your private host profile?"),
         "No new model settings saved. Repeat setup to continue.",
     )
-    if contents:
-        require(not profile.exists(), "The model profile changed. Retry setup.")
-        profile.parent.mkdir(mode=0o700, exist_ok=True)
-        wizard.save(profile, contents)
-    original = installation.runtime.read_text() if installation.runtime.exists() else ""
-    wizard.save(installation.runtime, wizard.render(original, {variable: key.strip()}))
-    host.model(False, installation.ansi)
+    operations.apply(change, approved=True)
+    updated = operations.inspect(installation, model=False)
+    (profile,) = operations.verify(updated, only=[Probe.PROFILE])
+    require(profile.ok, profile.detail)
     ui.ok("Default model configured. Only the runtime receives its key.")
+    return updated
 
 
 def verify_model(installation):
-    model(installation)
+    current = model(installation)
     print()
     if not wizard.confirm(
         "Check this model with a small, potentially billable request?"
@@ -187,22 +104,11 @@ def verify_model(installation):
         ui.note("Check skipped. Startup can still use model credits.")
         return
     while True:
-        try:
-            host.model(True, installation.ansi)
+        (check,) = operations.verify(current, only=[Probe.MODEL])
+        if check.ok:
             ui.ok("Model answered the check")
             return
-        except ValueError as exc:
-            ui.warn(str(exc))
-            if not wizard.confirm("Replace the model key and retry the request?"):
-                raise
-            model(installation, replace=True)
-
-
-def prepare_rust():
-    if not shutil.which("cargo") and sys.platform == "darwin" and shutil.which("brew"):
-        if wizard.confirm("Install Rust with Homebrew for this build?"):
-            require(
-                subprocess.run(["brew", "install", "rust"], check=False).returncode
-                == 0,
-                "Install Rust 1.91 or later, then retry setup --github.",
-            )
+        ui.warn(check.detail)
+        if not wizard.confirm("Replace the model key and retry the request?"):
+            raise ValueError(check.detail)
+        current = model(installation, replace=True)

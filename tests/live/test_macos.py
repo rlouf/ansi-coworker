@@ -46,7 +46,7 @@ class MacSetup(unittest.TestCase):
             patch("platform.mac_ver", return_value=("15.0", "", "")),
             patch.object(host, "command", return_value=b"1") as sysctl,
             patch.dict(os.environ, ANSI_VFKIT=sys.executable),
-            patch.object(prerequisites, "prepare_linux", side_effect=AssertionError),
+            patch("os.getgrouplist", side_effect=AssertionError),
             patch.object(self.target, "binaries") as binaries,
         ):
             prerequisites.prepare_tools(self.target)

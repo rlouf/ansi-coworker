@@ -271,7 +271,7 @@ def configure(installation, args, config, select_endpoint=None, *, snapshot=None
     from . import operations
 
     snapshot = snapshot or operations.inspect(installation, model=False)
-    require(snapshot.checks[0].ok, snapshot.checks[0].detail)
+    require(snapshot.storage.ok, snapshot.storage.detail)
     current = snapshot.values
     ui.section("Linear settings", 2 if select_endpoint else None)
     if args.command == "configure":

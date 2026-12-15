@@ -8,6 +8,7 @@ reports individual results and never performs a repair.
 import sqlite3
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Literal
 
 from . import (
@@ -17,22 +18,26 @@ from . import (
     host,
     managed,
     manifest,
+    provision,
     routing,
     settings,
 )
 from .bridge.linear import Config
 from .github_app import api
 from .host import require
-from .install import Check, Installation, private_file
-from .verification import Probe, verify
+from .install import Check, HostCheck, Installation, Probe, private_file
+from .provision import Model, ModelFiles, Tool
+from .verification import verify
 
 __all__ = [
     "Action",
     "GitHub",
     "Inspection",
     "Linear",
+    "Model",
     "Plan",
     "Probe",
+    "Tool",
     "apply",
     "inspect",
     "plan",
@@ -45,12 +50,14 @@ class Inspection:
     target: Installation
     checks: tuple[Check, ...]
     resources: tuple[tuple[str, bool], ...]
+    tools: tuple[Tool, ...] = ()
+    model: ModelFiles | None = None
     original: str = ""
     config: Config | None = None
     identity: tuple | None = None
     authorized: bool = False
     github: github_connection.Connection | None = None
-    installed_hosts: tuple[bool, ...] = ()
+    installed_hosts: tuple[Path, ...] = ()
     registration: bool = False
     receiver: bool = False
     runtime: bool = False
@@ -58,6 +65,10 @@ class Inspection:
     stale: bool = False
     feedback: str = "Off"
     labels: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def storage(self):
+        return next(c for c in self.checks if c.name == HostCheck.STORAGE)
 
     @property
     def ready(self):
@@ -103,7 +114,7 @@ class Inspection:
             and not self.stale
         ):
             tasks.append("test")
-        if self.authorized:
+        if self.authorized and self.config:
             tasks.append("people")
             tasks.append("github")
         tasks.append("verify")
@@ -137,7 +148,8 @@ def _identity(target):
 def inspect(target, *, model=True) -> Inspection:
     """Collect capabilities and partial installations without creating state."""
     checks = list(target.checks(model=model))
-    if not checks[0].ok:  # Never read credentials through an unsafe path.
+    capabilities = {c.name: c.ok for c in checks}
+    if not capabilities[HostCheck.STORAGE]:
         return Inspection(target, tuple(checks), ())
 
     def read(name, fn, fallback=None):
@@ -149,6 +161,14 @@ def inspect(target, *, model=True) -> Inspection:
             checks.append(Check(name, False, "Check the private installation files."))
         return fallback
 
+    tools = read(
+        "Host tools",
+        lambda: tuple(
+            provision.available_tools(ansi_ready=capabilities[HostCheck.ANSI])
+        ),
+        (),
+    )
+    model_files = read("Model files", lambda: ModelFiles.read(target))
     original = read("Linear settings", lambda: _receiver(target), "")
     identity, authorized = read(
         "Receiver database", lambda: _identity(target), (None, False)
@@ -184,15 +204,17 @@ def inspect(target, *, model=True) -> Inspection:
         target=target,
         checks=tuple(checks),
         resources=_resources(target),
+        tools=tools,
+        model=model_files,
         original=original,
         config=config,
         identity=identity,
         authorized=authorized,
         github=gh,
         installed_hosts=tuple(
-            coding
+            root
             for coding in (False, True)
-            if github_host.home(target, coding).exists()
+            if (root := github_host.home(target, coding)).exists()
         ),
         registration=manifest.pending(target).exists(),
         receiver=receiver,
@@ -231,7 +253,7 @@ class Action(Enum):
 @dataclass(frozen=True, repr=False)
 class Plan:
     before: Inspection
-    action: Action | Linear | GitHub
+    action: Action | Linear | GitHub | Model | Tool
     changes: tuple[tuple[str, str], ...] = ()
     config: Config | None = None
     create: tuple[str, ...] = ()
@@ -243,8 +265,18 @@ class Plan:
         return isinstance(self.action, Linear) and not (self.changes or self.create)
 
 
-def plan(current: Inspection, action: Action | Linear | GitHub) -> Plan:
+def plan(current: Inspection, action: Action | Linear | GitHub | Model | Tool) -> Plan:
     """Derive the exact file changes, resources and affected services. No I/O."""
+    require(current.storage.ok, current.storage.detail)
+    if isinstance(action, Tool):
+        require(
+            action in current.tools, "This installation does not need that host change."
+        )
+        return Plan(current, action, create=(action.value,))
+    if isinstance(action, Model):
+        require(current.model, "Check the model settings.")
+        action.validate(current.model)
+        return Plan(current, action, create=("Model profile",) if action.name else ())
     if isinstance(action, Linear):
         existing = current.values
         editing = action.mode in ("configure", "people")
@@ -307,7 +339,11 @@ def plan(current: Inspection, action: Action | Linear | GitHub) -> Plan:
         )
         github_connection.check_receiver(current.values)
         connection = action.connection
-        build = connection and bool(connection.app) not in current.installed_hosts
+        build = (
+            connection
+            and github_host.home(current.target, bool(connection.app))
+            not in current.installed_hosts
+        )
         receiver = any(c and (c.signing or c.app) for c in (current.github, connection))
         roles = tuple(r for r in current.running if receiver or r == "runtime")
         return Plan(
@@ -344,7 +380,7 @@ def plan(current: Inspection, action: Action | Linear | GitHub) -> Plan:
     return Plan(current, action)
 
 
-def _preflight(change, services):
+def _preflight(change, services, *, prepared=False):
     before = change.before
     target = before.target
     require(
@@ -355,7 +391,7 @@ def _preflight(change, services):
         _identity(target) == (before.identity, before.authorized),
         "Linear authorization changed. Review it again.",
     )
-    if isinstance(change.action, Linear):
+    if not prepared and isinstance(change.action, Linear):
         require(
             _resources(target) == before.resources,
             "Host resources changed. Review setup again.",
@@ -365,8 +401,10 @@ def _preflight(change, services):
             github_connection.load(target) == before.github,
             "GitHub settings changed. Review them again.",
         )
-        if isinstance(change.action, GitHub) and (
-            connection := change.action.connection
+        if (
+            not prepared
+            and isinstance(change.action, GitHub)
+            and (connection := change.action.connection)
         ):
             installed = github_host.home(target, bool(connection.app)).exists()
             require(
@@ -375,6 +413,7 @@ def _preflight(change, services):
             )
     if (
         change.restart
+        or (isinstance(change.action, Linear) and change.action.mode == "people")
         or isinstance(change.action, GitHub)
         or change.action in (Action.STOP, Action.UPDATE_HOOK)
     ):
@@ -396,10 +435,7 @@ def _apply_linear(change, services):
         target.prepare()
     if not change.changes:
         return
-    require(
-        _receiver(target) == change.before.original,
-        "receiver.env changed. Review it before retrying.",
-    )
+    _preflight(change, services, prepared=True)
     contents = settings.render(change.before.original, change.changes)
     if action.grant:
         action.grant.activate(
@@ -422,10 +458,7 @@ def _apply_github(change, services):
     if connection:
         github_connection.prepare(target, connection)
     # A private build may take minutes. Recheck the approved settings afterwards.
-    require(
-        github_connection.load(target) == change.before.github,
-        "GitHub settings changed. Review them again.",
-    )
+    _preflight(change, services, prepared=True)
     services.replace(
         target.github,
         settings.render("", connection.values()) if connection else None,
@@ -445,7 +478,11 @@ def apply(change: Plan, *, approved: bool, services=None):
     with settings.locked(target):
         _preflight(change, services)
         action = change.action
-        if isinstance(action, Linear):
+        if isinstance(action, Tool):
+            provision.install_tool(action)
+        elif isinstance(action, Model):
+            action.save(target, change.before.model)
+        elif isinstance(action, Linear):
             _apply_linear(change, services)
         elif isinstance(action, GitHub):
             _apply_github(change, services)
