@@ -12,7 +12,7 @@ import receipts
 from aiohttp import web
 from evidence import measurements
 from fixture import Example, event
-from test_delivery import wait_row
+from test_delivery import paired, wait_row
 from test_runtime import WORKSPACE, RuntimeExample
 
 from ansi_coworker.bridge import (
@@ -20,6 +20,7 @@ from ansi_coworker.bridge import (
     inbox,
     listener,
     recovery,
+    server,
     state,
     turns,
     webhooks,
@@ -202,6 +203,102 @@ class LocalFailures(Example):
             r[0] for r in self.db.execute("SELECT body FROM outbox WHERE kind='error'")
         ]
 
+    async def test_stalled_work_uses_per_turn_progress_and_ignores_waits(self):
+        db = self.db
+        db.execute("UPDATE inbox SET received=1")
+        for event_id in (None, "evt"):
+            db.execute("UPDATE inbox SET event=?", (event_id,))
+            report = await health.snapshot(db, self.root)
+            self.assertIn("turn_stalled", report["alerts"])
+            self.assertEqual(report["stalled"][0]["request"], "session:thread")
+        self.send("runtime.attempt.started")
+        self.assertFalse((await health.snapshot(db, self.root))["stalled"])
+        db.execute("UPDATE turns SET updated=1")
+        self.assertIn("turn_stalled", (await health.snapshot(db, self.root))["alerts"])
+        self.send(
+            "runtime.queue_item.available",
+            {"not_before": int((time.time() + 300) * 1000)},
+        )
+        db.execute("UPDATE turns SET updated=1")
+        self.assertFalse((await health.snapshot(db, self.root))["stalled"])
+        db.execute("UPDATE turns SET retry_at=1")
+        self.assertTrue((await health.snapshot(db, self.root))["stalled"])
+        self.send(
+            "runtime.attempt.completed",
+            {"result": {"wait_requests": [{"handle": "h"}]}},
+        )
+        self.send("runtime.queue_item.completed")
+        db.execute("UPDATE turns SET updated=1")
+        self.assertFalse((await health.snapshot(db, self.root))["stalled"])
+
+    async def test_only_overdue_runnable_delivery_alerts(self):
+        db = self.db
+        state.enqueue(db, "session:thread", "response", PRIVATE)
+        state.enqueue(db, "session:thread", "error", PRIVATE)
+        db.execute("UPDATE outbox SET due=1,queued=1 WHERE remote IS NULL")
+        key = db.execute("SELECT id FROM outbox WHERE kind='response'").fetchone()[0]
+        report = await health.snapshot(db, self.root)
+        self.assertIn("delivery_stalled", report["alerts"])
+        self.assertEqual(report["deliveries"]["overdue"], key)
+        self.assertNotIn(PRIVATE, json.dumps(report))
+        db.execute("UPDATE outbox SET due=? WHERE id=?", (time.time() + 60, key))
+        self.assertNotIn(
+            "delivery_stalled", (await health.snapshot(db, self.root))["alerts"]
+        )
+        db.execute("UPDATE outbox SET due=1,held=1 WHERE id=?", (key,))
+        held = await health.snapshot(db, self.root)
+        self.assertNotIn("delivery_stalled", held["alerts"])
+        self.assertIn("delivery_held", held["alerts"])
+
+    async def test_mismatch_pauses_delivery_without_firing_stall_alerts(self):
+        db = self.db
+        state.enqueue(db, "session:thread", "response", PRIVATE)
+        db.execute("UPDATE outbox SET due=1 WHERE remote IS NULL")
+        db.execute("UPDATE inbox SET received=1")
+        db.execute("UPDATE journal_binding SET blocked=1")
+        db.execute(
+            "INSERT INTO listener_state VALUES(1,'journal_mismatch','socket',1,1)"
+        )
+        self.assertIsNone(db.execute(server.PENDING, (time.time(),)).fetchone())
+        report = await health.snapshot(db, self.root)
+        self.assertIn("journal_mismatch", report["alerts"])
+        self.assertNotIn("delivery_stalled", report["alerts"])
+        self.assertNotIn("turn_stalled", report["alerts"])
+        self.assertEqual(report["deliveries"]["pending"], 1)
+
+    async def test_health_detects_local_ahead_of_head_but_accepts_lost_ack(self):
+        self.db.execute("UPDATE checkpoint SET seq=4")
+        self.db.execute("INSERT INTO listener_state VALUES(1,'connected','socket',1,1)")
+        with (
+            state.channel(self.root, "listener"),
+            patch.object(health, "journal") as live,
+        ):
+            live.return_value = (3, 4)
+            self.assertNotIn(
+                "cursor_mismatch", (await health.snapshot(self.db, self.root))["alerts"]
+            )
+            live.return_value = (1, 2)
+            self.assertIn(
+                "cursor_mismatch", (await health.snapshot(self.db, self.root))["alerts"]
+            )
+
+    async def test_final_turn_cannot_regress_or_rearm_its_deadline(self):
+        self.send("runtime.queue_item.completed")
+        turns.settle(self.db, time.time() + 10)
+        self.send("runtime.queue_item.available")
+        self.send("runtime.attempt.started")
+        self.send("runtime.attempt.completed")
+        self.send("runtime.queue_item.cancelled")
+        self.assertEqual(
+            tuple(
+                self.db.execute(
+                    "SELECT phase,reason,deadline,retry_at FROM turns"
+                ).fetchone()
+            ),
+            ("failed", "silent", None, None),
+        )
+        self.assertEqual(len(self.errors()), 1)
+
     async def test_ordinary_thread_never_enters_example_workflow(self):
         self.send("runtime.attempt.completed")
         self.send(
@@ -303,8 +400,10 @@ class LocalFailures(Example):
 
         async def call(path, record):
             if path == "journal/query":
+                if "after_cursor" in record:
+                    return b'{"cursor":2,"id":"fact-2"}'
                 snapshot.set()
-                return b'{"cursor":3}'
+                return b'{"cursor":3,"id":"output"}'
             return b'{"consumer":"ansi-linear","cursor":3}'
 
         async def records(path, *, after):
@@ -320,7 +419,9 @@ class LocalFailures(Example):
             }
             await asyncio.Event().wait()
 
-        ns = SimpleNamespace(read=read, call=call, records=records)
+        ns = SimpleNamespace(
+            read=read, call=call, records=records, list=paired(self.db)
+        )
         with state.channel(self.root, "listener") as sock:
             worker = asyncio.create_task(
                 listener.bridge(self.root, self.db, SimpleNamespace(namespace=ns), sock)

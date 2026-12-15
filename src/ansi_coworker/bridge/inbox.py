@@ -78,21 +78,9 @@ def checked(db, request):
     )
 
 
-NEXT = """
-SELECT i.*, org, team, EXISTS (
-    SELECT 1 FROM project_drafts d WHERE d.request=i.request
-) AS can_propose_project,
-    i.mode='advice' AND i.board_check IS NULL AND EXISTS (
-        SELECT 1 FROM delegations d WHERE d.thread=i.thread AND d.actor=i.actor
-        AND (EXISTS (SELECT 1 FROM workflow) OR EXISTS (
-            SELECT 1 FROM questions q JOIN inbox asker USING(request)
-            WHERE asker.thread=i.thread AND asker.actor=i.actor AND q.reply IS NULL))
-        AND (i.activity IS NULL OR (d.generation IS NOT NULL AND EXISTS (
-            SELECT 1 FROM inbox first WHERE first.thread=i.thread
-            AND first.activity IS NULL AND first.mode='delegate')))
-    ) AS check_board
-FROM schedulable i JOIN installation
-WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
+# Use the same admission checks for scheduling and diagnostics.
+READY = """
+access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
 AND i.mode IN ('advice','delegate','github','worker','result')
 AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request=i.request AND o.kind='git.source' AND o.remote IS NULL)
 AND NOT EXISTS (SELECT 1 FROM blocked_threads b WHERE b.thread=i.thread)
@@ -109,8 +97,29 @@ AND NOT EXISTS (
 AND (activity IS NULL OR EXISTS (
     SELECT 1 FROM inbox original WHERE original.thread=i.thread
     AND original.mode IN ('advice','delegate') AND original.activity IS NULL AND original.event IS NOT NULL))
+"""
+
+NEXT = (
+    """
+SELECT i.*, org, team, EXISTS (
+    SELECT 1 FROM project_drafts d WHERE d.request=i.request
+) AS can_propose_project,
+    i.mode='advice' AND i.board_check IS NULL AND EXISTS (
+        SELECT 1 FROM delegations d WHERE d.thread=i.thread AND d.actor=i.actor
+        AND (EXISTS (SELECT 1 FROM workflow) OR EXISTS (
+            SELECT 1 FROM questions q JOIN inbox asker USING(request)
+            WHERE asker.thread=i.thread AND asker.actor=i.actor AND q.reply IS NULL))
+        AND (i.activity IS NULL OR (d.generation IS NOT NULL AND EXISTS (
+            SELECT 1 FROM inbox first WHERE first.thread=i.thread
+            AND first.activity IS NULL AND first.mode='delegate')))
+    ) AS check_board
+FROM schedulable i JOIN installation
+WHERE """
+    + READY
+    + """
 ORDER BY i.sequence LIMIT 1
 """
+)
 
 
 def claim(db):

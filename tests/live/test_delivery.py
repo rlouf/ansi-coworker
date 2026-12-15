@@ -4,13 +4,14 @@ import asyncio
 import io
 import json
 import os
+import shlex
 import sqlite3
 import sys
 import time
 from contextlib import closing, redirect_stdout
 from email.utils import formatdate
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import receipts
 from aiohttp import web
@@ -23,7 +24,9 @@ from test_workflow import Board
 
 from ansi_coworker.__main__ import main
 from ansi_coworker.bridge import (
+    health,
     inbox,
+    journal,
     linear,
     listener,
     recovery,
@@ -31,6 +34,13 @@ from ansi_coworker.bridge import (
     state,
     webhooks,
 )
+
+
+def paired(db):
+    identity = db.execute(
+        "UPDATE journal_binding SET confirmed=1 RETURNING identity"
+    ).fetchone()[0]
+    return AsyncMock(return_value=[journal.PAIR_PREFIX + identity])
 
 
 async def wait_row(db, query):
@@ -294,6 +304,86 @@ class Delivery(Example):
 
 
 class Checkpoint(Example):
+    async def test_lost_pairing_receipt_reuses_the_original_identity(self):
+        names = set()
+
+        async def register(path, record):
+            self.assertEqual(record, {"cursor": 0})
+            names.add(path.split("/")[1])
+            raise ConnectionError("committed, receipt lost")
+
+        ns = SimpleNamespace(
+            read=AsyncMock(return_value=b'{"consumer":"ansi-linear","cursor":0}'),
+            list=AsyncMock(return_value=names),
+            call=AsyncMock(side_effect=register),
+        )
+        with self.assertRaisesRegex(ConnectionError, "receipt lost"):
+            await journal.resume(self.db, ns)
+        with closing(state.connect(self.root)) as reopened:
+            self.assertEqual(await journal.resume(reopened, ns), 0)
+            ns.call.assert_awaited_once()
+            names.clear()
+            with self.assertRaises(journal.Mismatch):
+                await journal.resume(reopened, ns)
+            ns.call.assert_awaited_once()
+
+    async def test_legacy_pairing_checks_existing_inputs_before_adoption(self):
+        await self.deliver(event())
+        await self.activity("thought")
+        self.db.execute("UPDATE inbox SET event='evt'")
+        self.db.execute("UPDATE checkpoint SET seq=4")
+        names = set()
+
+        async def register(path, payload):
+            if path == "journal/query":
+                return b'{"id":"output","cursor":4}'
+            name = path.split("/")[1]
+            names.add(name)
+            return json.dumps({"consumer": name, "cursor": 0}).encode()
+
+        cursor = b'{"consumer":"ansi-linear","cursor":3}'
+        ns = SimpleNamespace(
+            read=AsyncMock(
+                side_effect=[
+                    cursor,
+                    FileNotFoundError(),
+                    cursor,
+                    b'{"id":"evt","cursor":1}',
+                ]
+            ),
+            list=AsyncMock(return_value=names),
+            call=register,
+        )
+        with self.assertRaises(journal.Mismatch):
+            await journal.resume(self.db, ns)
+        self.assertFalse(names)
+        self.assertEqual(
+            self.db.execute("SELECT seq FROM journal_binding").fetchone()[0], 0
+        )
+        self.assertEqual(await journal.resume(self.db, ns), 3)
+        self.assertEqual(len(names), 1)
+
+    async def test_same_installation_rejects_a_short_or_divergent_journal(self):
+        self.db.execute("UPDATE checkpoint SET seq=4")
+        # A published input can be ahead of both cursors when the process dies.
+        journal.remember(self.db, 5, "published")
+        ns = SimpleNamespace(
+            read=AsyncMock(return_value=b'{"consumer":"ansi-linear","cursor":3}'),
+            list=paired(self.db),
+            call=AsyncMock(
+                side_effect=[
+                    b"",
+                    b'{"id":"fork","cursor":5}',
+                    b'{"id":"published","cursor":5}',
+                ]
+            ),
+        )
+        for _ in range(2):
+            with self.assertRaises(journal.Mismatch):
+                await journal.resume(self.db, ns)
+        self.assertEqual(await journal.resume(self.db, ns), 3)
+        self.assertEqual(self.db.execute("SELECT seq FROM checkpoint").fetchone()[0], 4)
+
     async def test_v4_preserves_a_held_check_wait_and_withdrawal(self):
         old = self.root / "version4"
         old.mkdir()
@@ -356,7 +446,7 @@ class Checkpoint(Example):
             """)
         for _ in range(2):
             with closing(state.connect(old)) as db:
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
                 self.assertEqual(
                     db.execute("SELECT seq FROM checkpoint").fetchone()[0], 9
                 )
@@ -379,6 +469,7 @@ class Checkpoint(Example):
         webhooks.accept(db, self.config, "initial", event())
         db.execute("UPDATE inbox SET event='evt',attempt='turn'")
         update = {
+            "id": "saved-output",
             "cursor": 1,
             "type": "liaison.update",
             "source": "agent:liaison",
@@ -400,6 +491,8 @@ class Checkpoint(Example):
 
         async def call(path, record):
             nonlocal saved
+            if path == "journal/query":
+                return json.dumps(update).encode()
             self.assertEqual(
                 (path, record), ("consumers/ansi-linear/ctl", {"cursor": 1})
             )
@@ -418,7 +511,7 @@ class Checkpoint(Example):
             saved = 1
             raise ConnectionError("after saving the checkpoint")
 
-        ns = SimpleNamespace(read=read, records=records, call=call)
+        ns = SimpleNamespace(read=read, records=records, call=call, list=paired(db))
 
         async def restart(error):
             with (
@@ -534,6 +627,74 @@ class LogRecovery(LogBoard, Example):
 
 
 class RuntimeDelivery(RuntimeExample):
+    async def test_recover_committed_reply_after_listener_exit_before_wake(self):
+        # Keep the receiver alive throughout. A process exit after SQLite
+        # commit prevents both the datagram and the consumer acknowledgement.
+        tools = self.root / "tools"
+        tools.mkdir()
+        cut = tools / "cut.py"
+        cut.write_text("""
+import os
+from ansi_coworker.__main__ import main
+from ansi_coworker.bridge import listener
+
+collect = listener.collect
+def interrupt(db, event):
+    notify = collect(db, event)
+    if notify and event["type"] == "liaison.update":
+        os._exit(73)
+    return notify
+listener.collect = interrupt
+main()
+""")
+        wrapper = tools / "ansi-coworker"
+        wrapper.write_text(
+            "#!/bin/sh\nexec "
+            + shlex.join([sys.executable, "-I", str(cut)])
+            + ' "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        with patch.object(state, "RESCAN_SECONDS", 60):
+            await self.deliver(event())
+            await self.activity("thought")
+            with patch.dict(self.env, PATH=str(tools) + os.pathsep + self.env["PATH"]):
+                async with self.runtime():
+                    await wait_row(
+                        self.db, "SELECT 1 FROM outbox WHERE kind='response'"
+                    )
+            async with self.runtime():
+                await self.activity("response")
+        self.assertEqual(self.turns, ["session:thread"])
+        self.assertEqual(
+            [p["content"]["type"] for p in self.calls], ["thought", "response"]
+        )
+
+    async def test_swapped_journal_refuses_new_work_until_original_returns(self):
+        self.env["ANSI_SESSION_STORE"] = str(self.root / "original.sqlite")
+        async with self.runtime():
+            await self.deliver(event())
+            await self.activity("thought")
+            await self.activity("response")
+        checkpoint = self.db.execute("SELECT seq FROM checkpoint").fetchone()[0]
+        self.assertGreater(checkpoint, 0)
+        with patch.dict(self.env, ANSI_SESSION_STORE=str(self.root / "empty.sqlite")):
+            async with self.runtime():
+                await wait_row(
+                    self.db,
+                    "SELECT 1 FROM listener_state WHERE phase='journal_mismatch'",
+                )
+                await self.deliver(event("other", "different"))
+                await self.activity("thought", "other")
+                report = await health.snapshot(self.db, self.root)
+                self.assertIn("journal_mismatch", report["alerts"])
+                self.assertEqual(report["journal"]["local"], checkpoint)
+                self.assertEqual(report["work"]["pending_inbox"], 1)
+                self.assertEqual(self.turns, ["session:thread"])
+        async with self.runtime():
+            await self.activity("response", "other")
+            self.assertEqual((await health.snapshot(self.db, self.root))["alerts"], [])
+        self.assertEqual(self.turns, ["session:thread", "session:other"])
+
     async def cursor(self):
         status = json.loads(await self.ansi("runtime", "status", "--json"))
         async with Runtime.connect("unix://" + status["socket"]) as runtime:

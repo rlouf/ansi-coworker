@@ -18,6 +18,7 @@ from . import (
     checkpoints,
     github,
     inbox,
+    journal,
     projects,
     questions,
     repositories,
@@ -25,14 +26,13 @@ from . import (
     state,
     turns,
 )
+from .journal import acknowledge, journal_head, resume
 
 logger = logging.getLogger(__name__)
 UPDATE_VALIDATOR = Draft202012Validator(UPDATE)
 SPECIALIST_VALIDATOR = (
     Draft202012Validator(specialist.extend(UPDATE)) if specialist else None
 )
-# This is a persistent journal cursor. Renaming it would replay events on upgrade.
-CONSUMER = "ansi-linear"
 
 
 async def publish(db, runtime, row):
@@ -52,7 +52,10 @@ async def publish(db, runtime, row):
         payload,
         idempotency_key=f"linear:{row['org']}:{row['request']}",
     )
-    inbox.published(db, row["request"], receipt["event_id"])
+    with state.transaction(db):
+        inbox.published(db, row["request"], receipt["event_id"])
+        journal.remember(db, receipt["cursor"], receipt["event_id"])
+        turns.transition(db, row["request"], "published")
 
 
 def conversation(db, row):
@@ -101,6 +104,7 @@ def collect(db, event):
         )
         if not changed.rowcount:
             return False
+        journal.remember(db, event["cursor"], event["id"])
         db.execute("UPDATE listener_state SET last_event=?", (time.time(),))
         row = turns.correlate(db, event)
         if row is None:
@@ -157,45 +161,6 @@ def respond(db, row, event):
     return True
 
 
-def cursor_value(receipt):
-    try:
-        result = json.loads(receipt)
-        value = result["cursor"]
-        if result["consumer"] == CONSUMER and type(value) is int and value >= 0:
-            return value
-    except (ValueError, KeyError, TypeError):
-        pass
-    raise ConnectionError("Invalid ansi consumer checkpoint")
-
-
-async def resume(db, namespace):
-    cursor = cursor_value(await namespace.read(f"consumers/{CONSUMER}/cursor"))
-    if cursor > db.execute("SELECT seq FROM checkpoint").fetchone()[0]:
-        logger.error("ansi consumer is ahead of local state. Check the paired backups.")
-        raise ConnectionError("Missing local journal history")
-    return cursor
-
-
-async def acknowledge(namespace, cursor):
-    receipt = await namespace.call(f"consumers/{CONSUMER}/ctl", {"cursor": cursor})
-    if cursor_value(receipt) != cursor:
-        raise ConnectionError("Unexpected ansi consumer checkpoint")
-
-
-async def journal_head(namespace):
-    """A local snapshot for an operator check or an expired silence deadline."""
-    data = await namespace.call("journal/query", {"newest_first": True, "limit": 1})
-    if not data.strip():
-        return 0
-    try:
-        cursor = json.loads(data)["cursor"]
-        if type(cursor) is int and cursor >= 0:
-            return cursor
-    except (ValueError, KeyError, TypeError):
-        pass
-    raise ConnectionError("Invalid ansi journal head")
-
-
 async def bridge(root, db, runtime, sock):
     # Recover an ambiguous publish before replaying its completion. Block the
     # stream during subsequent publishes until we know the durable event ID.
@@ -203,6 +168,10 @@ async def bridge(root, db, runtime, sock):
     changed = asyncio.Event()
     tests = {}
     cursor = await resume(db, runtime.namespace)
+    # A previous listener can exit after committing and before notifying the
+    # still-running writer. Replay skips that record, so signal it here too.
+    if db.execute("SELECT 1 FROM delivery_queue LIMIT 1").fetchone():
+        state.wake(root, "writer")
 
     async def drain():
         async with lock:
@@ -297,6 +266,14 @@ async def listen():
             try:
                 async with Runtime.connect("unix://" + socket) as runtime:
                     await bridge(root, db, runtime, sock)
+            except journal.Mismatch:
+                with state.transaction(db):
+                    db.execute("UPDATE journal_binding SET blocked=1")
+                    db.execute("UPDATE listener_state SET phase='journal_mismatch'")
+                logger.error(journal.RESTORE)
+                # Keep the diagnostic visible until the operator stops the
+                # services. Never reset, acknowledge or publish on this pair.
+                await asyncio.Event().wait()
             except (
                 OSError,
                 ProtocolError,

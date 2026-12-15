@@ -31,6 +31,22 @@ from ansi_coworker.bridge import (
 
 
 class Conversations(LogBoard, Scripted):
+    async def test_local_rescan_recovers_lost_notifications_in_both_directions(self):
+        await self.client.close()
+        with patch.object(state, "RESCAN_SECONDS", 0.05), patch.object(state, "wake"):
+            await self.start_receiver()
+            async with self.worker():
+                await self.deliver(event())
+                await self.activity("thought")
+                turn = await self.take("linear.request")
+                await self.complete(turn, {"body": "Recovered"})
+                await self.activity("response")
+                await asyncio.sleep(0.15)
+        self.assertEqual(len(self.keys), 1)
+        self.assertEqual(
+            [x["content"]["type"] for x in self.calls], ["thought", "response"]
+        )
+
     async def test_smoke_checks_only_confirmed_responses_in_one_thread(self):
         async with self.worker():
             await self.deliver(event(), "mention")

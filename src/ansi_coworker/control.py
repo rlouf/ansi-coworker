@@ -19,6 +19,7 @@ from . import (
     wizard,
 )
 from .bootstrap import COMMAND
+from .bridge import journal
 from .github_app import GitHubError
 from .host import require
 from .install import Installation
@@ -336,9 +337,18 @@ def status(target):
     if info["alerts"]:
         ui.warn(", ".join(info["alerts"]))
     if info["expired"] or info["alerts"]:
-        ui.warn(
-            routing.RENEW if info["expired"] else f"Run {COMMAND} setup to reconnect."
-        )
+        if {"journal_mismatch", "cursor_mismatch"} & set(info["alerts"]):
+            ui.warn(journal.RESTORE)
+        elif {"delivery_stalled", "turn_stalled"} & set(info["alerts"]):
+            ui.warn(
+                "Work is overdue. Inspect the queue before retrying. See docs/linear.md#check-a-quiet-thread."
+            )
+        else:
+            ui.warn(
+                routing.RENEW
+                if info["expired"]
+                else f"Run {COMMAND} setup to reconnect."
+            )
         raise SystemExit(1)
 
 

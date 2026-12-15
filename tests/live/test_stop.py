@@ -153,6 +153,7 @@ class Controls(Example):
         self.db.execute("INSERT INTO executions(request) VALUES('session:thread')")
         webhooks.accept(self.db, self.config, "halt", stop())
         result = {
+            "id": "stopped-output",
             "type": "liaison.update",
             "source": "agent:liaison",
             "session_id": "agent/liaison/linear-org-issue",

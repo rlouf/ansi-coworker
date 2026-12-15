@@ -29,6 +29,49 @@ RUNTIME_EVENTS = LIFECYCLE | {
 }
 
 
+# A terminal queue record can still leave a grace period or a human wait.
+# Only their resolution can advance those states. Final outcomes are absorbing.
+FINAL = {"completed", "failed", "cancelled"}
+ACTIVE = {"published", "queued", "running", "retrying"}
+
+
+def transition(
+    db,
+    request,
+    phase,
+    *,
+    queue=None,
+    attempts=0,
+    retry_at=None,
+    terminal=None,
+    reason=None,
+):
+    """The sole writer of the turn phase and its timers, inside the caller's commit."""
+    if phase not in ACTIVE | FINAL | {"settling", "waiting"}:
+        raise ValueError("Unknown turn phase")
+    if (reason is not None) != (phase == "failed") or (
+        retry_at is not None and phase != "retrying"
+    ):
+        raise ValueError("Invalid turn disposition")
+    now = time.time()
+    deadline = now + GRACE_SECONDS if phase == "settling" else None
+    db.execute(
+        """INSERT INTO turns(request,phase,queue_id,attempts,retry_at,terminal,reason,deadline,updated)
+           VALUES(?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(request) DO UPDATE SET
+             phase=excluded.phase, queue_id=coalesce(excluded.queue_id,turns.queue_id),
+             attempts=max(turns.attempts,excluded.attempts), retry_at=excluded.retry_at,
+             terminal=coalesce(excluded.terminal,turns.terminal), reason=excluded.reason,
+             deadline=excluded.deadline, updated=excluded.updated
+           WHERE turns.phase NOT IN ('completed','failed','cancelled')
+             AND excluded.phase!='published'
+             AND (turns.phase NOT IN ('waiting','settling')
+                  OR excluded.phase IN ('completed','failed','cancelled')
+                  OR (turns.phase='settling' AND excluded.phase='waiting'))""",
+        (request, phase, queue, attempts, retry_at, terminal, reason, deadline, now),
+    )
+
+
 def correlate(db, event):
     """Resolve the causal request, checking its exact session and producer."""
     kind = event["type"]
@@ -55,8 +98,8 @@ def correlate(db, event):
             # A queued cancellation can be caused by a cancel request.
             cause = event.get("payload", {}).get("event_id", cause)
     row = db.execute(
-        f"""SELECT i.*, org, access IS NOT NULL AS enabled
-                    FROM work_items i JOIN installation
+        f"""SELECT i.*, org, access IS NOT NULL AS enabled, t.phase, t.queue_id, t.terminal
+                    FROM work_items i JOIN installation LEFT JOIN turns t USING(request)
                     WHERE {parent}
                     AND CASE WHEN i.mode='worker' THEN ? || substr(request,8)
                         ELSE 'agent/liaison/linear-' || org || '-' || issue END = ?""",
@@ -66,7 +109,11 @@ def correlate(db, event):
             event.get("session_id"),
         ),
     ).fetchone()
-    if not row or (update and proposal != (row["mode"] == "worker")):
+    if (
+        not row
+        or row["phase"] in FINAL
+        or (update and proposal != (row["mode"] == "worker"))
+    ):
         return None
     request = row["request"]
     if kind == "runtime.attempt.started":
@@ -96,15 +143,7 @@ def advance(db, row, event, respond):
         db.execute(
             "DELETE FROM questions WHERE request=? AND reply IS NULL", (request,)
         )
-        db.execute(
-            "UPDATE turns SET phase='cancelled',deadline=NULL WHERE request=?",
-            (request,),
-        )
-        return False
-    if db.execute(
-        "SELECT 1 FROM turns WHERE request=? AND phase IN ('failed','cancelled')",
-        (request,),
-    ).fetchone():
+        transition(db, request, "cancelled")
         return False
     if kind == "runtime.wait.created":
         db.execute(
@@ -119,16 +158,11 @@ def advance(db, row, event, respond):
             if row["mode"] == "delegate" and row["activity"]:
                 return questions.retry(db, request)
             return False
-        db.execute(
-            """DELETE FROM executions WHERE waiting=1 AND request IN
-            (SELECT request FROM questions WHERE reply=?)""",
-            (request,),
-        )
-        db.execute(
-            """UPDATE turns SET phase='completed',deadline=NULL WHERE request IN
-            (SELECT request FROM questions WHERE reply=?)""",
-            (request,),
-        )
+        prior = db.execute(
+            "SELECT request FROM questions WHERE reply=?", (request,)
+        ).fetchone()[0]
+        inbox.release(db, prior)
+        transition(db, prior, "completed")
         db.execute("UPDATE inbox SET matched=? WHERE request=?", (event["id"], request))
         return False
     if kind == "runtime.attempt.completed":
@@ -157,7 +191,7 @@ def record_turn(db, row, event):
             if not handle:
                 # Do not bind any output of this attempt. Drain the unpaired
                 # native wait before publishing the next input on the issue.
-                db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
+                finish(db, request, keep_wait=True)
                 return questions.retry(db, request)
             db.execute("INSERT INTO questions VALUES(?,?,NULL)", (request, handle))
     elif not updates:
@@ -251,6 +285,20 @@ def report(db, row, reason):
     LOG.error("Turn ended without a reply (%s). Check ansi-coworker health.", reason)
 
 
+def outcome(db, row, failure=None):
+    """Resolve queue completion and an expired grace period by the same rules."""
+    if row["stopped"] or not row["enabled"]:
+        return "cancelled"
+    if waiting(db, row["request"]):
+        return "waiting"
+    if covered(db, row):
+        return "completed"
+    if failure:
+        report(db, row, failure)
+        return "failed"
+    return "settling"
+
+
 def observe_queue(db, row, event):
     """Follow a single authenticated input or its matched-wait continuation."""
     key, kind = row["request"], event["type"]
@@ -258,18 +306,15 @@ def observe_queue(db, row, event):
     agent = specialist.AGENT if row["mode"] == "worker" else "liaison"
     if payload.get("target_agent", agent) != agent:
         return False
-    previous = db.execute("SELECT * FROM turns WHERE request=?", (key,)).fetchone()
-    if (
-        previous
-        and previous["terminal"]
-        and not (previous["phase"] == "settling" and kind.endswith(".cancelled"))
+    if row["terminal"] and not (
+        row["phase"] == "settling" and kind.endswith(".cancelled")
     ):
         return False
     queue = payload.get("queue_item_id")
-    if previous and previous["queue_id"] and queue and previous["queue_id"] != queue:
+    if row["queue_id"] and queue and row["queue_id"] != queue:
         return False
     attempts = payload.get("attempt_count", payload.get("attempt_number", 0))
-    retry_at = terminal = reason = deadline = None
+    retry_at = terminal = reason = None
     if kind == "runtime.queue_item.available":
         phase = "queued"
         if isinstance(payload.get("not_before"), int):
@@ -286,26 +331,24 @@ def observe_queue(db, row, event):
             finish(db, key)
             if row["mode"] in ("worker", "result"):
                 specialist.cancel(db, key)
-        elif waiting(db, key):
-            phase = "waiting"
-        elif covered(db, row):
-            phase = "completed"
-        elif kind == "runtime.queue_item.dead_lettered":
-            phase = "failed"
-            reason = (
-                "exhausted" if payload.get("reason") == "exhausted" else "permanent"
-            )
-            report(db, row, reason)
         else:
-            phase = "settling"
-            deadline = time.time() + GRACE_SECONDS
-    db.execute(
-        """INSERT INTO turns VALUES(?,?,?,?,?,?,?,?)
-        ON CONFLICT(request) DO UPDATE SET
-          phase=excluded.phase, queue_id=coalesce(excluded.queue_id,turns.queue_id),
-          attempts=max(turns.attempts,excluded.attempts), retry_at=excluded.retry_at,
-          terminal=excluded.terminal, reason=excluded.reason, deadline=excluded.deadline""",
-        (key, phase, queue, attempts, retry_at, terminal, reason, deadline),
+            failure = None
+            if kind == "runtime.queue_item.dead_lettered":
+                failure = (
+                    "exhausted" if payload.get("reason") == "exhausted" else "permanent"
+                )
+            phase = outcome(db, row, failure)
+            if phase == "failed":
+                reason = failure
+    transition(
+        db,
+        key,
+        phase,
+        queue=queue,
+        attempts=attempts,
+        retry_at=retry_at,
+        terminal=terminal,
+        reason=reason,
     )
     return phase == "failed"
 
@@ -319,18 +362,11 @@ def settle(db, cutoff):
             (cutoff,),
         ).fetchall()
         for row in rows:
-            key = row["request"]
-            if row["stopped"] or not row["enabled"]:
-                phase = "cancelled"
-            elif waiting(db, key):
-                phase = "waiting"
-            elif covered(db, row):
-                phase = "completed"
-            else:
-                phase = "failed"
-                report(db, row, "silent")
-            db.execute(
-                "UPDATE turns SET phase=?,reason=?,deadline=NULL WHERE request=?",
-                (phase, "silent" if phase == "failed" else None, key),
+            phase = outcome(db, row, "silent")
+            transition(
+                db,
+                row["request"],
+                phase,
+                reason="silent" if phase == "failed" else None,
             )
         return bool(rows)

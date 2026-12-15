@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import funnel, host, mac_service, routing
 from .bootstrap import COMMAND
-from .bridge import health, linear, state
+from .bridge import health, journal, linear, state
 from .bridge.linear import Config
 from .github_connection import load as github_connection
 from .github_connection import receiver_env
@@ -317,6 +317,7 @@ class Services:
                 )
                 if health.running(target.state, "listener"):
                     row = db.execute("SELECT phase FROM listener_state").fetchone()
+                    require(not row or row[0] != "journal_mismatch", journal.RESTORE)
                     return row and row[0] == "connected"
                 return False
 

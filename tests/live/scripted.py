@@ -18,6 +18,7 @@ class Scripted(Example):
         self.acks = asyncio.Queue()
         self.cursor = 0
         self.keys = []
+        self.markers = set()
 
     @asynccontextmanager
     async def worker(self):
@@ -38,6 +39,10 @@ class Scripted(Example):
     def namespace(self):
         return self
 
+    async def list(self, path):
+        self.assertEqual(path, "consumers")
+        return list(self.markers)
+
     async def read(self, path):
         self.assertEqual(path, "consumers/ansi-linear/cursor")
         return json.dumps({"consumer": "ansi-linear", "cursor": self.cursor}).encode()
@@ -48,6 +53,14 @@ class Scripted(Example):
             yield await self.events.get()
 
     async def call(self, path, record):
+        if path.startswith("consumers/ansi-linear-pair-"):
+            name = path.split("/")[1]
+            self.assertEqual(record, {"cursor": 0})
+            self.markers.add(name)
+            return json.dumps({"consumer": name, "cursor": 0}).encode()
+        if path == "journal/query":
+            seq = record.get("after_cursor", self.cursor - 1) + 1
+            return json.dumps({"cursor": seq, "id": f"event-{seq}"}).encode()
         self.assertEqual(path, "consumers/ansi-linear/ctl")
         self.assertEqual(record["cursor"], self.cursor + 1)
         self.cursor += 1
@@ -59,7 +72,8 @@ class Scripted(Example):
         self.assertNotIn(idempotency_key, self.keys)
         self.keys.append(idempotency_key)
         self.requests.put_nowait((kind, payload))
-        return {"event_id": idempotency_key}
+        # This fixture only streams the consequences of a published input.
+        return {"event_id": idempotency_key, "cursor": self.cursor}
 
     async def take(self, kind, thread="thread"):
         received, payload = await asyncio.wait_for(self.requests.get(), 3)

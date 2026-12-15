@@ -68,6 +68,9 @@ run. The [systemd deployment](deployment.md) has its own upgrade procedure.
 
 Use the **same account** to keep your credentials, team, workspace,
 journal and pending requests, including [legacy installations](#upgrade-from-ansi-linear).
+Keep `bridge.sqlite` and the ansi journal together when moving or restoring
+the installation. If `ansi-coworker status` reports a journal mismatch,
+[check the original pair](linear.md#inspect-and-recover) before restarting.
 Keep these files in place. The command `ansi-coworker uninstall` revokes
 Linear access.
 

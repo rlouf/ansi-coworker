@@ -840,15 +840,31 @@ input key after an interrupted publish. It reads `journal/stream` from
 `consumers/ansi-linear/cursor` and commits the resulting operations and
 local cursor together before advancing `consumers/ansi-linear/ctl`.
 Replaying the gap repeats the checkpoint without creating a second reply.
+At startup the listener also wakes the sender for committed replies.
+Both processes check their local queues at least every five seconds while
+idle, so a missed notification needs no new webhook. This check makes no
+provider requests and respects scheduled retry times.
 
 Stop both processes before upgrading. Back up the private state directory
 and runtime journal together. The first start migrates the queue in place.
 Old unsent activities get a lookup even if their retry count is zero.
-An older receiver could lose the receipt after sending. If the runtime
-cursor is ahead of SQLite, the listener stops accepting journal records.
-Restore the matching pair of backups before continuing. Keep this runtime
-dedicated to one installation. The local store retains history until you
-remove it, including keys needed to reject duplicate events.
+An older receiver could lose the receipt after sending.
+
+Keep the runtime dedicated to one installation. On first connection Coworker
+records a random installation ID in SQLite and as a separate
+`ansi-linear-pair-…` consumer at zero in the journal. This marker never
+advances. Upgrades check the previous checkpoint and a saved input when
+available before pairing. Each reconnect verifies the marker and the most
+recent event ID saved at publication or during replay.
+
+**If you see `journal_mismatch` or `cursor_mismatch`, stop both services.**
+Check that the receiver and runtime use the original directories. If needed,
+[restore the two databases together](deployment.md#back-up-and-inspect-an-offline-restore).
+Keep the original settings and restart the services. Never reset a cursor,
+remove the marker or send another prompt to force recovery. When a mismatch
+is detected, the listener refuses to publish or advance the journal. A live
+receiver can still save and acknowledge incoming webhooks, but queued edits
+and replies wait for a successful pairing.
 
 ### Check a quiet thread
 
@@ -889,6 +905,14 @@ deduplication keys without their request mappings.
 | `work` and `incomplete` | Inspect unpublished inbox entries, running turns, local retry deadlines, parked waits, CI and pending silence checks. Wait for a scheduled retry. Answer a question in its original thread. |
 | `deliveries` and `unresolved_writes` | Check the oldest pending operation and its age in seconds. Use `ansi-coworker deliveries` for the whole queue and [recheck a held operation](#recheck-one-operation) only after inspecting its destination. |
 | `terminal_failures` and `trace` | Follow the original input, matched reply, queue ID, attempts, terminal event and outbound effects. The trace includes linked worker and result turns. `sent` on an error records delivery of the failure message. |
+
+The command exits with an alert when a runnable delivery is at least one
+minute overdue (`delivery_stalled`). Check `deliveries.overdue` for its ID.
+For `turn_stalled`, inspect `stalled` for each request and its last progress.
+The threshold is one minute for queued work and fifteen minutes for a
+running attempt. A scheduled retry gets the full minute after it becomes
+due. Human waits have no time limit. These alerts never cancel work or
+resend a request.
 
 Summary lists show up to 25 entries. Use the exact delivery ID for a
 specific request. For a terminal model failure, repair the model or

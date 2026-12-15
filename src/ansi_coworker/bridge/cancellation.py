@@ -45,6 +45,7 @@ async def drain(db, runtime, root):
             )
         with state.transaction(db):
             turns.finish(db, request)
+            turns.transition(db, request, "cancelled")
         state.wake(root, "writer")
     # One issue shares one ansi session. An unrelated running turn must
     # finish before we can retire a parked wait using subtree cancellation.
@@ -82,4 +83,5 @@ async def drain(db, runtime, root):
                 targets = [row["request"]]
             for key in targets:
                 turns.finish(db, key)
+                turns.transition(db, key, "cancelled")
         state.wake(root, "writer")

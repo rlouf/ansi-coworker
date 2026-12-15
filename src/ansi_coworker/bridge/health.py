@@ -7,7 +7,34 @@ import sqlite3
 import time
 from contextlib import closing
 
-from . import recovery, specialist, state
+from . import inbox, recovery, specialist, state
+
+# These are diagnostic thresholds. They never time out a model, retry an
+# external write or cancel a human wait.
+OVERDUE_SECONDS = 60
+RUNNING_SECONDS = 15 * 60
+
+
+def stalled_turns(db, now, legacy):
+    updated = "NULL" if legacy else "t.updated"
+    return [
+        dict(row)
+        for row in db.execute(
+            f"""SELECT i.request, t.phase, coalesce({updated},i.received) AS last_progress
+            FROM work_items i LEFT JOIN turns t USING(request)
+            LEFT JOIN executions e USING(request)
+            WHERE NOT i.stopped AND NOT coalesce(e.waiting,0)
+              AND (NOT i.finished OR t.phase='settling')
+              AND coalesce(t.phase,'') NOT IN ('waiting','completed','cancelled','failed')
+              AND last_progress <= CASE WHEN t.phase='running' THEN ?1 ELSE ?2 END
+              AND coalesce(t.retry_at,t.deadline,0) <= ?2
+              AND (i.event IS NOT NULL OR i.started=0 OR i.request IN (
+                  SELECT i.request FROM work_items i JOIN installation WHERE {inbox.READY}
+              ))
+            ORDER BY last_progress LIMIT 25""",
+            (now - RUNNING_SECONDS, now - OVERDUE_SECONDS),
+        )
+    ]
 
 
 def running(root, name):
@@ -27,7 +54,7 @@ def running(root, name):
 async def journal(socket):
     from ansi import ProtocolError, Runtime
 
-    from .listener import CONSUMER, cursor_value, journal_head
+    from .journal import CONSUMER, cursor_value, journal_head
 
     try:
         async with asyncio.timeout(3), Runtime.connect("unix://" + socket) as runtime:
@@ -71,6 +98,9 @@ def trace(db, delivery):
 
 
 async def snapshot(db, root, delivery=None):
+    # Compare against a checkpoint taken *before* querying the runtime. The
+    # listener can legitimately advance while we await the journal head.
+    before = db.execute("SELECT seq FROM checkpoint").fetchone()[0]
     info = db.execute("SELECT * FROM listener_state").fetchone()
     phase = "never_started"
     cursor = head = None
@@ -90,14 +120,29 @@ async def snapshot(db, root, delivery=None):
         "SELECT id,queued FROM delivery_queue ORDER BY position LIMIT 1"
     ).fetchone()
     alerts = []
-    if phase != "connected":
+    if info and info["phase"] == "journal_mismatch":
+        alerts.append("journal_mismatch")
+    elif phase != "connected":
         alerts.append("listener_" + phase)
     if not writer:
         alerts.append("receiver_stopped")
     if installed != "enabled":
         alerts.append("access_" + installed)
-    if cursor is not None and (cursor > local or cursor > head):
+    if cursor is not None and (cursor > local or cursor > head or before > head):
         alerts.append("cursor_mismatch")
+    # Read-only health checks also work before the first post-upgrade start.
+    legacy = db.execute("PRAGMA user_version").fetchone()[0] < 6
+    runnable = state.DELIVERY_HEADS if legacy else state.RUNNABLE_DELIVERIES
+    now = time.time()
+    overdue = db.execute(
+        runnable + " AND q.due<=? ORDER BY q.due LIMIT 1",
+        (now - OVERDUE_SECONDS,),
+    ).fetchone()
+    if overdue:
+        alerts.append("delivery_stalled")
+    stalled = [] if "journal_mismatch" in alerts else stalled_turns(db, now, legacy)
+    if stalled:
+        alerts.append("turn_stalled")
     if queue["held"]:
         alerts.append("delivery_held")
     if queue["retrying"]:
@@ -128,13 +173,15 @@ async def snapshot(db, root, delivery=None):
             "lag": head - cursor if cursor is not None else None,
         },
         "work": dict(counts) | (specialist.health(db) if specialist else {}),
+        "stalled": stalled,
         "deliveries": dict(queue)
         | {
+            "overdue": overdue and overdue["id"],
             "oldest": oldest
             and {
                 "id": oldest["id"],
                 "age_seconds": max(0, int(time.time() - oldest["queued"])),
-            }
+            },
         },
         "incomplete": [
             dict(row)

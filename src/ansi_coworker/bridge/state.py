@@ -12,6 +12,10 @@ from uuid import uuid4
 
 from . import specialist
 
+# Datagrams make delivery immediate. If one goes missing, both processes
+# rescan their local queues without polling a provider or advancing a retry.
+RESCAN_SECONDS = 5
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS authorization (
     state TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires REAL NOT NULL
@@ -151,6 +155,12 @@ CREATE TABLE IF NOT EXISTS project_drafts (
 );
 CREATE TABLE IF NOT EXISTS checkpoint (singleton INTEGER PRIMARY KEY CHECK(singleton=1), seq INTEGER NOT NULL);
 INSERT OR IGNORE INTO checkpoint VALUES(1,0);
+-- The last publication can be newer than the last consumed journal record.
+CREATE TABLE IF NOT EXISTS journal_binding (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), identity TEXT NOT NULL,
+    confirmed INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL DEFAULT 0, event TEXT,
+    blocked INTEGER NOT NULL DEFAULT 0
+);
 CREATE INDEX IF NOT EXISTS pending_requests ON inbox(event) WHERE event IS NULL;
 CREATE INDEX IF NOT EXISTS pending_posts ON outbox(due) WHERE remote IS NULL;
 """
@@ -184,6 +194,26 @@ SELECT i.* FROM work_items i WHERE i.stopped=0 OR (
 """
 
 
+# Hold the head of each thread, and the head of the shared issue-edit queue,
+# even when delayed or quarantined.
+DELIVERY_HEADS = """
+SELECT q.* FROM delivery_queue q JOIN installation
+WHERE access IS NOT NULL AND NOT q.held AND NOT EXISTS (
+    SELECT 1 FROM delivery_queue prev WHERE prev.position < q.position
+    AND (prev.thread=q.thread OR
+         (q.edits_issue AND prev.edits_issue AND prev.issue=q.issue)))
+"""
+
+# A receiver can still acknowledge incoming webhooks while the operator
+# repairs a broken pair. No other delivery is runnable until then.
+RUNNABLE_DELIVERIES = (
+    DELIVERY_HEADS
+    + """
+AND (q.kind='thought' OR NOT EXISTS (SELECT 1 FROM journal_binding WHERE blocked))
+"""
+)
+
+
 def directory(env=None):
     env = os.environ if env is None else env
     root = Path(env.get("ANSI_LINEAR_STATE_DIR", ""))
@@ -212,6 +242,9 @@ def directory(env=None):
 def connect(root):
     db = sqlite3.connect(root / "bridge.sqlite", timeout=1, isolation_level=None)
     db.row_factory = sqlite3.Row
+    if db.execute("PRAGMA user_version").fetchone()[0] > 6:
+        db.close()
+        raise ValueError("This store requires a newer version of ansi-coworker.")
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
     db.executescript(SCHEMA)
@@ -257,7 +290,20 @@ def connect(root):
             db.execute("DROP VIEW IF EXISTS work_items")
             db.execute(WORK_ITEMS)
             db.execute(DELIVERABLE)
-            db.execute("PRAGMA user_version=5")
+        if version < 6:
+            if "updated" not in {
+                r["name"] for r in db.execute("PRAGMA table_info(turns)")
+            }:
+                db.execute("ALTER TABLE turns ADD COLUMN updated REAL")
+            db.execute("PRAGMA user_version=6")
+            db.execute(
+                "INSERT OR IGNORE INTO journal_binding(singleton,identity) VALUES(1,?)",
+                (uuid4().hex,),
+            )
+        if not db.execute("SELECT 1 FROM journal_binding").fetchone():
+            raise ValueError(
+                "Missing journal identity. Restore the matching pair of backups."
+            )
     # Keep optional scheduling rules local to this connection. The on-disk
     # views are also read by tools that do not load the example.
     if specialist:
@@ -365,13 +411,14 @@ def wake(root, name):
         try:
             sock.sendto(b"!", str(root / (name + ".sock")))
         except (FileNotFoundError, ConnectionRefusedError, BlockingIOError):
-            # Receiver down (startup drains SQLite) or a wakeup already pending.
+            # Startup and bounded idle waits also drain SQLite.
             pass
 
 
 async def wait(sock, delay=None):
+    timeout = RESCAN_SECONDS if delay is None else min(delay, RESCAN_SECONDS)
     try:
-        async with asyncio.timeout(delay):
+        async with asyncio.timeout(timeout):
             await asyncio.get_running_loop().sock_recv(sock, 1)
     except TimeoutError:
         pass

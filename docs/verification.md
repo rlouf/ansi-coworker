@@ -193,6 +193,10 @@ store and journal and uses the installed listener and actual ansi runtime.
 
 | Interruption | Observed on recovery |
 | --- | --- |
+| Listener exits after committing a response and before waking the sender | Restarting the listener delivers the queued reply once. The receiver stays up and the model runs once. |
+| Drop both local notifications | The local queue checks recover the original request and answer without a new webhook. |
+| Start against an empty replacement journal | The listener reports a mismatch and leaves the input queued. Returning to the original journal delivers one response. |
+| Lose the pairing receipt or substitute an event at the same cursor | Reconnection reuses the saved installation ID. A conflicting event prevents replay. |
 | Roll back the local journal transaction | Neither the queued result nor the new cursor survives. Replay creates one operation. |
 | Lose the checkpoint request or its receipt | The recorded starting cursors were `0, 0, 0, 1` across the rollback and two disconnects. Both checkpoint attempts saw the same committed operation ID from a second SQLite connection. |
 | Lose the response after a label add | Reading the issue restores ownership. A later resume removes only the owned label. |

@@ -18,16 +18,12 @@ from .webhooks import SessionDenied, accept, identifier, signed_json, verify
 
 logger = logging.getLogger(__name__)
 
-# Hold the head of each thread, and the head of the shared issue-edit queue,
-# even when delayed or quarantined. Sleep until the earliest runnable deadline.
-PENDING = """
-SELECT q.* FROM delivery_queue q JOIN installation
-WHERE access IS NOT NULL AND NOT q.held AND NOT EXISTS (
-    SELECT 1 FROM delivery_queue prev WHERE prev.position < q.position
-    AND (prev.thread=q.thread OR
-         (q.edits_issue AND prev.edits_issue AND prev.issue=q.issue)))
+PENDING = (
+    state.RUNNABLE_DELIVERIES
+    + """
 ORDER BY q.due>?1, CASE WHEN q.due<=?1 THEN q.kind!='thought' END, q.due, q.position LIMIT 1
 """
+)
 
 
 async def git_source(linear, row):
