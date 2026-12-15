@@ -67,6 +67,7 @@ class Inspection:
     stale: bool = False
     feedback: str = "Off"
     labels: tuple[tuple[str, str], ...] = ()
+    rejected_session: str | None = None
 
     @property
     def storage(self):
@@ -140,14 +141,16 @@ def _receiver(target):
     return target.receiver.read_text() if target.receiver.exists() else ""
 
 
-def _identity(target):
+def _installation(target):
     if not (target.state / "bridge.sqlite").exists():
-        return None, False
+        return None, False, None
     with managed.database(target) as db:
         row = db.execute(
             "SELECT client,team,org,app,access IS NOT NULL FROM installation"
         ).fetchone()
-        return (row[:4], bool(row[4])) if row else (None, False)
+        if not row:
+            return None, False, None
+        return row[:4], bool(row[4]), managed.rejected_session(db)
 
 
 def inspect(target, *, model=True) -> Inspection:
@@ -175,8 +178,8 @@ def inspect(target, *, model=True) -> Inspection:
     )
     model_files = read("Model files", lambda: ModelFiles.read(target))
     original = read("Linear settings", lambda: _receiver(target), "")
-    identity, authorized = read(
-        "Receiver database", lambda: _identity(target), (None, False)
+    identity, authorized, rejection = read(
+        "Receiver database", lambda: _installation(target), (None, False, None)
     )
 
     def linear():
@@ -235,6 +238,7 @@ def inspect(target, *, model=True) -> Inspection:
         stale=stale,
         feedback=feedback,
         labels=tuple(labels.items()),
+        rejected_session=rejection,
     )
 
 
@@ -434,8 +438,9 @@ def _preflight(change, services, *, prepared=False):
         _receiver(target) == before.original,
         "receiver.env changed. Review it before retrying.",
     )
+    identity, authorized, _ = _installation(target)
     require(
-        _identity(target) == (before.identity, before.authorized),
+        identity == before.identity and authorized == before.authorized,
         "Linear authorization changed. Review it again.",
     )
     if not prepared and isinstance(change.action, Linear):

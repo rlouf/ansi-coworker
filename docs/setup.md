@@ -276,9 +276,10 @@ For board changes and project creation, see [adapt the agent](adapt.md).
 ### If Linear creates a session but ansi never answers
 
 GitHub is optional. Linear expects an initial activity within ten seconds
-of a new session. The HTTPS check tests the public route. The conversation
-test checks local records for a signed delivery, a completed turn and a
-response receipt. It never polls Linear.
+of a new session. **Check all connections** verifies the public route and
+the app’s access to your team. **Test a conversation in Linear** checks
+local records for a signed delivery, a completed turn and a response
+receipt. It never polls Linear.
 
 * If the wizard keeps waiting for a comment, check the **current** webhook
   URL and **Agent session events** on the OAuth app. Select the agent from

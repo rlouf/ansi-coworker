@@ -135,6 +135,8 @@ def display(current):
         ui.warn("The temporary tunnel expired. Renew it before starting the agent.")
     if not current.authorized:
         ui.warn("Linear needs authorization.")
+    if current.rejected_session:
+        ui.warn(current.rejected_session)
     if not current.ready:
         ui.warn("Host setup is incomplete. Run the repair step.")
     if current.stale:

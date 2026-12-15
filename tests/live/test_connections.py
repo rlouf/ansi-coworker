@@ -7,7 +7,7 @@ import json
 import re
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -31,7 +31,7 @@ from ansi_coworker import (
     verification,
     wizard,
 )
-from ansi_coworker.bridge import linear
+from ansi_coworker.bridge import linear, state
 from ansi_coworker.github_app import App
 
 REDIRECT = ORIGIN + settings.CALLBACK
@@ -252,6 +252,22 @@ class Connections(unittest.TestCase):
                 self.assertIn("Start the agent", output)
                 self.assertIn("Change who can use ansi", output)
             self.fixture.cli("setup", "--check")
+
+    def test_dashboard_distinguishes_a_valid_grant_from_a_rejected_session(self):
+        self.first(True)
+        with closing(state.connect(self.target.state)) as db:
+            db.execute(
+                "INSERT INTO rejected_session VALUES(1,?,403,'Check team access.')",
+                (time.time(),),
+            )
+        output = self.fixture.cli("setup", answers=[""])
+        self.assertIn("HTTP 403", output)
+        self.assertIn("Check team access.", output)
+        current = operations.inspect(self.target)
+        with patch.object(directory, "installed", return_value=None):
+            (check,) = operations.verify(current, only=[operations.Probe.LINEAR])
+        self.assertTrue(check.ok)
+        self.assertIn("Test a conversation in Linear", check.detail)
 
     def test_stale_receiver_offers_reload_without_stopping_the_tunnel(self):
         target = self.target

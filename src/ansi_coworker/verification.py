@@ -36,6 +36,7 @@ def _https(current):
 def _linear(current):
     require(current.authorized and current.config, "Authorize Linear first.")
     asyncio.run(directory.installed(current.target, current.config))
+    return "Team access confirmed. Test a conversation in Linear to verify delivery."
 
 
 def _github(current):
