@@ -238,6 +238,15 @@ class Installation:
         # listener, policy hooks and Git helper from its private environment.
         path = os.pathsep.join((sysconfig.get_path("scripts"), os.environ["PATH"]))
         tool = bootstrap.path("ansi")
+        if tool.parent == bootstrap.BUNDLED_HOST:
+            require(
+                all(
+                    (tool.parent / name).is_file()
+                    and os.access(tool.parent / name, os.X_OK)
+                    for name in ("ansi", "ansi-runtime", "ansi-shell-guest")
+                ),
+                "The bundled ansi release is incomplete. Reinstall ansi-coworker.",
+            )
         if tool.is_file():
             return str(tool.parent) + os.pathsep + path
         return path

@@ -32,6 +32,8 @@ jobs:
           test "$(uname -m)" = arm64
           make test-setup prepare-live
           TMPDIR=/private/tmp .venv/bin/python -I tests/live/installed.py
+          .venv/bin/python -I packaging/build.py
+          TMPDIR=/private/tmp .venv/bin/python -I packaging/check.py dist/*.tar.gz
           .venv/bin/python -I src/ansi_coworker/bootstrap.py ansi "$RUNNER_TEMP/ansi-bin"
           .venv/bin/python -I src/ansi_coworker/bootstrap.py boot "$RUNNER_TEMP/boot"
           echo "$RUNNER_TEMP/ansi-bin" >> "$GITHUB_PATH"
@@ -77,6 +79,11 @@ jobs:
       - run: make test-setup
       - name: Install and exercise the standalone wheel in a separate home
         run: .venv/bin/python -I tests/live/installed.py
+      - name: Build, relocate and exercise the self-contained Linux distribution
+        if: matrix.profile == 'release'
+        run: |
+          .venv/bin/python -I packaging/build.py
+          .venv/bin/python -I packaging/check.py dist/*.tar.gz
       - run: make test-offline
         if: matrix.profile == 'release'
       - name: Install the pinned ansi CLI, runtime and guest
@@ -115,7 +122,7 @@ jobs:
             echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  lint.tgz' | sha256sum -c -
             tar -xzf lint.tgz actionlint
           )
-          "$RUNNER_TEMP/actionlint" .github/workflows/regression.yml config/packing-ci.yml
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml config/packing-ci.yml
       - run: make test-runtime
         if: matrix.profile == 'release'
       - name: Verify the TLS route allowlist with a disposable CA

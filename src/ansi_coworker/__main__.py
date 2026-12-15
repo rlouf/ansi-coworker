@@ -18,6 +18,7 @@ from .install import Probe
     invoke_without_command=True,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
+@click.version_option(package_name="ansi-coworker", message="ansi-coworker %(version)s")
 @click.pass_context
 def cli(ctx):
     """Connect ansi to Linear and GitHub.

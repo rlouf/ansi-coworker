@@ -1,0 +1,13 @@
+#!/bin/sh
+# A package manager or a user-local bin directory may link to this launcher.
+set -eu
+umask 077
+file=$0
+while [ -L "$file" ]; do
+    link=$(readlink "$file")
+    case "$link" in
+        /*) file=$link ;;
+        *) file=$(dirname "$file")/$link ;;
+    esac
+done
+exec "$(dirname "$file")/../python/bin/ansi-coworker" "$@"
