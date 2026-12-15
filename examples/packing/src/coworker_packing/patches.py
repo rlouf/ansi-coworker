@@ -5,8 +5,9 @@ import hashlib
 import json
 import time
 
-from ansi_coworker.bridge import checkpoints, github, state, workflow
+from ansi_coworker.bridge import checkpoints, github, inbox, state, workflow
 from ansi_coworker.bridge.linear import Failure
+
 from . import artifacts, drafts, worker
 
 
@@ -97,12 +98,7 @@ def request_change(db, row, data):
 
 
 def internal(db, origin, mode, work_id, body):
-    """Internal events inherit their parent thread and actor solely from the inbox."""
-    db.execute(
-        """INSERT INTO inbox(request,thread,actor,mode,body,received)
-        SELECT ?,thread,actor,?,?,? FROM inbox WHERE request=?""",
-        (mode + ":" + work_id, mode, json.dumps(body), time.time(), origin),
-    )
+    inbox.child(db, origin, mode + ":" + work_id, mode, json.dumps(body))
 
 
 def start(db, job, profile):
@@ -225,9 +221,7 @@ async def dispatch(linear, job):
                 db.execute(
                     "UPDATE patch_jobs SET stage='testing' WHERE id=?", (work_id,)
                 )
-                db.execute(
-                    "INSERT OR IGNORE INTO executions(request) VALUES(?)", (key,)
-                )
+                inbox.reserve(db, key)
             else:
                 if asset:
                     state.finish_write(db, job)
@@ -355,7 +349,7 @@ async def test_job(db, root, job):
     with state.transaction(db):
         if not target(db, job["thread"]):
             return
-        db.execute("DELETE FROM executions WHERE request=?", (key,))
+        inbox.release(db, key)
         if failure:
             result(db, work_id, failure)
         elif drafts.reserve(db, job):

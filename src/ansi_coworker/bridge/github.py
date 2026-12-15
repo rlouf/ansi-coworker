@@ -10,7 +10,7 @@ from datetime import datetime
 
 from aiohttp import ClientError, web
 
-from . import state
+from . import inbox, state
 from .github_policy import INSTALLATION, REPOSITORY, covers
 
 USER_URL = "https://api.github.com/user"
@@ -38,7 +38,7 @@ def grant(db, key, installation, text):
     )
     if directive and REPOSITORY.fullmatch(repo := directive[1].rstrip(".")):
         db.execute("INSERT INTO repo_grants VALUES(?,?,?)", (key, installation, repo))
-        db.execute("UPDATE inbox SET body=? WHERE request=?", (text, key))
+        inbox.verified_body(db, key, text)
 
 
 def draft_url(db, request):
@@ -150,9 +150,7 @@ def command(db, config, key, thread, actor, body):
     match = COMMAND.fullmatch(body.strip())
     if not match:
         return False
-    db.execute(
-        "UPDATE inbox SET mode='watch_command',finished=1 WHERE request=?", (key,)
-    )
+    inbox.command(db, key, "watch_command")
     action, repo, number = match.groups()
     if not config:
         message = "GitHub wakeups are disabled on this installation."
@@ -357,17 +355,14 @@ def accept(db, config, kind, delivery, event):
         # The delivery header is outside the HMAC. Also deduplicate the signed
         # feedback identity, including across unwatch and a later re-watch.
         key = f"github:{data['github_repo'].lower()}:{kind}:{feedback_id}"
-        inserted = db.execute(
-            """INSERT OR IGNORE INTO inbox(request,thread,actor,mode,body,received)
-               VALUES (?,?,?,'github',?,?)""",
-            (
-                key,
-                watch["thread"],
-                "github:" + data["github_actor_id"],
-                body,
-                time.time(),
-            ),
-        ).rowcount
+        inserted = inbox.record(
+            db,
+            key,
+            watch["thread"],
+            "github:" + data["github_actor_id"],
+            "github",
+            body,
+        )
         db.execute(
             "INSERT INTO delivery_requests VALUES(?,?)", ("github:" + delivery, key)
         )

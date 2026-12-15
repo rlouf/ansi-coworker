@@ -17,6 +17,7 @@ from test_runtime import WORKSPACE, RuntimeExample
 
 from ansi_coworker.bridge import (
     health,
+    inbox,
     listener,
     recovery,
     state,
@@ -281,7 +282,7 @@ class LocalFailures(Example):
         self.assertEqual(health.trace(self.db, "original")[0]["phase"], "cancelled")
         state.enqueue(self.db, "session:thread", "error", "already queued")
         with state.transaction(self.db):
-            state.disable(self.db)
+            inbox.disable(self.db)
         await self.start_receiver()
         info = await health.snapshot(self.db, self.root)
         self.assertIn("access_revoked", info["alerts"])
@@ -369,12 +370,12 @@ class LocalFailures(Example):
         )
         self.assertEqual(self.activity_reads, [error["id"], error["id"]])
         self.assertEqual(len(self.calls), 1)
-        self.assertFalse(self.db.execute(listener.NEXT).fetchone())
+        self.assertFalse(self.db.execute(inbox.NEXT).fetchone())
 
     async def test_stop_during_grace_withdraws_the_deadline(self):
         self.send("runtime.queue_item.completed")
         with state.transaction(self.db):
-            state.retire(self.db, "thread")
+            inbox.retire(self.db, "thread")
         turns.settle(self.db, time.time() + 10)
         self.assertFalse(self.errors())
         self.assertEqual(health.trace(self.db, "original")[0]["phase"], "cancelled")

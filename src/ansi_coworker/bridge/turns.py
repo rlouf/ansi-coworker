@@ -3,7 +3,7 @@
 import logging
 import time
 
-from . import specialist, state
+from . import inbox, questions, specialist, state
 
 LOG = logging.getLogger(__name__)
 GRACE_SECONDS = 5
@@ -18,6 +18,177 @@ LIFECYCLE = {
     "runtime.attempt.failed",
     "runtime.attempt.cancelled",
 }
+
+
+RUNTIME_EVENTS = LIFECYCLE | {
+    "runtime.wait.created",
+    "runtime.wait.matched",
+    "runtime.wait.timed_out",
+    "runtime.wait.cancelled",
+    "runtime.attempt.completed",
+}
+
+
+def correlate(db, event):
+    """Resolve the causal request, checking its exact session and producer."""
+    kind = event["type"]
+    proposal = bool(
+        specialist
+        and kind == specialist.OUTPUT
+        and event["source"] == "agent:" + specialist.AGENT
+    )
+    update = proposal or (
+        kind == "liaison.update" and event["source"] == "agent:liaison"
+    )
+    if not update and (event["source"] != "ansi" or kind not in RUNTIME_EVENTS):
+        return None
+    # Outputs and waits belong to the completed attempt. Queue events
+    # reference the input, possibly wrapped by a matched native wait.
+    cause = event.get("caused_by")
+    if update or kind == "runtime.wait.created":
+        parent = "attempt=?"
+    elif kind in ("runtime.wait.cancelled", "runtime.wait.timed_out"):
+        parent = "request IN (SELECT request FROM native_waits WHERE event=?)"
+    else:
+        parent = "(event=?1 OR matched=?1)"
+        if kind == "runtime.queue_item.cancelled":
+            # A queued cancellation can be caused by a cancel request.
+            cause = event.get("payload", {}).get("event_id", cause)
+    row = db.execute(
+        f"""SELECT i.*, org, access IS NOT NULL AS enabled
+                    FROM work_items i JOIN installation
+                    WHERE {parent}
+                    AND CASE WHEN i.mode='worker' THEN ? || substr(request,8)
+                        ELSE 'agent/liaison/linear-' || org || '-' || issue END = ?""",
+        (
+            cause,
+            specialist.SESSION if specialist else None,
+            event.get("session_id"),
+        ),
+    ).fetchone()
+    if not row or (update and proposal != (row["mode"] == "worker")):
+        return None
+    request = row["request"]
+    if kind == "runtime.attempt.started":
+        db.execute(
+            "UPDATE executions SET run=? WHERE request=?",
+            (event.get("run_id"), request),
+        )
+    if row["stopped"] or not row["enabled"]:
+        # Only cancellation.drain retires stopped executions and wakes
+        # their receipts, even if a late result wins the race to this lock.
+        return None
+    return row
+
+
+def advance(db, row, event, respond):
+    """Apply one fact inside the listener's checkpoint transaction.
+
+    The return value tells the listener whether the receiver has work to do.
+    A published question finishes the turn but retains its cancellation handle.
+    """
+    request = row["request"]
+    kind = event["type"]
+    if kind in LIFECYCLE:
+        return observe_queue(db, row, event)
+    if kind in ("runtime.wait.cancelled", "runtime.wait.timed_out"):
+        db.execute("DELETE FROM executions WHERE waiting=1 AND request=?", (request,))
+        db.execute(
+            "DELETE FROM questions WHERE request=? AND reply IS NULL", (request,)
+        )
+        db.execute(
+            "UPDATE turns SET phase='cancelled',deadline=NULL WHERE request=?",
+            (request,),
+        )
+        return False
+    if db.execute(
+        "SELECT 1 FROM turns WHERE request=? AND phase IN ('failed','cancelled')",
+        (request,),
+    ).fetchone():
+        return False
+    if kind == "runtime.wait.created":
+        db.execute(
+            """INSERT INTO native_waits SELECT ?,request FROM executions
+            WHERE request=? AND waiting=1""",
+            (event["id"], request),
+        )
+        return False
+    if kind == "runtime.wait.matched":
+        if not match_reply(db, row, event):
+            finish(db, request)
+            if row["mode"] == "delegate" and row["activity"]:
+                return questions.retry(db, request)
+            return False
+        db.execute(
+            """DELETE FROM executions WHERE waiting=1 AND request IN
+            (SELECT request FROM questions WHERE reply=?)""",
+            (request,),
+        )
+        db.execute(
+            """UPDATE turns SET phase='completed',deadline=NULL WHERE request IN
+            (SELECT request FROM questions WHERE reply=?)""",
+            (request,),
+        )
+        db.execute("UPDATE inbox SET matched=? WHERE request=?", (event["id"], request))
+        return False
+    if kind == "runtime.attempt.completed":
+        return record_turn(db, row, event)
+    finish(db, request, keep_wait=True)
+    return respond(db, row, event)
+
+
+def record_turn(db, row, event):
+    """The completed attempt commits the wait and its structured output together."""
+    result = event.get("payload", {}).get("result", {})
+    output = specialist.OUTPUT if row["mode"] == "worker" else "liaison.update"
+    updates = [
+        p["payload"]
+        for p in result.get("publish_event_requests", [])
+        if p["event_type"] == output and p["at"] is None
+    ]
+    request = row["request"]
+    waits = result.get("wait_requests", [])
+    if waits:
+        # Keep the native cancellation target until the runtime consumes or
+        # cancels it. Only a paired question can authorize a continuation.
+        db.execute("UPDATE executions SET waiting=1 WHERE request=?", (request,))
+        if row["mode"] == "delegate":
+            handle = questions.question_handle(row, updates, waits)
+            if not handle:
+                # Do not bind any output of this attempt. Drain the unpaired
+                # native wait before publishing the next input on the issue.
+                db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
+                return questions.retry(db, request)
+            db.execute("INSERT INTO questions VALUES(?,?,NULL)", (request, handle))
+    elif not updates:
+        inbox.release(db, request)
+
+    # Hold queued replies until the associated activity is in the outbox.
+    db.execute(
+        "UPDATE inbox SET attempt=?,finished=? WHERE request=?",
+        (event["id"], not updates, request),
+    )
+    return False
+
+
+def match_reply(db, row, event):
+    # NEXT releases one reply at a time, even if several arrived during
+    # the previous turn. Each has its own authenticated inbox record.
+    data = event.get("payload", {})
+    if (
+        row["mode"] != "delegate"
+        or not row["activity"]
+        or data.get("event_type") != "linear.reply"
+        or data.get("matched_event_id") != row["event"]
+        or data.get("messages_omitted")
+        or [m["event_id"] for m in data.get("messages", [])] != [row["event"]]
+    ):
+        return False
+    return db.execute(
+        """UPDATE questions SET reply=? WHERE handle=? AND reply IS NULL
+        AND request IN (SELECT request FROM inbox WHERE thread=? AND actor=?)""",
+        (row["request"], data["handle"], row["thread"], row["actor"]),
+    ).rowcount
 
 
 def waiting(db, request):
@@ -42,9 +213,9 @@ def covered(db, row):
     return False
 
 
-def finish(db, request):
+def finish(db, request, *, keep_wait=False):
     db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
-    db.execute("DELETE FROM executions WHERE request=?", (request,))
+    inbox.release(db, request, keep_wait=keep_wait)
 
 
 def report(db, row, reason):
@@ -75,7 +246,7 @@ def report(db, row, reason):
     LOG.error("Turn ended without a reply (%s). Check ansi-coworker health.", reason)
 
 
-def observe(db, row, event):
+def observe_queue(db, row, event):
     """Follow a single authenticated input or its matched-wait continuation."""
     key, kind = row["request"], event["type"]
     payload = event.get("payload", {})

@@ -8,7 +8,7 @@ from uuid import uuid4
 from jsonschema import Draft202012Validator
 
 from ..contracts import PROJECT
-from . import state
+from . import inbox, state
 from .linear import Failure, Uncertain
 
 PROJECT_VALIDATOR = Draft202012Validator(PROJECT)
@@ -24,10 +24,7 @@ def receive(db, config, key, thread, actor, body, created):
     decision = None if created else DECISION.fullmatch(body.strip())
     if decision:
         # Never pass a decision through the model or reinterpret it as a new task.
-        db.execute(
-            "UPDATE inbox SET finished=1, mode='project_decision' WHERE request=?",
-            (key,),
-        )
+        inbox.command(db, key, "project_decision")
         action, code = decision.groups()
         draft = db.execute(
             """

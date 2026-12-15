@@ -12,9 +12,8 @@ from dataclasses import replace
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from . import checkpoints, github, projects, state, workflow
+from . import checkpoints, github, inbox, projects, specialist, state, workflow
 from .linear import SOURCE, Config, Failure, Linear, Uncertain, authorize
-from . import specialist
 from .webhooks import accept, identifier, signed_json, verify
 
 logger = logging.getLogger(__name__)
@@ -120,9 +119,7 @@ def failed(db, row, err):
     denied = err.status in (400, 403, 404)
     if not uncertain:
         if row["mode"] == "stop" and denied:
-            db.execute(
-                "UPDATE inbox SET mode='withdrawn' WHERE request=?", (row["request"],)
-            )
+            inbox.command(db, row["request"], "withdrawn")
             return
         if row["kind"] == "project.create" and (
             denied or (row["tries"] >= 3 and err.status != 429)
@@ -189,7 +186,7 @@ def application(root, db, config, *, linear_only=False):
                 if config.github:
                     config = replace(config, github=await config.github.connected(http))
                 with state.transaction(db):
-                    state.withdraw(db, config.actors)
+                    inbox.withdraw(db, config.actors)
                     github.reconcile(db, config)
                 state.wake(root, "listener")
                 linear = Linear(db, config, http, root=root)

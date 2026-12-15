@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fixture import OVERVIEW, PROJECT, Example, event, reply
 
-from ansi_coworker.bridge import linear, listener, projects, state, webhooks
+from ansi_coworker.bridge import inbox, linear, projects, state, webhooks
 
 
 class ProjectTest(Example):
@@ -15,9 +15,7 @@ class ProjectTest(Example):
         await self.enable_projects()
         await self.deliver(event())
         await self.activity("thought")
-        self.assertTrue(
-            self.db.execute(listener.NEXT).fetchone()["can_propose_project"]
-        )
+        self.assertTrue(self.db.execute(inbox.NEXT).fetchone()["can_propose_project"])
         with state.transaction(self.db):
             self.db.execute("UPDATE inbox SET event='evt',finished=1,attempt='turn'")
             self.assertTrue(
@@ -49,9 +47,7 @@ class ProjectTest(Example):
             self.assertEqual(linear.Config.load().project_creators, {"human"})
         await self.deliver(event())
         await self.activity("thought")
-        self.assertFalse(
-            self.db.execute(listener.NEXT).fetchone()["can_propose_project"]
-        )
+        self.assertFalse(self.db.execute(inbox.NEXT).fetchone()["can_propose_project"])
         self.assertFalse(projects.propose(self.db, "session:thread", PROJECT, OVERVIEW))
         self.assertFalse(self.project_inputs)
 
@@ -95,9 +91,7 @@ class ProjectTest(Example):
     async def test_revision_invalidates_previous_decision(self):
         create, _ = await self.draft()
         await self.deliver(reply("Change the scope", "revise"))
-        self.assertEqual(
-            self.db.execute(listener.NEXT).fetchone()["activity"], "revise"
-        )
+        self.assertEqual(self.db.execute(inbox.NEXT).fetchone()["activity"], "revise")
         await self.deliver(reply(create))
         body, _, _ = await self.activity("response")
         self.assertIn("unavailable", body)
@@ -123,7 +117,7 @@ class ProjectTest(Example):
         repeated, _, _ = await self.activity("response")
         self.assertIn(self.projects[key]["url"], repeated)
         self.assertEqual(len(self.project_inputs), 1)
-        self.assertIsNone(self.db.execute(listener.NEXT).fetchone())
+        self.assertIsNone(self.db.execute(inbox.NEXT).fetchone())
 
     async def test_stop_after_approval_prevents_the_write(self):
         create, _ = await self.draft()

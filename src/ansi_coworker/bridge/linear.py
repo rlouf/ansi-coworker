@@ -17,7 +17,8 @@ from urllib.parse import urlencode, urlsplit
 from aiohttp import ClientError
 
 from .github import GitHub
-from .state import begin_write, disable, finish_write, pending, transaction, wake
+from .inbox import disable
+from .state import begin_write, finish_write, pending, transaction, wake
 
 LOG = logging.getLogger(__name__)
 API = "https://api.linear.app"

@@ -9,10 +9,56 @@ from aiohttp import ClientSession
 from evidence import measurements, milliseconds
 from fixture import Example, event
 
-from ansi_coworker.bridge import linear, listener, questions, server, state, webhooks
+from ansi_coworker.bridge import (
+    inbox,
+    linear,
+    listener,
+    questions,
+    server,
+    state,
+    webhooks,
+)
 
 
 class ReceiverTest(Example):
+    async def test_publish_recovery_reuses_one_reservation(self):
+        await self.deliver(event())
+        await self.activity("thought")
+        first = inbox.claim(self.db)
+        # Simulate the listener dying before it recorded the publish receipt.
+        retry = inbox.claim(self.db)
+        self.assertEqual(first["request"], retry["request"])
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM executions").fetchone()[0], 1
+        )
+        inbox.published(self.db, retry["request"], "input")
+        self.assertIsNone(inbox.claim(self.db))
+
+    async def test_board_check_is_reserved_once_and_cannot_revive_stopped_work(self):
+        await self.deliver(event())
+        await self.activity("thought")
+        self.db.execute("INSERT INTO workflow VALUES(1,'in-progress','review',NULL)")
+        self.db.execute(
+            "INSERT OR IGNORE INTO delegations(thread,actor) VALUES('thread','human')"
+        )
+        row = inbox.claim(self.db)
+        self.assertTrue(row["check_board"])
+        self.assertIsNone(inbox.claim(self.db))
+        self.assertEqual(
+            self.db.execute(
+                "SELECT COUNT(*) FROM outbox WHERE kind='board.start'"
+            ).fetchone()[0],
+            1,
+        )
+        with state.transaction(self.db):
+            inbox.retire(self.db, row["thread"])
+        inbox.checked(self.db, row["request"], True)
+        self.assertIsNone(
+            self.db.execute("SELECT 1 FROM inbox WHERE mode='delegate'").fetchone()
+        )
+        self.assertIsNone(inbox.claim(self.db))
+        self.assertIsNone(self.db.execute("SELECT 1 FROM executions").fetchone())
+
     async def test_long_brief_stays_in_the_inbox_when_reply_context_is_full(self):
         original = "a" * 47000
         await self.deliver(dict(event(), promptContext=original))
@@ -47,7 +93,7 @@ class ReceiverTest(Example):
         original = self.config
         self.config = replace(original, actors={"other"}, project_creators={"other"})
         await self.start_receiver()
-        self.assertEqual(self.db.execute(listener.NEXT).fetchone()["thread"], "allowed")
+        self.assertEqual(self.db.execute(inbox.NEXT).fetchone()["thread"], "allowed")
         self.assertIsNone(self.db.execute("SELECT 1 FROM delivery_queue").fetchone())
         await self.client.close()
         self.config = original
@@ -220,7 +266,7 @@ class ReceiverTest(Example):
         data["agentActivity"]["signal"] = "stop"
         await self.deliver(data)
         await self.deliver(event(prompt="late"))
-        self.assertFalse(self.db.execute(listener.NEXT).fetchone())
+        self.assertFalse(self.db.execute(inbox.NEXT).fetchone())
         self.assertIn("stopped", (await self.activity("response"))[0])
         self.assertEqual(
             self.db.execute("SELECT count(*) FROM inbox WHERE mode!='stop'").fetchone()[
@@ -238,7 +284,7 @@ class ReceiverTest(Example):
                 data={"id": "issue", "completedAt": "today", "teamId": "team"},
             )
         )
-        self.assertFalse(self.db.execute(listener.NEXT).fetchone())
+        self.assertFalse(self.db.execute(inbox.NEXT).fetchone())
         await self.deliver(
             dict(
                 event(),

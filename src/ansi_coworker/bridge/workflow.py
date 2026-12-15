@@ -5,7 +5,7 @@ import logging
 import time
 from datetime import datetime
 
-from . import specialist, state
+from . import inbox, specialist, state
 from .linear import Failure, Uncertain
 
 LOG = logging.getLogger(__name__)
@@ -290,7 +290,7 @@ async def current(linear, key, *, delivery=False, **options):
         return None
     if row["generation"] and grant != row["generation"]:
         with state.transaction(linear.db):
-            state.retire(linear.db, row["thread"])
+            inbox.retire(linear.db, row["thread"])
         return None
     if grant:
         return latest, token, session, grant
@@ -412,10 +412,7 @@ async def dispatch(linear, job):
         elif state.pending(db, job):
             raise Uncertain("cannot verify board update")
         if job["kind"] == "board.start":
-            db.execute(
-                """UPDATE inbox SET mode=? WHERE request=? AND mode='checking'""",
-                ("delegate" if allowed else "advice", job["request"]),
-            )
+            inbox.checked(db, job["request"], allowed)
         db.execute(
             "UPDATE outbox SET remote=?,sent=?,problem=NULL WHERE id=?",
             ("applied" if allowed else "skipped", time.time(), job["id"]),

@@ -13,18 +13,18 @@ from ansi import ProtocolError, Runtime
 from jsonschema import Draft202012Validator
 
 from ..contracts import UPDATE
-
 from . import (
     cancellation,
     checkpoints,
     github,
+    inbox,
     projects,
     questions,
     repositories,
+    specialist,
     state,
     turns,
 )
-from . import specialist
 
 logger = logging.getLogger(__name__)
 UPDATE_VALIDATOR = Draft202012Validator(UPDATE)
@@ -33,63 +33,9 @@ SPECIALIST_VALIDATOR = (
 )
 # This is a persistent journal cursor. Renaming it would replay events on upgrade.
 CONSUMER = "ansi-linear"
-RUNTIME_EVENTS = turns.LIFECYCLE | {
-    "runtime.wait.created",
-    "runtime.wait.matched",
-    "runtime.wait.timed_out",
-    "runtime.wait.cancelled",
-    "runtime.attempt.completed",
-}
-
-NEXT = f"""
-SELECT i.*, org, team, EXISTS (
-    SELECT 1 FROM project_drafts d WHERE d.request=i.request
-) AS can_propose_project,
-    i.mode='advice' AND EXISTS (
-        SELECT 1 FROM delegations d JOIN workflow WHERE d.thread=i.thread AND d.actor=i.actor
-        AND (i.activity IS NULL OR EXISTS (
-            SELECT 1 FROM inbox first WHERE first.thread=i.thread
-            AND first.activity IS NULL AND first.mode='delegate'))
-    ) AND NOT EXISTS (
-        SELECT 1 FROM outbox o WHERE o.request=i.request AND o.kind='board.start'
-    ) AS check_board
-FROM work_items i JOIN installation
-WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
-AND i.mode IN ('advice','delegate','github','worker','result')
-AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request=i.request AND o.kind='git.source' AND o.remote IS NULL)
-AND NOT EXISTS (SELECT 1 FROM blocked_threads b WHERE b.thread=i.thread)
-{specialist.BLOCKED if specialist else ""}
--- A second delegated task cannot replace an unanswered wait in this
--- shared issue session. Mentions and feedback are still runnable.
-AND NOT (i.mode='delegate' AND EXISTS (
-    SELECT 1 FROM questions q JOIN work_items asker USING(request)
-    WHERE q.reply IS NULL AND asker.stopped=0 AND asker.issue=i.issue
-    AND asker.thread!=i.thread))
-AND NOT EXISTS (
-    SELECT 1 FROM inbox busy JOIN threads b USING(thread)
-    WHERE b.issue=i.issue AND busy.finished=0 AND busy.mode!='worker'
-    AND (busy.event IS NOT NULL OR (busy.mode='checking' AND b.stopped=0)))
-AND (activity IS NULL OR EXISTS (
-    SELECT 1 FROM inbox original WHERE original.thread=i.thread
-    AND original.mode IN ('advice','delegate') AND original.activity IS NULL AND original.event IS NOT NULL))
-ORDER BY i.sequence LIMIT 1
-"""
 
 
 async def publish(db, runtime, row):
-    # Reserve the cancellation target before crossing the socket. A stop
-    # can race the publish or arrive after a lost receipt and process crash.
-    with state.transaction(db):
-        if not db.execute(
-            """SELECT 1 FROM work_items JOIN installation
-            WHERE request=? AND stopped=0 AND access IS NOT NULL
-            AND thread NOT IN (SELECT thread FROM blocked_threads)""",
-            (row["request"],),
-        ).fetchone():
-            return
-        db.execute(
-            "INSERT OR IGNORE INTO executions(request) VALUES(?)", (row["request"],)
-        )
     payload = {
         "organization_id": row["org"],
         "team_id": row["team"],
@@ -141,10 +87,7 @@ async def publish(db, runtime, row):
         payload,
         idempotency_key=f"linear:{row['org']}:{row['request']}",
     )
-    db.execute(
-        "UPDATE inbox SET event=? WHERE request=?",
-        (receipt["event_id"], row["request"]),
-    )
+    inbox.published(db, row["request"], receipt["event_id"])
 
 
 def collect(db, event):
@@ -157,149 +100,59 @@ def collect(db, event):
         if not changed.rowcount:
             return False
         db.execute("UPDATE listener_state SET last_event=?", (time.time(),))
-        kind = event["type"]
-        proposal = bool(
-            specialist
-            and kind == specialist.OUTPUT
-            and event["source"] == "agent:" + specialist.AGENT
-        )
-        update = proposal or (
-            kind == "liaison.update" and event["source"] == "agent:liaison"
-        )
-        if not update and (event["source"] != "ansi" or kind not in RUNTIME_EVENTS):
+        row = turns.correlate(db, event)
+        if row is None:
             return False
-        # Outputs and waits belong to the completed attempt. Queue events
-        # reference the input, possibly wrapped by a matched native wait.
-        cause = event.get("caused_by")
-        if update or kind == "runtime.wait.created":
-            parent = "attempt=?"
-        elif kind in ("runtime.wait.cancelled", "runtime.wait.timed_out"):
-            parent = "request IN (SELECT request FROM native_waits WHERE event=?)"
-        else:
-            parent = "(event=?1 OR matched=?1)"
-            if kind == "runtime.queue_item.cancelled":
-                # A queued cancellation can be caused by a cancel request.
-                cause = event.get("payload", {}).get("event_id", cause)
-        row = db.execute(
-            f"""SELECT i.*, org, access IS NOT NULL AS enabled
-                        FROM work_items i JOIN installation
-                        WHERE {parent}
-                        AND CASE WHEN i.mode='worker' THEN ? || substr(request,8)
-                            ELSE 'agent/liaison/linear-' || org || '-' || issue END = ?""",
-            (
-                cause,
-                specialist.SESSION if specialist else None,
-                event.get("session_id"),
-            ),
-        ).fetchone()
-        if not row or (update and proposal != (row["mode"] == "worker")):
-            return False
-        request = row["request"]
-        if kind == "runtime.attempt.started":
-            db.execute(
-                "UPDATE executions SET run=? WHERE request=?",
-                (event.get("run_id"), request),
-            )
-        if row["stopped"] or not row["enabled"]:
-            # Only cancellation.drain retires stopped executions and wakes
-            # their receipts, even if a late result wins the race to this lock.
-            return False
-        if kind in turns.LIFECYCLE:
-            return turns.observe(db, row, event)
-        if kind in ("runtime.wait.cancelled", "runtime.wait.timed_out"):
-            db.execute(
-                "DELETE FROM executions WHERE waiting=1 AND request=?", (request,)
-            )
-            db.execute(
-                "DELETE FROM questions WHERE request=? AND reply IS NULL", (request,)
-            )
-            db.execute(
-                "UPDATE turns SET phase='cancelled',deadline=NULL WHERE request=?",
-                (request,),
-            )
-            return False
-        if db.execute(
-            "SELECT 1 FROM turns WHERE request=? AND phase IN ('failed','cancelled')",
-            (request,),
-        ).fetchone():
-            return False
-        if kind == "runtime.wait.created":
-            db.execute(
-                """INSERT INTO native_waits SELECT ?,request FROM executions
-                WHERE request=? AND waiting=1""",
-                (event["id"], request),
-            )
-            return False
-        if kind == "runtime.wait.matched":
-            if not questions.match_reply(db, row, event):
-                turns.finish(db, request)
-                if row["mode"] == "delegate" and row["activity"]:
-                    return questions.retry(db, request)
-                return False
-            db.execute(
-                """DELETE FROM executions WHERE waiting=1 AND request IN
-                (SELECT request FROM questions WHERE reply=?)""",
-                (request,),
-            )
-            db.execute(
-                """UPDATE turns SET phase='completed',deadline=NULL WHERE request IN
-                (SELECT request FROM questions WHERE reply=?)""",
-                (request,),
-            )
-            db.execute(
-                "UPDATE inbox SET matched=? WHERE request=?", (event["id"], request)
-            )
-            return False
-        if kind == "runtime.attempt.completed":
-            return questions.record_turn(db, row, event)
-        db.execute("DELETE FROM executions WHERE request=? AND waiting=0", (request,))
-        db.execute("UPDATE inbox SET finished=1 WHERE request=?", (request,))
-        if specialist and row["mode"] in ("worker", "result"):
-            specialist.complete(db, row, event.get("payload"))
-            return True
-        data = event.get("payload")
-        if not UPDATE_VALIDATOR.is_valid(data) and not (
-            SPECIALIST_VALIDATOR and SPECIALIST_VALIDATOR.is_valid(data)
-        ):
-            return False
-        outcome = data.get("outcome")
-        if (url := github.draft_url(db, request)) and url not in data["body"]:
-            data["body"] = f"Draft PR {url}\n\n" + data["body"][:7700]
-        if row["mode"] == "github" and (
-            receipt := github.revision_receipt(db, request)
-        ):
-            data["body"] = receipt + "\n\n" + data["body"][:7700]
-        if row["mode"] == "delegate" and outcome == "question":
-            if not db.execute(
-                "SELECT 1 FROM questions WHERE request=?", (request,)
-            ).fetchone():
-                return questions.retry(db, request)
-            body = checkpoints.queue(db, row, data)
-            state.enqueue(db, request, "board.needs_input", "")
-            if specialist:
-                body = specialist.question(db, row, body)
-            state.enqueue(db, request, "elicitation", body)
-        elif specialist and specialist.handle_update(db, row, data):
-            return True
-        elif row["mode"] == "delegate" and (
-            outcome == "ready" or (outcome == "resumed" and row["matched"])
-        ):
-            body = checkpoints.queue(db, row, data)
-            state.enqueue(db, request, "board." + outcome, "")
-            state.enqueue(db, request, "response", body)
-        elif row["mode"] == "delegate" and outcome is None and "work_log" in data:
-            # A progress report is not permission to move the issue to review.
-            state.enqueue(db, request, "response", checkpoints.queue(db, row, data))
-        elif "project" not in data:
-            state.enqueue(db, request, "response", data["body"])
-        elif not projects.propose(db, request, data["project"], data["body"]):
-            state.enqueue(
-                db,
-                request,
-                "error",
-                "I couldn’t prepare this draft. Check project access or ask for a new draft.",
-            )
+        return turns.advance(db, row, event, respond)
+
+
+def respond(db, row, event):
+    """Translate a correlated agent result into ordered, authorized effects."""
+    request = row["request"]
+    if specialist and row["mode"] in ("worker", "result"):
+        specialist.complete(db, row, event.get("payload"))
         return True
+    data = event.get("payload")
+    if not UPDATE_VALIDATOR.is_valid(data) and not (
+        SPECIALIST_VALIDATOR and SPECIALIST_VALIDATOR.is_valid(data)
+    ):
+        return False
+    outcome = data.get("outcome")
+    if (url := github.draft_url(db, request)) and url not in data["body"]:
+        data["body"] = f"Draft PR {url}\n\n" + data["body"][:7700]
+    if row["mode"] == "github" and (receipt := github.revision_receipt(db, request)):
+        data["body"] = receipt + "\n\n" + data["body"][:7700]
+    if row["mode"] == "delegate" and outcome == "question":
+        if not db.execute(
+            "SELECT 1 FROM questions WHERE request=?", (request,)
+        ).fetchone():
+            return questions.retry(db, request)
+        body = checkpoints.queue(db, row, data)
+        state.enqueue(db, request, "board.needs_input", "")
+        if specialist:
+            body = specialist.question(db, row, body)
+        state.enqueue(db, request, "elicitation", body)
+    elif specialist and specialist.handle_update(db, row, data):
+        return True
+    elif row["mode"] == "delegate" and (
+        outcome == "ready" or (outcome == "resumed" and row["matched"])
+    ):
+        body = checkpoints.queue(db, row, data)
+        state.enqueue(db, request, "board." + outcome, "")
+        state.enqueue(db, request, "response", body)
+    elif row["mode"] == "delegate" and outcome is None and "work_log" in data:
+        # A progress report is not permission to move the issue to review.
+        state.enqueue(db, request, "response", checkpoints.queue(db, row, data))
+    elif "project" not in data:
+        state.enqueue(db, request, "response", data["body"])
+    elif not projects.propose(db, request, data["project"], data["body"]):
+        state.enqueue(
+            db,
+            request,
+            "error",
+            "I couldn’t prepare this draft. Check project access or ask for a new draft.",
+        )
+    return True
 
 
 def cursor_value(receipt):
@@ -355,16 +208,8 @@ async def bridge(root, db, runtime, sock):
                 await specialist.schedule(db, root, group, tests)
             await cancellation.drain(db, runtime, root)
             repositories.cleanup(root, db)
-            while row := db.execute(NEXT).fetchone():
-                # Only request a transition when this turn is runnable. The
-                # receiver verifies delegation and holds the app credentials.
+            while row := inbox.claim(db):
                 if row["check_board"]:
-                    with state.transaction(db):
-                        db.execute(
-                            "UPDATE inbox SET mode='checking' WHERE request=?",
-                            (row["request"],),
-                        )
-                        state.enqueue(db, row["request"], "board.start", "")
                     state.wake(root, "writer")
                     continue
                 await publish(db, runtime, row)
