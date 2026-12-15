@@ -360,12 +360,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             f'origin = "{public._base_url.origin()}"',
         )
 
-        # Exercise curl | sh, a real clone and the terminal handoff offline.
-        substitute(
-            upstream / "install.sh",
-            "https://github.com/rlouf/ansi-coworker.git",
-            upstream.as_uri(),
-        )
+        # Start from the checkout launcher to exercise migration of an existing profile.
         for args in (
             ["init", "-q", "-b", "main"],
             ["add", "."],
@@ -385,7 +380,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         process = await asyncio.create_subprocess_exec(
             "script",
             "-qefc",
-            'curl -fsSL "file://$PWD/install.sh" | sh',
+            'git clone -q . "$HOME/ansi-coworker" && exec "$HOME/ansi-coworker/ansi-coworker" setup',
             "/dev/null",
             cwd=upstream,
             env=self.env,

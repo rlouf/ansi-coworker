@@ -11,10 +11,11 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
+from coworker_packing.sample import Settings
+
 from ansi_coworker.bridge.linear import Config
 from ansi_coworker.install import Installation
 from ansi_coworker.provision import new_profile
-from coworker_packing.sample import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config"
@@ -35,7 +36,7 @@ def headings(text):
 
 
 class PublicExamples(unittest.TestCase):
-    def test_installer_requires_a_terminal_and_a_fresh_destination(self):
+    def test_installer_requires_a_terminal_and_preserves_unmanaged_commands(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
         def run(*command):
@@ -60,22 +61,13 @@ class PublicExamples(unittest.TestCase):
         self.assertIn(b"terminal", result.stdout)
         self.assertFalse(checkout.exists())
 
-        previous = home / "ansi-linear"
-        previous.mkdir()
-        (previous / "ansi-linear").touch()
-        result = run("script", "-qefc", "cat install.sh | sh", "/dev/null")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b"upgrade", result.stdout)
-        self.assertFalse(checkout.exists())
-        previous.rename(home / "previous")
-
-        checkout.mkdir()
-        launcher = checkout / "ansi-coworker"
+        launcher = home / ".local/bin/ansi-coworker"
+        launcher.parent.mkdir(parents=True)
         launcher.write_text('#!/bin/sh\ntouch "$HOME/ran"\n')
         launcher.chmod(0o700)
-        result = run("script", "-qefc", "cat install.sh | sh", "/dev/null")
+        result = run("sh", "install.sh", "--no-setup")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b"fresh directory", result.stdout)
+        self.assertIn(b"original package manager", result.stdout)
         self.assertTrue(launcher.exists())
         self.assertFalse((home / "ran").exists())
 

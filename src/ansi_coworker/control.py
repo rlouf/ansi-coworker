@@ -94,7 +94,14 @@ def run(
             raise SystemExit(1)
         return
     if not ui.report(snapshot.checks):
-        ui.note("See docs/setup.md for fixes. Run make demo for the offline example.")
+        if bootstrap.CHECKOUT:
+            ui.note(
+                "See docs/setup.md for fixes. Run make demo for the offline example."
+            )
+        else:
+            ui.note(
+                "See https://github.com/rlouf/ansi-coworker/blob/main/docs/setup.md for fixes."
+            )
         raise SystemExit(1)
     if check:
         return

@@ -15,22 +15,27 @@ reports back in Linear. You decide when to merge and close the issue.
 
 ## Interactive setup
 
-Use **macOS 13+ on Apple Silicon** with vfkit or **x86-64 Ubuntu 24.04**
-with QEMU and KVM. Run this as a regular user in a private terminal with
-curl, Git and Python 3. Have your model API key and Linear workspace
-admin access ready.
+Run as a regular user with a model API key and Linear workspace admin
+access. Coworker includes its own Python, ansi runtime and Linux guest
+helper. You can start it from any directory.
+
+**Apple Silicon Mac with macOS 13+**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-coworker/main/install.sh | sh
+brew install rlouf/tap/ansi-coworker
+ansi-coworker
 ```
 
-The [installer](install.sh) clones the repository into `~/ansi-coworker`
-and starts the [wizard](docs/setup.md) in the same terminal. It stops
-if that directory already exists.
+**x86-64 Ubuntu 24.04 with KVM**
 
-With the [standalone package](docs/setup.md#use-the-installed-command), run
-`ansi-coworker` from any directory. It starts setup, resumes a saved interview
-or opens the dashboard for your existing installation.
+```sh
+curl -fsSL https://github.com/rlouf/ansi-coworker/releases/latest/download/install.sh | sh
+```
+
+The [installer](install.sh) verifies the archive, links
+`~/.local/bin/ansi-coworker` and starts the [wizard](docs/setup.md).
+For existing installations, [stop and upgrade](docs/setup.md#switch-launchers-or-upgrade)
+using the same account.
 
 1. **Check the host and choose a model.** The wizard checks virtualization and asks
    before installing missing tools. Keep your existing ansi model or
@@ -53,7 +58,7 @@ or opens the dashboard for your existing installation.
    Reply to ansi in the same thread with the second prompt. The wizard
    checks that both answers reached Linear.
 
-5. **Connect GitHub (optional).** Run [`./ansi-coworker setup --github`](docs/setup.md#connect-github)
+5. **Connect GitHub (optional).** Run [`ansi-coworker setup --github`](docs/setup.md#connect-github)
    to jump here if Linear is already connected. Choose **Register a GitHub App
    in your browser**. Review the prefilled permissions, install the app on
    the repositories you choose and press Enter. Setup saves the key, discovers
@@ -71,10 +76,10 @@ Once the draft is up, try leaving an inline comment like **Please add a test
 for an empty response.** No mention is needed. The [GitHub guide](docs/setup.md#review-a-draft)
 explains who can request edits and when ansi will stop.
 
-To pause, press Ctrl-C. To resume, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
+To pause, press Ctrl-C. To resume, run `ansi-coworker`.
 Once connected, the same command shows your installation. Use it to change
 who can ask for work, check connections, repair a route or repeat the test.
-Type `?` at a **Help me choose** menu for advice. Use `./ansi-coworker setup --help` to see all setup options.
+Type `?` at a **Help me choose** menu for advice. Use `ansi-coworker setup --help` to see all setup options.
 Already running ansi-linear? [Upgrade your existing installation](docs/setup.md#upgrade-from-ansi-linear).
 You can also [try the offline demo](#try-it-offline) without accounts or a VM.
 
@@ -126,19 +131,19 @@ issues. Only the receiver writes to Linear.
 
 ## Manage the agent
 
-Run these commands from `~/ansi-coworker` as the user who ran setup.
+Run these commands as the user who ran setup.
 
 | Command | What it does |
 | --- | --- |
-| `./ansi-coworker status` | Check the receiver, listener and recent activity. |
-| `./ansi-coworker configure` | Change a setting, such as who can ask ansi to work. |
-| `./ansi-coworker stop` | Stop the agent and any temporary tunnel. |
-| `./ansi-coworker uninstall` | Stop the agent and revoke Linear access. [Keep local files and history](docs/setup.md#disconnect-linear). |
-| `./ansi-coworker start` | Restart the agent if its public URL is still valid. |
+| `ansi-coworker status` | Check the receiver, listener and recent activity. |
+| `ansi-coworker configure` | Change a setting, such as who can ask ansi to work. |
+| `ansi-coworker stop` | Stop the agent and any temporary tunnel. |
+| `ansi-coworker uninstall` | Stop the agent and revoke Linear access. [Keep local files and history](docs/setup.md#disconnect-linear). |
+| `ansi-coworker start` | Restart the agent if its public URL is still valid. |
 
 Tailscale keeps Funnel configured when the agent stops. You can restart
 with the same URL. Stopping a temporary Cloudflare tunnel expires its URL.
-Run `./ansi-coworker setup` to get a new one and update both URLs in Linear. See the
+Run `ansi-coworker setup` to get a new one and update both URLs in Linear. See the
 [setup guide](docs/setup.md) for unattended configuration and the
 [systemd deployment](docs/deployment.md) for automatic startup after a reboot.
 

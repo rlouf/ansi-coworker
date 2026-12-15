@@ -1,6 +1,6 @@
 # Set up ansi-coworker
 
-Start with a dedicated, non-root account, Git, Python 3 and outbound
+Start with a dedicated, non-root account and outbound
 internet access. You need a Linear workspace admin, a test team and a model
 account. SSH works. You can approve Linear in a browser on another computer.
 
@@ -17,74 +17,68 @@ account. SSH works. You can approve Linear in a browser on another computer.
 
 ## Install and start the wizard
 
-With curl installed, run the [installer](../install.sh) in a private
-terminal. For a remote command, allocate a terminal with `ssh -t`.
+Use a private terminal. For a remote command, allocate a terminal with
+`ssh -t`. Both packages include Python, all runtime dependencies and a
+private copy of ansi 0.11.0 with its matching runtime and guest helper.
+Your shell's existing `ansi` command stays independent.
+
+**Apple Silicon macOS** — Homebrew also installs vfkit. The fully qualified
+name adds the tap on the first install. If you already ran `brew tap rlouf/tap`,
+you can use `brew install ansi-coworker`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rlouf/ansi-coworker/main/install.sh | sh
-```
-
-This runs the current installer from `main`. It creates `~/ansi-coworker`,
-clones the repository there and starts `./ansi-coworker setup` with input
-from your terminal. It stops if the path already exists. To resume your
-installation, run `cd ~/ansi-coworker && ./ansi-coworker setup`.
-
-To review a checkout before running setup or choose a different parent
-directory, use Git directly.
-
-```sh
-git clone https://github.com/rlouf/ansi-coworker.git
-cd ansi-coworker
-./ansi-coworker setup
-```
-
-Run `./ansi-coworker setup --help` to see the setup options. Press Ctrl-C
-to pause and repeat `./ansi-coworker setup` from the checkout to resume.
-Type `?` and press Enter at the model provider, public endpoint or GitHub
-access menu to compare the options. You’ll return to the same question.
-Use `NO_COLOR=1 ./ansi-coworker setup` for plain output without color or a
-redrawing countdown. Redirected output also uses this format.
-
-Keep the checkout in place while the services
-are running. Use one receiver and one journal per installation. If you
-already use the [systemd deployment](deployment.md), manage it through that guide.
-
-## Use the installed command
-
-With [uv](https://docs.astral.sh/uv/), install a reviewed wheel in a private
-environment. From a checkout you can build one with `uv build --wheel`.
-Run the following command from the directory containing the wheel, using
-its actual filename.
-
-```sh
-uv tool install ./ansi_coworker-0.1.0-py3-none-any.whl
+brew install rlouf/tap/ansi-coworker
 ansi-coworker
 ```
 
-If your shell cannot find the command, run `uv tool update-shell` and open
-a new terminal. The wheel includes the listener, policy hooks, Git helper
-and templates. You can run it from any directory without activating Python.
-Drop the leading `./` from checkout commands in this guide. A path such
-as `--config ./setup.toml` is relative to the directory you run it from.
+**x86-64 Ubuntu** — Run the [installer](../install.sh) with curl and tar.
+
+```sh
+curl -fsSL https://github.com/rlouf/ansi-coworker/releases/latest/download/install.sh | sh
+```
+
+The installer verifies the SHA-256 checksum before extracting a versioned
+directory under `~/.local/opt/ansi-coworker/releases`. It links
+`~/.local/bin/ansi-coworker` and starts setup. It leaves shell profiles and
+existing checkouts alone. If needed, add `export PATH="$HOME/.local/bin:$PATH"`
+to your shell profile. For an unattended install, end the pipeline with
+`sh -s -- --no-setup`.
+
+For a manual install, download the [release](https://github.com/rlouf/ansi-coworker/releases/latest)
+archive and its matching `.sha256` file. Verify it with `shasum -a 256 -c FILE.sha256`
+and extract it. Run `bin/ansi-coworker` inside the extracted folder.
+Keep the folder together while services use it.
+
+## Use the installed command
 
 In a terminal, `ansi-coworker` starts the wizard, resumes a paused interview
-or opens the existing dashboard. With redirected input or output, the bare
-command prints help. Use `ansi-coworker --help` for help at any time.
+or opens the existing dashboard. Press Ctrl-C to pause. Type `?` at the
+provider, public endpoint or GitHub access menu for advice.
+Use `NO_COLOR=1 ansi-coworker` for plain output. With redirected input or
+output the bare command prints help. `ansi-coworker setup --help` lists setup
+options. Relative paths such as `--config ./setup.toml` start in your current
+directory.
+
+Contributors can still clone the repository and run `./ansi-coworker` from
+the checkout with Python 3 and Git. Prefix commands in this guide with
+`./` when using that launcher. Keep the checkout in place while its services
+run. The [systemd deployment](deployment.md) has its own upgrade procedure.
 
 ### Switch launchers or upgrade
 
-Use the **same account**. Both launchers use the same credentials, team,
-workspace, journal and pending requests, including [legacy installations](#upgrade-from-ansi-linear).
-Keep these files in place. Uninstall revokes Linear access.
+Use the **same account** to keep your credentials, team, workspace,
+journal and pending requests, including [legacy installations](#upgrade-from-ansi-linear).
+Keep these files in place. The command `ansi-coworker uninstall` revokes
+Linear access.
 
-1. Keep the current checkout or wheel until the new command works. Stop
-   the old services with `./ansi-coworker stop` from the checkout or
-   `ansi-coworker stop` for an installed version. Running services keep
-   using the environment that launched them until restarted.
-2. Install the new wheel with `uv tool install` as above. Run
-   `ansi-coworker` and check the team and people on your dashboard.
-   If uv rejects the wheel, you can restart with the previous launcher.
-3. For a stable URL, run `ansi-coworker start` and then
+1. Let active work finish. Run `ansi-coworker stop` or, for a checkout,
+   `./ansi-coworker stop` inside that checkout.
+2. Run `brew update` and `brew upgrade rlouf/tap/ansi-coworker` on macOS.
+   On Linux, rerun the installer. To switch from a checkout, use the
+   first-install command above. If you installed the wheel with uv, remove
+   the old command with `uv tool uninstall ansi-coworker` before switching.
+3. Run `ansi-coworker` and check your team and people on the dashboard.
+   For a stable URL, run `ansi-coworker start` and then
    `ansi-coworker doctor --only services`. Once the listener connects,
    the checkout is no longer needed for these services.
 
@@ -106,10 +100,10 @@ stop the services, move the entire `work` directory aside and choose
 **Repair** in setup. For the default paths, run
 
 ```sh
-./ansi-coworker stop
+ansi-coworker stop
 data="$HOME/.local/share/ansi-coworker"
 mv "$data/work" "$data/work-before-upgrade-$(date +%Y%m%d%H%M%S)"
-./ansi-coworker setup
+ansi-coworker setup
 ```
 
 Use `~/.local/share/ansi-linear` instead if that is where the original
@@ -155,12 +149,13 @@ variables and absolute paths. For systemd, follow the
 
 ## Check the host
 
-1. **Tools.** With your approval, the [launcher](../ansi-coworker) can install
-   uv 0.13.9 and ansi 0.11.0, including the runtime and shell guest, under
-   `~/.local/opt/ansi-coworker`. It checks [pinned SHA-256 digests](../src/ansi_coworker/bootstrap.py).
-   uv installs the locked Python dependencies in `.venv`. The wizard
-   checks vfkit on macOS. On Linux it offers to install QEMU on apt-based
-   systems and grant the current user KVM access.
+1. **Tools.** The standalone package supplies the host executables.
+   On first use, setup downloads and verifies the matching VM boot files.
+   Optional GitHub and tunnel tools download when selected. The
+   [checkout launcher](../ansi-coworker) can install uv and the paired
+   ansi release with your approval. See the [pinned checksums](../src/ansi_coworker/bootstrap.py).
+   The wizard checks vfkit on macOS. On Linux it offers to install QEMU
+   on apt-based systems and grant the current user KVM access.
 2. **Model.** Keep an existing ansi default or choose Anthropic Messages
    or OpenAI Chat Completions. Supply a model ID available to your account
    and a key at the hidden prompt. You can check the model with a small
@@ -178,20 +173,19 @@ variables and absolute paths. For systemd, follow the
    `0700`, private files with mode `0600` and no symlinks. Keep only the
    installed `live/` project under the guest mount `work/`.
 
-`./ansi-coworker setup --check` inspects prerequisites without installing
-host tools, asking for app secrets or making model requests. Run it with
-uv available. If the machine cannot run a guest, try `make demo`. The
+`ansi-coworker setup --check` inspects prerequisites without installing
+host tools, asking for app secrets or making model requests. If the machine cannot run a guest,
+try `make demo` in a checkout. The
 offline example uses Make and Python 3.11+.
 
 ### If ansi doctor fails during setup
 
 The wizard checks the local ansi profile, journal and workspace before
 opening a tunnel. It checks the installed workspace again before saving
-the receiver settings. If a check fails, run this in a private terminal
-from your checkout.
+the receiver settings. If a check fails, run this in a private terminal.
 
 ```sh
-./ansi-coworker doctor --workspace
+ansi-coworker doctor --workspace
 ```
 
 This runs the same local `ansi doctor` with the wizard's model settings.
@@ -200,7 +194,7 @@ first run. It works before Linear authorization and makes no model request.
 Read the `[error]` lines locally. Details can contain private information.
 Keep the journal and saved answers in place.
 
-After fixing the failed check, repeat `./ansi-coworker setup`. If a temporary
+After fixing the failed check, repeat `ansi-coworker setup`. If a temporary
 Cloudflare tunnel stopped, replace **both** the redirect URI and the webhook
 URL on the same Linear OAuth app with the URLs from the new tunnel.
 
@@ -250,7 +244,7 @@ explicitly enable PR feedback in the wizard.
    Use a current client with `unix:` support
    in `tailscale funnel --help`. Your tailnet needs MagicDNS, HTTPS
    certificates and permission to [use Funnel](https://tailscale.com/docs/features/tailscale-funnel).
-2. Run `./ansi-coworker setup` and choose **1 · Tailscale Funnel**. If
+2. Run `ansi-coworker setup` and choose **1 · Tailscale Funnel**. If
    the host needs to connect, the wizard offers to run `sudo tailscale up`.
    Follow Tailscale's sign-in link in a browser. Keep the link private.
 3. Check the hostname and socket before approving publication. The wizard
@@ -267,13 +261,13 @@ explicitly enable PR feedback in the wizard.
 Tailscale remembers the route across reboots, even if you interrupt setup.
 Only the setup probe, temporary authorization callback or running receiver
 listens on that socket.
-`./ansi-coworker stop` closes the receiver and leaves the Funnel in place.
-`./ansi-coworker start` checks the route before starting the agent again.
+`ansi-coworker stop` closes the receiver and leaves the Funnel in place.
+`ansi-coworker start` checks the route before starting the agent again.
 
 To remove the public route, stop the agent and run `tailscale funnel status`.
 Confirm that port 443 serves **only** this installation's `funnel.sock`,
 then run `sudo tailscale funnel --https=443 off`. To switch endpoints, run
-`./ansi-coworker setup` while the agent is stopped, choose to change the
+`ansi-coworker setup` while the agent is stopped, choose to change the
 endpoint and update both URLs in Linear.
 
 ## Connect Linear
@@ -332,11 +326,11 @@ For board changes and project creation, see [adapt the agent](adapt.md).
 GitHub is optional. Linear expects an initial activity within ten seconds
 of a new session. **Check all connections** verifies the public route and
 the app’s access to your team. To investigate a timeout, leave the tunnel
-running and run this from the checkout on the receiver host.
+running and run this on the receiver host.
 
 ```sh
-./ansi-coworker status
-./ansi-coworker doctor --only services --only https --only delivery
+ansi-coworker status
+ansi-coworker doctor --only services --only https --only delivery
 ```
 
 The delivery check reads one page of up to 25 recent Linear sessions and
@@ -363,17 +357,17 @@ delivery, a completed turn and a response receipt. It never polls Linear.
   selected team. If Linear reports HTTP 401, check the signing secret and
   the host clock.
 * If the receiver rejects a signed session, the wizard and
-  `./ansi-coworker status` show the HTTP status and a local hint. For HTTP
+  `ansi-coworker status` show the HTTP status and a local hint. For HTTP
   403, check the app’s identity, team access and allowed user IDs. The
   receiver keeps only the last rejection time, status and fixed hint.
   The next accepted request clears it. Unverified requests cannot set it.
-* If the acknowledgment is pending or held, check `./ansi-coworker status`
+* If the acknowledgment is pending or held, check `ansi-coworker status`
   and [inspect the delivery queue](linear.md#find-a-blocked-reply).
 
 After a timeout, choose **Test a conversation in Linear** in
-`./ansi-coworker setup` for fresh codes. Leave a working tunnel running.
+`ansi-coworker setup` for fresh codes. Leave a working tunnel running.
 
-After updating an existing checkout, run `./ansi-coworker setup`, choose
+After updating an existing checkout, run `ansi-coworker setup`, choose
 **Reload saved settings and keep the tunnel**, then **Test a conversation
 in Linear**. Reload restarts active services, so let any current work finish
 first. The receiver looks up and caches the application ID for the saved
@@ -382,10 +376,10 @@ OAuth client. You can keep the same grant, tunnel and webhook URL.
 ## Connect GitHub
 
 Choose **Connect GitHub** at the end of setup, or run the following command
-in the existing checkout. You can keep the agent and tunnel running.
+on the receiver host. You can keep the agent and tunnel running.
 
 ```sh
-./ansi-coworker setup --github
+ansi-coworker setup --github
 ```
 
 If you started on an older release, run `git pull --ff-only` first. The
@@ -424,7 +418,7 @@ the issue. Creating branches and PRs can trigger GitHub Actions.
    request. Check a real delivery on your next linked draft.
 
 Creating the App in GitHub is separate from activating it locally. If
-you pause after the key is saved, run `./ansi-coworker setup --github`
+you pause after the key is saved, run `ansi-coworker setup --github`
 and choose **Resume GitHub App installation**. The wizard reads
 `github-app.pending` and prints the installation link again. Declining
 activation keeps the registration and key.
@@ -516,7 +510,7 @@ only enables updates in Linear. See [PR routing](linear.md#watch-a-pull-request)
 
 Already using the App with signed feedback? After updating the checkout,
 restart the receiver and runtime to load the new agent and webhook handler.
-You can reapply the saved settings with `./ansi-coworker setup --github`
+You can reapply the saved settings with `ansi-coworker setup --github`
 by choosing **Change access, credentials or PR events**, selecting **Use an
 existing GitHub App** and reusing your credentials and webhook secret. This keeps the tunnel
 running. The wizard reuses the private runtime and keeps the previous
@@ -533,16 +527,16 @@ After the first answer, reply `watch PR #42` with the actual number.
 
 ### Manage GitHub
 
-For an App, choose **Verify PR feedback** in `./ansi-coworker setup` to
+For an App, choose **Verify PR feedback** in `ansi-coworker setup` to
 compare the registered webhook URL and events with this installation.
 You can approve an update to a stale URL. A successful signed route check
 shows when the receiver was reachable. Confirm GitHub delivery separately
 under **Recent Deliveries**. If you use your own proxy, enable both
 GitHub blocks in the Caddy template. If an older Quick Tunnel blocks the
-webhook, run `./ansi-coworker stop` and repeat setup, then update both Linear
+webhook, run `ansi-coworker stop` and repeat setup, then update both Linear
 URLs and the GitHub webhook URL.
 
-Run `./ansi-coworker setup --github` to change access, rotate credentials
+Run `ansi-coworker setup --github` to change access, rotate credentials
 or disconnect. The wizard stores the private key path or personal token and
 optional webhook secret in a private `github.env` next to `receiver.env`.
 Uninstall the App or revoke your token and remove its webhook on GitHub
@@ -551,19 +545,18 @@ publishing setup.
 
 ## Manage the installation
 
-Run commands from the same checkout as the same user. After a curl
-install, run `cd ~/ansi-coworker` first.
+Run commands as the user who ran setup.
 
 | Command | Effect |
 | --- | --- |
-| `./ansi-coworker status` | Inspect local processes, access, listener health and recent activity. A missing or mismatched Funnel or temporary tunnel returns a failing exit code. |
-| `./ansi-coworker setup --check` | Inspect the host, saved connections and process status locally without contacting the providers. |
-| `./ansi-coworker doctor` | Check the live model, receiver, listener, HTTPS, Linear grant and configured GitHub access and feedback. The model check can incur a charge. |
-| `./ansi-coworker stop` | Stop this installation's receiver, runtime and temporary tunnel. Keep Funnel, credentials, authorization, workspace and journal. |
-| `./ansi-coworker uninstall` | Stop the guided installation and [disconnect Linear](#disconnect-linear). |
-| `./ansi-coworker start` | Start an authorized installation with a valid endpoint. Repeated starts reuse the processes. |
-| `./ansi-coworker setup` | Resume setup or see the current installation. Choose a repair, start or stop services, test a conversation or check connections without a model request. Update **both** URLs in Linear when the hostname changes. |
-| `./ansi-coworker configure` | Choose **Change who can use ansi** to replace the allowed list by name and reload active services on approval. Use `--only actor_ids` for manual UUID entry. Restart after manual changes. |
+| `ansi-coworker status` | Inspect local processes, access, listener health and recent activity. A missing or mismatched Funnel or temporary tunnel returns a failing exit code. |
+| `ansi-coworker setup --check` | Inspect the host, saved connections and process status locally without contacting the providers. |
+| `ansi-coworker doctor` | Check the live model, receiver, listener, HTTPS, Linear grant and configured GitHub access and feedback. The model check can incur a charge. |
+| `ansi-coworker stop` | Stop this installation's receiver, runtime and temporary tunnel. Keep Funnel, credentials, authorization, workspace and journal. |
+| `ansi-coworker uninstall` | Stop the guided installation and [disconnect Linear](#disconnect-linear). |
+| `ansi-coworker start` | Start an authorized installation with a valid endpoint. Repeated starts reuse the processes. |
+| `ansi-coworker setup` | Resume setup or see the current installation. Choose a repair, start or stop services, test a conversation or check connections without a model request. Update **both** URLs in Linear when the hostname changes. |
+| `ansi-coworker configure` | Choose **Change who can use ansi** to replace the allowed list by name and reload active services on approval. Use `--only actor_ids` for manual UUID entry. Restart after manual changes. |
 
 The background processes are independent of the terminal. Reboot or
 a host policy that kills user processes at logout can stop them.
@@ -572,12 +565,12 @@ For automatic restart and supervised operation choose the
 
 ### Check one connection
 
-Use `./ansi-coworker setup --check` for local checks. Run `doctor` to
+Use `ansi-coworker setup --check` for local checks. Run `doctor` to
 contact the providers. It reports each result even if an earlier check
 failed. To check just Linear and GitHub access, run
 
 ```sh
-./ansi-coworker doctor --only linear --only github
+ansi-coworker doctor --only linear --only github
 ```
 
 | Pass to `--only` | What it checks |
@@ -634,12 +627,12 @@ the terminal's redacted review when sharing diagnostics.
 
 ### Disconnect Linear
 
-Run `./ansi-coworker uninstall` from the checkout as the user who ran setup.
+Run `ansi-coworker uninstall` as the user who ran setup.
 It reads the wizard’s private settings, stops its processes, revokes the
 Linear refresh token, disables delivery and retires active threads. You
 can run it again safely. To pause and resume later, use `stop` instead.
 
-The checkout, credentials in `receiver.env` and `runtime.env`, workspace,
+Program files, credentials in `receiver.env` and `runtime.env`, workspace,
 plugins, model profile and local history remain on disk. Check the app in
 Linear’s integration settings. Manage Tailscale Funnel and GitHub access
 separately. To reconnect, run setup again and start a new Linear thread.
@@ -652,7 +645,7 @@ uninstall` with the original receiver environment loaded. An explicit
 
 The wizard keeps unfinished answers, including any secrets entered so
 far, in `~/.local/state/ansi-coworker/setup.pending`. Declining at review or
-running `./ansi-coworker setup --discard-draft` removes the draft. Setup
+running `ansi-coworker setup --discard-draft` removes the draft. Setup
 reuses completed directories and preserves existing workspace edits.
 Cancelling before startup completes stops processes created by that run.
 A temporary URL can change when you resume.
@@ -675,7 +668,7 @@ and restore the selected journal together with `bridge.sqlite`, which records
 the listener's position in that journal.
 
 For a wrong client or secret, stop the managed processes, correct the
-setting with `./ansi-coworker configure` and rerun setup. Keep the same
+setting with `ansi-coworker configure` and rerun setup. Keep the same
 team and client after authorization. Stopping services leaves the grant
 active. See [diagnostics and revocation](quickstart.md#stop-or-investigate)
 before retiring a host.
@@ -691,15 +684,14 @@ Never put secrets in TOML or command arguments.
 test -e "$HOME/ansi-coworker.toml" || install -m 0600 config/setup.toml.example "$HOME/ansi-coworker.toml"
 ```
 
-Install the [pinned tools](quickstart.md#install-the-local-tools) and
-configure your model first. Preview or apply without prompting.
+Configure your model first. Preview or apply without prompting.
 
 ```sh
-./ansi-coworker setup --config "$HOME/ansi-coworker.toml"
-./ansi-coworker setup --config "$HOME/ansi-coworker.toml" --apply
+ansi-coworker setup --config "$HOME/ansi-coworker.toml"
+ansi-coworker setup --config "$HOME/ansi-coworker.toml" --apply
 ```
 
-Repeat apply to resume. Use `./ansi-coworker configure --config FILE --apply`
+Repeat apply to resume. Use `ansi-coworker configure --config FILE --apply`
 for edits. Include only settings to change. To rotate both secrets, set
 `rotate_secrets = true` and supply both new secrets. Remove the flag
 after rotation. Unattended apply prepares files and leaves network
@@ -708,7 +700,7 @@ has the same stopping point.
 
 ## Connect the prepared host
 
-Run `./ansi-coworker setup` to finish authorization and startup interactively.
+Run `ansi-coworker setup` to finish authorization and startup interactively.
 For separate foreground processes, follow the [manual quickstart](quickstart.md#prepare-the-host).
 Use the shared path exports and skip the file and plugin installation
 steps. In the runtime terminal, select the same journal shown at review

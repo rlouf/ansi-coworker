@@ -17,6 +17,9 @@ CHECKOUT = (
     PACKAGE.parent.name == "src" and (PACKAGE.parents[1] / "pyproject.toml").is_file()
 )
 RESOURCES = PACKAGE.parents[1] if CHECKOUT else PACKAGE / "_assets"
+# Only the standalone archive contains this directory. The host, runtime
+# and guest must come from the same verified release even after a brew upgrade.
+BUNDLED_HOST = RESOURCES / "host"
 
 COMMAND = "ansi-coworker"
 if CHECKOUT:
@@ -148,11 +151,15 @@ def install_name():
 
 
 def path(tool):
+    if tool == "ansi" and not CHECKOUT and BUNDLED_HOST.is_dir():
+        return BUNDLED_HOST / "ansi"
     return Path.home() / ".local/opt" / install_name() / tools()[tool][1][:16] / tool
 
 
 def install(tool):
     binary = path(tool)
+    if binary.parent == BUNDLED_HOST:
+        return binary
     root = binary.parent.parent
     if not os.getuid():
         raise ValueError("Run setup as a regular user without sudo.")

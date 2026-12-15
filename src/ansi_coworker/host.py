@@ -209,7 +209,9 @@ def model(probe, run):
 
 
 def version(run):
-    error = f"install the paired ansi v{ANSI_VERSION} release"
+    error = (
+        f"Reinstall ansi-coworker or install the paired ansi v{ANSI_VERSION} release."
+    )
     require(
         run("ansi", "--version", raw=True, error=error)
         == f"ansi {ANSI_VERSION}".encode(),

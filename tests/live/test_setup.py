@@ -521,10 +521,10 @@ class Setup(unittest.TestCase):
         output = self.cli("setup", "--prepare-only", answers=["y"], status=1)
         self.assertIn(f"install the paired ansi v{bootstrap.ANSI_VERSION}", output)
         self.assertIn("/dev/kvm", output)
-        self.assertIn("make demo", output)
+        self.assertIn("docs/setup.md", output)
         self.assertEqual(self.hidden, 0)
         self.assertFalse(self.target.state.exists())
-        self.assertIn("make demo", self.cli("setup", *self.args, status=1))
+        self.assertIn("docs/setup.md", self.cli("setup", *self.args, status=1))
 
     def test_only_guided_setup_can_tighten_model_permissions_with_consent(self):
         profile = self.target.profile
