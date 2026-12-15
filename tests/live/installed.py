@@ -50,7 +50,13 @@ class Installed(unittest.TestCase):
         private = scripts / "python"
         cli = root / "bin/ansi-coworker"
         # Deliberately keep both the checkout and tool bin directories off PATH.
-        env = {"HOME": str(home), "PATH": f"{caller}:/usr/bin:/bin"}
+        # macOS /tmp is a symlink. The disposable profiles must use the
+        # canonical directory too, just like a real private home.
+        env = {
+            "HOME": str(home),
+            "PATH": f"{caller}:/usr/bin:/bin",
+            "TMPDIR": str(root),
+        }
         for suffix in ("", "-git", "-github-policy", "-read-policy"):
             name = "ansi-coworker" + suffix
             self.assertTrue(os.access(scripts / name, os.X_OK))
