@@ -129,6 +129,11 @@ print(target.tools_path())
     )
     assert "Ran 1 test" in result, result
     print(result)
+    # A damaged distribution must not mix a host with a guest found on PATH.
+    (assets / "host/ansi-shell-guest").unlink()
+    assert "bundled ansi release is incomplete" in run(
+        cli, "setup", "--check", status=1
+    )
 
 
 if __name__ == "__main__":

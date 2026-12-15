@@ -78,7 +78,7 @@ install_ansi_coworker() {
     echo "Installed $command. Existing checkouts and settings are unchanged."
     if [ "$(command -v ansi-coworker || true)" != "$command" ]; then
         echo 'To use this version, add the following line to your shell profile.'
-        echo 'export PATH="$HOME/.local/bin:$PATH"'
+        echo "export PATH=\"\$HOME/.local/bin:\$PATH\""
     fi
     if [ "$setup" = yes ]; then
         exec "$command"
