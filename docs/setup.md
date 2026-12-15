@@ -22,9 +22,9 @@ Use a private terminal. For a remote command, allocate a terminal with
 private copy of ansi 0.11.0 with its matching runtime and guest helper.
 Your shell's existing `ansi` command stays independent.
 
-**Apple Silicon macOS** — Homebrew also installs vfkit. The fully qualified
-name adds the tap on the first install. If you already ran `brew tap rlouf/tap`,
-you can use `brew install ansi-coworker`.
+**Apple Silicon macOS** — Use the full formula name for the first install.
+Homebrew adds the tap and installs vfkit. The short form
+`brew install ansi-coworker` requires both the tap and trust for the formula.
 
 ```sh
 brew install rlouf/tap/ansi-coworker
