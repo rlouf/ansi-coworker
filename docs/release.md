@@ -1,11 +1,28 @@
-# ansi-coworker 0.1.0 release report
+# ansi-coworker release report
 
-**Decision for 14 December 2026 — Hold publication.** The automated run
-uses real ansi and synthetic providers. Live Linear delivery, the picker
-and a real model still need verification. The independent installation
-by a second operator was skipped. No tag has been published.
+## v0.1.1 recovery and upgrades
 
-## Draft release notes
+Coworker rechecks its queues when a notification is lost and verifies
+that the bridge database and ansi journal belong together before resuming.
+The [regression run for the recovery changes](https://github.com/rlouf/ansi-coworker/actions/runs/49634453247)
+tested an interrupted reply and a replaced journal on Linux and Apple
+Silicon with ansi 0.11.0 and local provider fixtures. Linux also exercised
+the guest and a cold restart of the installed services.
+
+Before [upgrading](setup.md#switch-launchers-or-upgrade), stop both services
+and back up the bridge state and journal together. The first start migrates
+the store from schema 5 to 6. For rollback, restore the pre-upgrade pair
+with the previous release. See [recovery instructions](linear.md#inspect-and-recover)
+and [published downloads](https://github.com/rlouf/ansi-coworker/releases/latest).
+
+## Original v0.1.0 rehearsal
+
+The results below cover the 14 December 2026 rehearsal, before
+[v0.1.0 shipped](https://github.com/rlouf/ansi-coworker/releases/tag/v0.1.0).
+It used real ansi and synthetic providers. Live Linear delivery, the picker,
+a real model and installation by a second operator were outside that run.
+
+### Draft release notes
 
 Ask a question in a Linear thread or delegate the sample CLI change from
 the assignee picker. The signed webhook wakes ansi. A question can wait
@@ -24,7 +41,7 @@ its bundled MCP hooks, see [runtime setup](runtime.md).
 
 | Component | Configuration exercised |
 | --- | --- |
-| Source | `ansi-coworker` 0.1.0 from [project metadata](../pyproject.toml), proposed tag `v0.1.0` |
+| Source | The project was named `ansi-linear` 0.1.0 at the [tested revision](https://github.com/rlouf/ansi-coworker/blob/d5db166e69319640e6142d7e38faf86d16a8e0e9/pyproject.toml). |
 | Runtime | [ansi v0.10.0](https://github.com/rlouf/ansi/releases/tag/v0.10.0) with its matching runtime and shell guest. Python SDK pinned to `487cfbd4` in the [tested lockfile](https://github.com/rlouf/ansi-coworker/blob/d5db166e69319640e6142d7e38faf86d16a8e0e9/uv.lock). |
 | Clean clone | Debian 13 x86-64, Python 3.12.14, uv 0.13.9, Git 2.56.1, Bubblewrap 0.12.0. Local APIs, real listener, journal, Git and isolated tests. |
 | Hosted installation | Ubuntu 24.04 x86-64, systemd, Caddy 2.10.2 with local TLS, QEMU/KVM, a local Linux guest boot fix and the Ubuntu Bubblewrap profile. |
@@ -153,9 +170,7 @@ then retire the isolated data and backups. `make reset` only resets the demo.
 
 ## Publication
 
-Resolve live findings and record the release decision on the reviewed
-revision. After explicit publication approval, use the merged, tested
-commit for the annotated `v0.1.0` tag. Include the draft notes above,
-compatibility, remaining limitations, evidence and removal links pinned
-to that commit. Link the repository, release and sanitized report from
-the project after publication.
+The [release workflow](../.github/workflows/release.yml) builds and tests
+both archives from the version tag before publishing them with the installer
+and SHA-256 checksums. The [Homebrew tap](https://github.com/rlouf/homebrew-tap)
+tests the Apple Silicon formula before updating it.

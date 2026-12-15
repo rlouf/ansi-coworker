@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ansi-coworker"
-version = "0.1.0"
+version = "0.1.1"
 description = "An asynchronous AI coworker for Linear and GitHub, powered by ansi"
 readme = "README.md"
 requires-python = ">=3.11"
