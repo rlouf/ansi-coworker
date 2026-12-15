@@ -28,6 +28,10 @@ The [installer](install.sh) clones the repository into `~/ansi-coworker`
 and starts the [wizard](docs/setup.md) in the same terminal. It stops
 if that directory already exists.
 
+With the [standalone package](docs/setup.md#use-the-installed-command), run
+`ansi-coworker` from any directory. It starts setup, resumes a saved interview
+or opens the dashboard for your existing installation.
+
 1. **Check the host and choose a model.** The wizard checks virtualization and asks
    before installing missing tools. Keep your existing ansi model or
    configure OpenAI or Anthropic. The optional model check may incur a charge.

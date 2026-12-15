@@ -11,9 +11,11 @@ import sqlite3
 import ssl
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -21,9 +23,11 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from fixture import APPLICATION_ID, event
 from host_proxy import proxy
+from installed import build, install, tool_env
 from test_runtime import WORKSPACE, RuntimeExample
 
-from ansi_coworker import guided
+from ansi_coworker import guided, managed
+from ansi_coworker.install import Installation
 
 
 class FirstRun(unittest.IsolatedAsyncioTestCase):
@@ -34,6 +38,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             self.revocations += 1
             return web.Response()
         if request.path == "/oauth/token":
+            self.grants += 1
             form = await request.post()
             self.assertTrue(form["client_secret"] == self.secret)
             return web.json_response(
@@ -123,21 +128,160 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             content=json.dumps({"body": "Five, doubled to ten."})
         )
 
-    async def command(self, name):
+    async def deliver(self, public, message, activity):
+        payload = event(prompt=activity)
+        payload["oauthClientId"] = APPLICATION_ID
+        payload["agentSession"]["creatorId"] = self.actor
+        payload["agentSession"]["issue"]["teamId"] = self.team
+        if activity:
+            payload["agentActivity"]["userId"] = self.actor
+            payload["agentActivity"]["content"]["body"] = message
+        else:
+            payload["promptContext"] = message
+        body = json.dumps(payload).encode()
+        headers = {
+            "Linear-Signature": hmac.digest(
+                self.signing.encode(), body, hashlib.sha256
+            ).hex(),
+            "Linear-Delivery": str(uuid4()),
+        }
+        for _ in range(2):
+            async with public.post(
+                "/webhooks/linear", data=body, headers=headers
+            ) as response:
+                self.assertEqual(response.status, 200)
+
+    async def command(self, *args, launcher=None):
+        # The bare invocation gets a real terminal and Enter to leave the dashboard.
+        cmd = (
+            [launcher or self.launcher, *args]
+            if args
+            else [
+                "script",
+                "-qefc",
+                'exec "$UV_TOOL_BIN_DIR/ansi-coworker"',
+                "/dev/null",
+            ]
+        )
         proc = await asyncio.create_subprocess_exec(
-            "./ansi-coworker",
-            name,
-            cwd=self.checkout,
+            *cmd,
+            cwd=self.cwd,
             env=self.env,
-            stdin=asyncio.subprocess.DEVNULL,
+            stdin=asyncio.subprocess.DEVNULL if args else asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        output, _ = await asyncio.wait_for(proc.communicate(), 65)
-        self.assertEqual(proc.returncode, 0, name)
+        output, _ = await asyncio.wait_for(
+            proc.communicate(None if args else b"\n"), 120
+        )
+        self.assertEqual(proc.returncode, 0, args)
+        for secret in (self.secret, self.signing, self.model, self.refresh):
+            self.assertFalse(secret.encode() in output)
         return output
 
-    async def test_terminal_to_two_responses(self):
+    async def upgrade(self, upstream, home, public):
+        root = home.parent
+        with patch.dict(os.environ, HOME=str(home)):
+            target = Installation()
+        store = target.state / "bridge.sqlite"
+        inodes = [p.stat().st_ino for p in (target.journal, store)]
+        secrets = (target.receiver, target.runtime, target.profile)
+        original = [p.read_bytes() for p in secrets]
+        instructions = target.workspace / "agents/liaison.md"
+        instructions.write_text(instructions.read_text() + "\nLocal edit.\n")
+
+        # Switch launchers while the old services are still running.
+        wheel = await asyncio.to_thread(build, upstream, root / "dist", self.env)
+        await asyncio.to_thread(install, wheel, self.env)
+        previous = self.launcher
+        self.launcher = root / "bin/ansi-coworker"
+        self.assertIn(b"Operator (tester)", await self.command())
+        self.assertIn(b"connected", await self.command("status"))
+
+        # A receiver can be ahead of the listener at shutdown. Leave one signed
+        # request waiting in the same conversation across the package upgrade.
+        await asyncio.to_thread(managed.Services(target).stop, "runtime")
+        question = "What did I ask you to double?"
+        await self.deliver(public, question, "pending")
+        await self.command("stop")
+        with managed.database(target) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM inbox WHERE activity='pending' AND event IS NULL"
+                ).fetchone()[0],
+                1,
+            )
+
+        # A second version exists only in this disposable copy.
+        project = upstream / "pyproject.toml"
+        version = tomllib.loads(project.read_text())["project"]["version"]
+        upgraded = version + ".post1"
+        project.write_text(
+            project.read_text().replace(
+                f'version = "{version}"', f'version = "{upgraded}"'
+            )
+        )
+        new = await asyncio.to_thread(build, upstream, root / "upgrade", self.env)
+        broken = root / new.name
+        broken.write_bytes(b"truncated")
+        failed = await asyncio.to_thread(install, broken, self.env, check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b"Operator (tester)", await self.command())
+        await asyncio.to_thread(install, new, self.env)
+        self.assertTrue(
+            list(
+                (root / "tools/ansi-coworker").glob(
+                    f"lib/python*/site-packages/ansi_coworker-{upgraded}.dist-info"
+                )
+            )
+        )
+        self.assertEqual(
+            await self.command("setup", "--check", launcher=previous),
+            await self.command("setup", "--check"),
+        )
+
+        # Neither the source, the editable environment nor its scripts are
+        # available from here. A lookalike listener on PATH must never run.
+        previous.parent.rename(root / "retired")
+        upstream.rename(root / "retired-upstream")
+        self.cwd = root / "other repo"
+        self.cwd.mkdir()
+        fake = self.cwd / "ansi-coworker"
+        fake.write_text("#!/bin/sh\nexit 42\n")
+        fake.chmod(0o700)
+        self.env["PATH"] = str(self.cwd) + os.pathsep + self.env["PATH"]
+        self.assertIn(b"Operator (tester)", await self.command())
+        (self.cwd / "setup.toml").write_text(f'team_id = "{self.team}"\n')
+        self.assertIn(
+            b"Nothing changed", await self.command("setup", "--config", "./setup.toml")
+        )
+        await self.command("start")
+        await self.deliver(public, question, "pending")
+        async with asyncio.timeout(90):
+            while len(self.answers) < 3:
+                await asyncio.sleep(0.1)
+        await self.command("doctor", "--only", "services")
+        self.assertIn(b"connected", await self.command("status"))
+        self.assertEqual(self.answers, ["thread"] * 3)
+        self.assertEqual(self.grants, 1)
+        with managed.database(target) as db:
+            grant = db.execute("SELECT team,refresh FROM installation").fetchone()
+            self.assertEqual(grant["team"], self.team)
+            self.assertTrue(grant["refresh"] == self.refresh)
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM inbox WHERE thread='thread' AND event IS NOT NULL"
+                ).fetchone()[0],
+                3,
+            )
+        self.assertEqual(inodes, [p.stat().st_ino for p in (target.journal, store)])
+        self.assertEqual(store.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(instructions.read_text().endswith("Local edit.\n"))
+        for path, before in zip(secrets, original):
+            self.assertTrue(path.read_bytes() == before)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    async def test_terminal_to_upgrade_and_uninstall(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         upstream = root / "upstream"
         upstream.mkdir()
@@ -159,10 +303,12 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
                 "INSERT INTO dispatch_schema VALUES(1, 2, 9);"
             )
         original = personal.read_bytes()
-        self.checkout = home / "ansi-coworker"
+        self.launcher = home / "ansi-coworker/ansi-coworker"
+        self.cwd = home
         self.team, self.actor = str(uuid4()), str(uuid4())
         self.secret, self.signing, self.model = (secrets.token_hex() for _ in range(3))
         self.answers = []
+        self.grants = 0
         self.refresh, self.revocations = secrets.token_hex(), 0
         app = web.Application()
         for path in (
@@ -197,7 +343,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             )
         }
         self.env.update(HOME=str(home), SSL_CERT_FILE=str(ca), UV_OFFLINE="1")
-        self.env.setdefault("UV_CACHE_DIR", str(Path.home() / ".cache/uv"))
+        self.env.update(tool_env(root))
 
         # Keep production URLs fixed. Redirect only this disposable checkout.
         def substitute(file, old, new):
@@ -319,33 +465,14 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             marker = (await expect("]")).decode()
             self.assertRegex(marker, re.compile(r"^[0-9a-f]{10}\]$"))
             message = question + " [" + marker
-            payload = event(prompt="followup" if followup else None)
-            payload["oauthClientId"] = APPLICATION_ID
-            payload["agentSession"]["creatorId"] = self.actor
-            payload["agentSession"]["issue"]["teamId"] = self.team
-            if followup:
-                payload["agentActivity"]["userId"] = self.actor
-                payload["agentActivity"]["content"]["body"] = message
-            else:
-                payload["promptContext"] = message
-            body = json.dumps(payload).encode()
-            headers = {
-                "Linear-Signature": hmac.digest(
-                    self.signing.encode(), body, hashlib.sha256
-                ).hex(),
-                "Linear-Delivery": str(uuid4()),
-            }
-            for _ in range(2):
-                async with public.post(
-                    "/webhooks/linear", data=body, headers=headers
-                ) as response:
-                    self.assertEqual(response.status, 200)
+            await self.deliver(public, message, "followup" if followup else None)
         await expect("Two deliveries confirmed", timeout=130)
         await expect("Connect GitHub now? [y/N] ", "n")
         self.assertEqual(await asyncio.wait_for(process.wait(), 10), 0)
         self.assertEqual(self.answers, ["thread", "thread"])
         await self.command("start")
         self.assertIn(b"connected", await self.command("status"))
+        await self.upgrade(upstream, home, public)
         self.assertIn(b"Linear access revoked", await self.command("uninstall"))
         await self.command("uninstall")
         self.assertEqual(self.revocations, 1)

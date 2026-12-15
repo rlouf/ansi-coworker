@@ -49,6 +49,50 @@ Keep the checkout in place while the services
 are running. Use one receiver and one journal per installation. If you
 already use the [systemd deployment](deployment.md), manage it through that guide.
 
+## Use the installed command
+
+With [uv](https://docs.astral.sh/uv/), install a reviewed wheel in a private
+environment. From a checkout you can build one with `uv build --wheel`.
+Run the following command from the directory containing the wheel, using
+its actual filename.
+
+```sh
+uv tool install ./ansi_coworker-0.1.0-py3-none-any.whl
+ansi-coworker
+```
+
+If your shell cannot find the command, run `uv tool update-shell` and open
+a new terminal. The wheel includes the listener, policy hooks, Git helper
+and templates. You can run it from any directory without activating Python.
+Drop the leading `./` from checkout commands in this guide. A path such
+as `--config ./setup.toml` is relative to the directory you run it from.
+
+In a terminal, `ansi-coworker` starts the wizard, resumes a paused interview
+or opens the existing dashboard. With redirected input or output, the bare
+command prints help. Use `ansi-coworker --help` for help at any time.
+
+### Switch launchers or upgrade
+
+Use the **same account**. Both launchers use the same credentials, team,
+workspace, journal and pending requests, including [legacy installations](#upgrade-from-ansi-linear).
+Keep these files in place. Uninstall revokes Linear access.
+
+1. Keep the current checkout or wheel until the new command works. Stop
+   the old services with `./ansi-coworker stop` from the checkout or
+   `ansi-coworker stop` for an installed version. Running services keep
+   using the environment that launched them until restarted.
+2. Install the new wheel with `uv tool install` as above. Run
+   `ansi-coworker` and check the team and people on your dashboard.
+   If uv rejects the wheel, you can restart with the previous launcher.
+3. For a stable URL, run `ansi-coworker start` and then
+   `ansi-coworker doctor --only services`. Once the listener connects,
+   the checkout is no longer needed for these services.
+
+**Stopping a temporary Cloudflare Quick Tunnel expires its URL.** In that
+case, open `ansi-coworker` and choose **Renew the tunnel** before starting.
+Update the redirect and webhook URLs on the existing Linear app and the
+GitHub webhook URL if configured. Keep the existing apps and grants.
+
 ## Refresh a workspace after upgrading
 
 New guided installations use the general-purpose liaison. The GitHub App

@@ -61,6 +61,7 @@ class Installed(unittest.TestCase):
         def run(*cmd, status=0):
             p = subprocess.run(
                 cmd,
+                check=False,
                 cwd=caller,
                 env=env,
                 stdin=subprocess.DEVNULL,
