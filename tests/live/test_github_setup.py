@@ -22,6 +22,7 @@ from ansi_coworker import (
     managed,
     operations,
     routing,
+    settings,
     wizard,
 )
 from ansi_coworker import github_setup as setup
@@ -51,7 +52,7 @@ class GitHubSetup(unittest.TestCase):
             wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)
         }
         with wizard.locked(target), closing(state.connect(target.state)) as db:
-            wizard.save(target.receiver, wizard.render("", self.settings))
+            settings.save(target.receiver, wizard.render("", self.settings))
             db.execute(
                 "INSERT INTO installation VALUES(1,'client','org',?,'app','access','refresh',0)",
                 (TEAM,),

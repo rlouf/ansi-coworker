@@ -1,5 +1,6 @@
 """GitHub connection settings and provider checks. No terminal interaction."""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,7 +8,8 @@ from aiohttp import ClientError, ClientSession, ClientTimeout
 
 from . import github_host, host, settings
 from .bridge.github_policy import INSTALLATION, REPOSITORY
-from .github_app import APP_ID, INSTALL_ID, KEY, OWNER, App, GitHubError
+from .bridge.linear import Config
+from .github_app import APP_ID, INSTALL_ID, KEY, OWNER, App, GitHubError, api
 from .host import require
 from .install import private_file
 
@@ -102,6 +104,40 @@ def check_receiver(values):
     )
 
 
+def distinct_credentials(config, *, token="", signing=""):
+    require(config.secret != config.signing, "Use distinct client and webhook secrets.")
+    require(
+        not token or token not in (config.signing, config.secret),
+        "Use separate GitHub and Linear credentials.",
+    )
+    require(
+        not signing or signing not in (token, config.secret, config.signing),
+        "Use a distinct GitHub webhook secret, separate from your Linear credentials and GitHub token.",
+    )
+
+
+def receiver_env(values, connection):
+    """Build and validate exactly the credentials passed to the managed receiver."""
+    env = {
+        k: v
+        for k, v in values.items()
+        if k.startswith(("LINEAR_", "GITHUB_"))
+        or k in (REPO, "ANSI_LINEAR_PUBLISH_TOKEN")
+    }
+    if connection:
+        check_receiver(values)
+        env.update(connection.receiver())
+        if connection.signing:
+            env["ANSI_LINEAR_GITHUB_WEBHOOK"] = "1"
+    config = Config.load(env)
+    distinct_credentials(
+        config,
+        token=connection.token.strip() if connection else "",
+        signing=connection.signing.strip() if connection else "",
+    )
+    return env
+
+
 async def verify_account(repo, token):
     headers = {
         "Authorization": f"Bearer {token}",
@@ -163,3 +199,23 @@ def prepare(target, connection):
             cwd=Path(env.get("ANSI_LINEAR_WORKSPACE", target.workspace)),
             error=f"{plugin} check failed. Review docs/runtime.md.",
         )
+
+
+def verify_app(app, workspace):
+    app.validate(workspace)
+    account, count = app.verify()
+    require(
+        INSTALLATION.fullmatch(account["login"] + "/*"), "Check the installed account."
+    )
+    return account, count
+
+
+def reviewer(app, account, login):
+    if account["type"] != "User":
+        require(re.fullmatch(r"[a-zA-Z0-9-]+", login), "Enter your GitHub username.")
+        account = api(app.token(), f"/users/{login}")
+    require(
+        account["type"] == "User" and type(account["id"]) is int and account["id"] > 0,
+        "Choose a personal account for PR feedback.",
+    )
+    return account

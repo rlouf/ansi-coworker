@@ -6,7 +6,16 @@ import time
 from contextlib import closing
 from types import SimpleNamespace
 
-from . import github_setup, managed, operations, prerequisites, routing, ui, wizard
+from . import (
+    endpoints,
+    github_setup,
+    managed,
+    operations,
+    prerequisites,
+    routing,
+    ui,
+    wizard,
+)
 from .bridge import linear, state
 from .host import require
 
@@ -14,7 +23,7 @@ QUESTION = "What is two plus three?"
 FOLLOWUP = "What do you get if you double that answer?"
 
 
-def approval(db, config):
+def approval(url):
     ui.heading("Authorize ansi in your browser")
     ui.note(
         "Open the link below on any device. Sign in as a Linear admin and grant access only to your selected team."
@@ -26,7 +35,7 @@ def approval(db, config):
     ui.rows([("Permissions", linear.SCOPES)])
     print(flush=True)
     # The one-use state must not be sent to a redirected stdout or logfile.
-    ui.private_link(linear.authorize(db, config))
+    ui.private_link(url)
     print()
     ui.ask("Press Enter after Linear confirms installation")
 
@@ -44,14 +53,11 @@ def connect(services, config):
     (https,) = operations.verify(current, only=[operations.Probe.HTTPS])
     require(https.ok, https.detail)
     with closing(state.connect(target.state)) as db:
-        while not managed.authorized(db):
-            try:
-                approval(db, config)
-                if managed.authorized(db):
-                    break
-            finally:
-                # A cancelled or superseded browser link cannot complete later.
-                db.execute("DELETE FROM authorization")
+        while not (identity := managed.authorized(db)):
+            with managed.authorization(db, config) as link:
+                approval(link)
+            if identity := managed.authorized(db):
+                break
             ui.warn(
                 "No grant recorded. Check the redirect URI, app secrets and team access."
             )
@@ -65,12 +71,16 @@ def connect(services, config):
                     target, SimpleNamespace(command="configure", only="team_id"), None
                 )
                 _, config = managed.settings(target)
-                services.receiver()
+                current = operations.inspect(target)
+                operations.apply(
+                    operations.plan(current, operations.Action.RECEIVER),
+                    approved=True,
+                    services=services,
+                )
             elif choice:
                 raise ValueError(
                     "Authorization paused. Use ./ansi-coworker configure for edits, then repeat setup."
                 )
-        identity = db.execute("SELECT org,app,team FROM installation").fetchone()
         ui.ok(
             f"Linear app …{identity['app'][-6:]} connected to team …{identity['team'][-6:]}"
         )
@@ -228,7 +238,7 @@ def setup(target, args):
         target.check_workspace(target.doctor_root())
     try:
         config = wizard.configure(
-            target, args, None, lambda old: routing.choose(services, old)
+            target, args, None, lambda old: endpoints.choose(services, old)
         )
         if not config:
             services.rollback()

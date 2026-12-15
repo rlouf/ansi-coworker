@@ -468,6 +468,18 @@ present the results.
 4. **Verify** returns one result per selected connection. A failed check
    can suggest a repair. Applying that repair requires a separate plan.
 
+The receiver uses one combined environment. Inspection, planning and
+startup validate Linear and GitHub credentials together. If the two hooks
+share a secret, `setup --check` reports the conflict. Rotate one webhook
+secret with `configure --only webhook_secret` or `setup --github` and
+set the same new value at the corresponding provider.
+
+Endpoint changes use the same approval path. A Tailscale login and a
+public Funnel are separate actions. Setup rechecks port 443 and the
+device address before publishing. The browser callbacks for Linear and
+GitHub pass private links to the terminal only while the local callback
+server is listening.
+
 Snapshots and plans can contain credentials. Keep them in memory and use
 the terminal's redacted review when sharing diagnostics.
 

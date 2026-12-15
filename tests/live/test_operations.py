@@ -13,6 +13,7 @@ from test_setup import OWNER, SECRET, SIGNING
 
 from ansi_coworker import (
     directory,
+    funnel,
     github_connection,
     managed,
     operations,
@@ -55,6 +56,87 @@ assert not {'click', 'rich', 'ansi_coworker.ui', 'ansi_coworker.wizard'} & sys.m
             stdin=subprocess.DEVNULL,
             check=True,
         )
+
+    def test_endpoint_changes_require_approval_and_recheck_the_route(self):
+        target = self.target
+        before = inspect(target)
+        redirect = "https://coworker.example.ts.net/oauth/callback"
+        route = funnel.Route(redirect, False)
+        proxy = routing.Proxy("https://proxy.example.org/oauth/callback")
+        with (
+            patch.object(funnel, "sudo") as sudo,
+            patch.object(routing, "tunnel") as tunnel,
+            patch.object(
+                funnel, "inspect", return_value=funnel.Route(redirect, True)
+            ) as inspect_route,
+        ):
+            for action in (Action.LOGIN, route, Action.TUNNEL, proxy):
+                with self.assertRaisesRegex(ValueError, "approved"):
+                    apply(plan(before, action), approved=False)
+            self.assertFalse(target.state.exists())
+            inspect_route.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "reconnect"):
+                apply(plan(before, route), approved=True)
+            self.assertFalse((target.state / "funnel.url").exists())
+            sudo.assert_not_called()
+            tunnel.assert_not_called()
+            path = apply(plan(before, proxy), approved=True)
+            self.assertIn("proxy.example.org", path.read_text())
+
+    def test_combined_receiver_settings_are_verified_in_both_directions(self):
+        self.fixture.install_grant()
+        gh = github_connection.Connection(
+            "test/demo", "fixture-token", "fixture-signing-value-only"
+        )
+        settings.save(self.target.github, settings.render("", gh.values()))
+        original = self.target.receiver.read_text()
+        output = self.fixture.cli(
+            "configure", "--only", "webhook_secret", answers=[gh.signing, "y"], status=2
+        )
+        self.assertIn("different webhook secrets", output)
+        self.assertNotIn(gh.signing, output)
+        self.assertEqual(self.target.receiver.read_text(), original)
+        with self.assertRaisesRegex(ValueError, "different webhook secrets"):
+            plan(
+                inspect(self.target),
+                GitHub(github_connection.Connection(gh.repo, gh.token, SIGNING)),
+            )
+        with self.assertRaisesRegex(ValueError, "separate GitHub"):
+            plan(
+                inspect(self.target),
+                Linear("configure", {"LINEAR_CLIENT_SECRET": gh.token}),
+            )
+        # A conflicting pair already on disk must be diagnosed without starting the receiver.
+        settings.save(
+            self.target.receiver,
+            settings.render(original, {"LINEAR_WEBHOOK_SECRET": gh.signing}),
+        )
+        output = self.fixture.cli("setup", "--check", status=1)
+        self.assertIn("Receiver settings", output)
+        self.assertNotIn(gh.signing, output)
+        with self.assertRaisesRegex(ValueError, "different webhook secrets"):
+            plan(inspect(self.target), Action.RECEIVER)
+        # Keep each individual integration accessible to repair the pair.
+        plan(inspect(self.target), GitHub(None))
+        plan(
+            inspect(self.target),
+            Linear("configure", {"LINEAR_WEBHOOK_SECRET": SIGNING}),
+        )
+
+    def test_linear_review_is_invalidated_by_github_rotation(self):
+        self.fixture.install_grant()
+        original = self.target.receiver.read_text()
+        change = plan(
+            inspect(self.target),
+            Linear("configure", {"LINEAR_WEBHOOK_SECRET": "future-signing"}),
+        )
+        gh = github_connection.Connection(
+            "test/demo", "fixture-token", "future-signing"
+        )
+        settings.save(self.target.github, settings.render("", gh.values()))
+        with self.assertRaisesRegex(ValueError, "GitHub settings changed"):
+            apply(change, approved=True)
+        self.assertEqual(self.target.receiver.read_text(), original)
 
     def test_preview_decline_and_reapply_without_a_terminal(self):
         t = self.target
@@ -173,7 +255,9 @@ assert not {'click', 'rich', 'ansi_coworker.ui', 'ansi_coworker.wizard'} & sys.m
         current = inspect(self.target)
         with (
             patch.object(
-                directory, "installed", side_effect=ValueError("Identity unavailable")
+                directory,
+                "installed",
+                side_effect=ValueError("Identity unavailable"),
             ),
             patch.object(verification.host, "model", side_effect=OSError(SECRET)),
             patch.object(

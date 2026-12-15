@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 
 from . import host, settings
 from .host import require
@@ -50,7 +51,11 @@ def sudo(*args):
     )
 
 
-def address(*, interactive=False):
+class SignInRequired(ValueError):
+    """The operator can approve a separate Tailscale login."""
+
+
+def address():
     require(shutil.which("tailscale"), INSTALL)
     status = host.command(
         "tailscale",
@@ -61,15 +66,8 @@ def address(*, interactive=False):
         error="Start tailscaled and sign in with 'sudo tailscale up'.",
     )
     require(isinstance(status, dict), REPAIR)
-    if interactive and status.get("BackendState") in ("NeedsLogin", "Stopped"):
-        from . import ui, wizard
-
-        ui.note(
-            "Follow Tailscale's sign-in link in your browser to connect this host to your tailnet."
-        )
-        if wizard.confirm("Run sudo tailscale up now?"):
-            sudo("up")
-            return address()
+    if status.get("BackendState") in ("NeedsLogin", "Stopped"):
+        raise SignInRequired("Sign in with 'sudo tailscale up' before continuing.")
     node = status.get("Self")
     require(
         status.get("BackendState") == "Running" and isinstance(node, dict),
@@ -156,43 +154,27 @@ def available(target):
         return False
 
 
-def setup(target):
-    from . import ui, wizard
+@dataclass(frozen=True)
+class Route:
+    redirect: str
+    ready: bool
 
-    ui.heading("Tailscale Funnel")
-    if sys.platform == "darwin":
-        ui.note(
-            "Funnel needs open-source tailscaled on macOS for Unix socket forwarding."
-        )
-    redirect = address(interactive=True)
+
+def inspect(target):
+    redirect = address()
     ready = configured(target, redirect)
-    if ready and selected(target, redirect):
-        return redirect
-    ui.value("Public HTTPS address", redirect.removesuffix(settings.CALLBACK))
-    ui.value("Private socket", target.state / SOCKET)
-    ui.warn("Anyone on the internet can reach the Linear callback and signed webhook.")
-    ui.note(
-        "Funnel persists across reboots. Stopping ansi closes its private socket but leaves Funnel configured."
-    )
-    if not ready:
-        require(supports_socket(), INSTALL)
-        ui.note(
-            "Tailscale may ask for approval to enable HTTPS and allow Funnel for all tailnet members."
-        )
-        require(
-            wizard.confirm(
-                "Use sudo to publish this private socket with Tailscale Funnel?"
-            ),
-            "Funnel setup cancelled.",
-        )
-        # An admin could have changed the configuration during the prompt.
-        require(address() == redirect and not configured(target, redirect), REPAIR)
+    require(ready or supports_socket(), INSTALL)
+    return Route(redirect, ready)
+
+
+def publish(target, route):
+    # Recheck even when reusing an existing public socket. An administrator
+    # could have changed the configuration during the approval prompt.
+    require(inspect(target) == route, REPAIR)
+    if not route.ready:
         sudo("funnel", "--bg", "--https=443", "unix:" + str(target.state / SOCKET))
-        require(address() == redirect and configured(target, redirect), REPAIR)
-    else:
         require(
-            wizard.confirm("Use this existing public Funnel for ansi?"),
-            "Funnel setup cancelled.",
+            address() == route.redirect and configured(target, route.redirect), REPAIR
         )
-    settings.save(target.state / "funnel.url", redirect)
-    return redirect
+    settings.save(target.state / "funnel.url", route.redirect)
+    return route.redirect

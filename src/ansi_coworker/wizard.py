@@ -2,14 +2,12 @@
 
 import asyncio
 import getpass
-import hashlib
-import json
 import sys
 import warnings
 
 import click
 
-from . import bootstrap, ui
+from . import bootstrap, directory, settings, ui
 from .host import require
 from .install import Installation
 from .settings import (
@@ -20,7 +18,6 @@ from .settings import (
     locked,
     read_config,
     render,
-    save,
     unattended,
     validate,
 )
@@ -119,39 +116,12 @@ def app_instructions(redirect):
 
 
 def interview(installation, args, current, original, select_endpoint=None):
-    draft = installation.draft
-    base = hashlib.sha256(original.encode()).hexdigest()
+    draft = settings.Draft(installation.draft, args.command, original)
     changes = {}
-    if draft.exists():
-        try:
-            saved = json.loads(draft.read_text())
-            fields, changes = saved["fields"], saved["changes"]
-            require(
-                isinstance(fields, list)
-                and all(f in FIELDS for f in fields)
-                and isinstance(changes, dict)
-                and changes.keys() <= {key(f) for f in fields}
-                and all(
-                    isinstance(v, str) and v.isprintable() for v in changes.values()
-                ),
-                "Invalid draft. Use --discard-draft to begin again.",
-            )
-            require(
-                saved["command"] == args.command
-                and (not getattr(args, "only", None) or fields == [args.only]),
-                "Resume the original command or use --discard-draft.",
-            )
-            if saved["base"] != base:
-                require(
-                    changes.items() <= current.items(),
-                    "receiver.env changed during setup. Review it and use --discard-draft.",
-                )
-                draft.unlink()
-                return {}
-        except (KeyError, TypeError, json.JSONDecodeError):
-            raise ValueError(
-                "Unreadable setup draft. Use --discard-draft to begin again."
-            ) from None
+    if saved := draft.resume(current, getattr(args, "only", None)):
+        fields, changes = saved
+        if not fields:
+            return {}
         ui.ok(f"Resuming with {len(changes)} saved answers.")
         if not select_endpoint and args.command == "setup" and not current:
             fields += [
@@ -166,19 +136,6 @@ def interview(installation, args, current, original, select_endpoint=None):
                 field for field in fields if field not in ("team_id", "actor_ids")
             ]
 
-    def checkpoint():
-        save(
-            draft,
-            json.dumps(
-                {
-                    "command": args.command,
-                    "base": base,
-                    "fields": fields,
-                    "changes": changes,
-                }
-            ),
-        )
-
     if select_endpoint:
         name = key("endpoint")
         previous = changes.get(name, current.get(name))
@@ -187,7 +144,7 @@ def interview(installation, args, current, original, select_endpoint=None):
             if "endpoint" not in fields:
                 fields.insert(0, "endpoint")
             changes[name] = redirect
-            checkpoint()
+            draft.checkpoint(fields, changes)
         elif "endpoint" not in fields:
             endpoints(redirect)
     if args.command == "setup" and key("webhook_secret") in (current | changes):
@@ -223,7 +180,7 @@ def interview(installation, args, current, original, select_endpoint=None):
             except ValueError as exc:
                 ui.warn(str(exc))
                 continue
-            checkpoint()
+            draft.checkpoint(fields, changes)
         if field == "endpoint":
             app_instructions(changes[name])
     return changes
@@ -267,12 +224,74 @@ def review(change, *, guided=False):
     print()
 
 
+def linear_link(url):
+    from .bridge.linear import SCOPES
+
+    ui.heading("Authorize Linear to find your team")
+    ui.note(
+        "Open this private link as a workspace admin. Grant access only to the team you want. The link expires in ten minutes."
+    )
+    ui.note("You’ll choose who can use ansi before it accepts any issues.")
+    ui.rows([("Permissions", SCOPES)])
+    ui.private_link(url)
+    ui.busy("Waiting for browser approval…")
+
+
+def select_members(entries, *, people=False):
+    require(
+        entries,
+        "No active people in this team. Check Linear membership."
+        if people
+        else "No visible teams. Check the Linear app’s team access and retry setup.",
+    )
+    ui.heading("Who may ask ansi to work?" if people else "Choose the Linear team")
+    if people:
+        ui.note(
+            "Include yourself to test. Only selected people can start work. Separate numbers with commas."
+        )
+    indexed = {str(n): uid for n, uid in enumerate(entries, 1)}
+    for number, uid in indexed.items():
+        ui.choice(number, entries[uid] + (f" · …{uid[-6:]}" if people else ""))
+    while True:
+        raw = ui.ask(
+            "People" if people else "Team",
+            default="1" if not people and len(entries) == 1 else "",
+        )
+        keys = [v.strip() for v in raw.split(",")]
+        if (people or len(keys) == 1) and all(k in indexed for k in keys):
+            return {indexed[k]: entries[indexed[k]] for k in keys}
+        ui.warn(
+            "Choose numbers from the list." if people else "Choose one team number."
+        )
+
+
+def permissions(current):
+    from . import operations
+
+    config = current.config
+    members = asyncio.run(directory.installed(current.target, config, people=True))
+    ui.value(
+        "Currently allowed",
+        ", ".join(members.get(uid, "…" + uid[-6:]) for uid in sorted(config.actors)),
+    )
+    people = select_members(members, people=True)
+    change = operations.plan(current, operations.Linear("people", {}, people=people))
+    if change.unchanged:
+        ui.ok("Access unchanged.")
+        return
+    ui.value("Only these people will be allowed", ", ".join(people.values()))
+    if confirm("Update Linear access and restart active services?"):
+        operations.apply(change, approved=True)
+        ui.ok("Linear access updated.")
+
+
 def configure(installation, args, config, select_endpoint=None, *, snapshot=None):
     from . import operations
 
     snapshot = snapshot or operations.inspect(installation, model=False)
     require(snapshot.storage.ok, snapshot.storage.detail)
     current = snapshot.values
+    draft = settings.Draft(installation.draft, args.command, snapshot.original)
     ui.section("Linear settings", 2 if select_endpoint else None)
     if args.command == "configure":
         require(snapshot.original, "Run ansi-coworker setup first.")
@@ -292,16 +311,18 @@ def configure(installation, args, config, select_endpoint=None, *, snapshot=None
 
     grant = None
     if select_endpoint and not current and key("team_id") not in updates:
-        from . import directory
-
-        grant = asyncio.run(directory.discover(installation, updates))
+        grant = asyncio.run(
+            directory.discover(
+                installation, updates, show_link=linear_link, select=select_members
+            )
+        )
     mode = "reconnect" if select_endpoint else args.command
     try:
         change = operations.plan(snapshot, operations.Linear(mode, updates, grant))
     except ValueError as exc:
         if config is None and installation.draft.exists():
             if args.command == "configure":
-                installation.draft.unlink()
+                draft.clear()
             else:
                 raise ValueError(
                     f"{exc}. Use --discard-draft to re-enter settings."
@@ -320,14 +341,14 @@ def configure(installation, args, config, select_endpoint=None, *, snapshot=None
                 "Apply to prepare these files. You’ll approve background startup separately."
             )
         if config is None and not confirm("Apply these changes?"):
-            installation.draft.unlink(missing_ok=True)
+            draft.clear()
             ui.note("Cancelled. Active settings are unchanged.")
             return
         operations.apply(change, approved=True)
         if not select_endpoint:
             ui.ok("Host prepared. Restart any running receiver to load changes.")
     if config is None:
-        installation.draft.unlink(missing_ok=True)
+        draft.clear()
     if select_endpoint:
         return change.config
     ui.section("Connect Linear")
@@ -348,7 +369,7 @@ def run(args, checkout):
     if args.discard_draft:
         installation.paths()
         with locked(installation):
-            installation.draft.unlink(missing_ok=True)
+            settings.Draft(installation.draft, args.command, "").clear()
         print("Discarded unfinished answers. Active settings are unchanged.")
         return
     guided = (

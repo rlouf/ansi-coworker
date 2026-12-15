@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from test_setup import ROOT
 
-from ansi_coworker import bootstrap, host, managed, prerequisites, wizard
+from ansi_coworker import bootstrap, host, managed, prerequisites, settings, wizard
 from ansi_coworker.install import Installation
 
 
@@ -103,12 +103,12 @@ finally:
                 record = owner.record("runtime")
                 original = record.read_text()
                 try:
-                    wizard.save(
+                    settings.save(
                         record, json.dumps({"pid": os.getpid(), "instance": "f" * 32})
                     )
                     later.stop("runtime")
                 finally:
-                    wizard.save(record, original)
+                    settings.save(record, original)
                 self.assertTrue(later.running("runtime"))
                 self.assertFalse((self.home / "finished").exists())
                 later.stop("runtime")

@@ -42,8 +42,7 @@ def _github(current):
     gh = current.github
     require(gh, "Connect GitHub first.")
     if gh.app:
-        gh.app.validate(current.target.workspace)
-        owner, count = gh.app.verify()
+        owner, count = github_connection.verify_app(gh.app, current.target.workspace)
         require(owner["login"] + "/*" == gh.repo, "The GitHub App owner changed.")
         return f"{gh.repo} · {count} repositories"
     asyncio.run(github_connection.verify_account(gh.repo, gh.token))
@@ -139,3 +138,24 @@ def verify(current, *, only=None, probe_model=False) -> tuple[Check, ...]:
         else:
             results.append(Check(name, True, detail or ""))
     return tuple(results)
+
+
+def delivery(db, marker, question, initial):
+    """Match only signed, active webhook deliveries from the original conversation."""
+    return db.execute(
+        """SELECT i.thread, i.actor, i.event, i.finished, i.attempt, i.activity, o.remote, o.sent,
+                  o.id, i.request FROM work_items i LEFT JOIN outbox o
+                  ON o.request=i.request AND o.kind='response'
+           WHERE i.mode='advice' AND NOT i.stopped AND instr(i.body,?) AND instr(i.body,?)
+             AND EXISTS (SELECT 1 FROM delivery_requests d WHERE d.request=i.request)
+             AND ((? IS NULL AND i.activity IS NULL) OR
+                  (i.thread=? AND i.actor=? AND i.activity IS NOT NULL))
+           ORDER BY i.sequence LIMIT 1""",
+        (
+            marker,
+            question,
+            initial and initial[0],
+            initial and initial[0],
+            initial and initial[1],
+        ),
+    ).fetchone()
