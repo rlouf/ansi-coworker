@@ -3,7 +3,7 @@
 import os
 import re
 
-from . import bootstrap, operations, ui, wizard
+from . import bootstrap, operations, ui
 from .host import require
 from .operations import Probe, Tool
 
@@ -21,7 +21,7 @@ def prepare_tools(installation):
         if tool is Tool.RUST:
             continue  # Offered only when building GitHub support.
         change = operations.plan(current, tool)
-        if not wizard.confirm(prompts[tool]):
+        if not ui.confirm(prompts[tool]):
             return
         operations.apply(change, approved=True)
 
@@ -29,7 +29,7 @@ def prepare_tools(installation):
 def prepare_rust(current):
     if Tool.RUST in current.tools:
         change = operations.plan(current, Tool.RUST)
-        if wizard.confirm("Install Rust with Homebrew for this build?"):
+        if ui.confirm("Install Rust with Homebrew for this build?"):
             operations.apply(change, approved=True)
 
 
@@ -79,12 +79,12 @@ def model(installation, *, replace=False):
         variable = provider.upper() + "_API_KEY"
     ui.note("Your key stays in a private runtime.env file for restarts.")
     key = os.getenv(variable)
-    if not key or not wizard.confirm(f"Save the existing {variable} from this shell?"):
+    if not key or not ui.confirm(f"Save the existing {variable} from this shell?"):
         ui.note("Paste your API key and press Enter. The terminal hides what you type.")
-        key = wizard.hidden(ui.prompt(f"{variable} (hidden) > "))
+        key = ui.hidden(f"{variable} (hidden)")
     change = operations.plan(current, operations.Model(variable, key, name))
     require(
-        wizard.confirm("Save these model settings in your private host profile?"),
+        ui.confirm("Save these model settings in your private host profile?"),
         "No new model settings saved. Repeat setup to continue.",
     )
     operations.apply(change, approved=True)
@@ -98,9 +98,7 @@ def model(installation, *, replace=False):
 def verify_model(installation):
     current = model(installation)
     print()
-    if not wizard.confirm(
-        "Check this model with a small, potentially billable request?"
-    ):
+    if not ui.confirm("Check this model with a small, potentially billable request?"):
         ui.note("Check skipped. Startup can still use model credits.")
         return
     while True:
@@ -109,6 +107,6 @@ def verify_model(installation):
             ui.ok("Model answered the check")
             return
         ui.warn(check.detail)
-        if not wizard.confirm("Replace the model key and retry the request?"):
+        if not ui.confirm("Replace the model key and retry the request?"):
             raise ValueError(check.detail)
         current = model(installation, replace=True)

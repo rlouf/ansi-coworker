@@ -12,8 +12,7 @@ from enum import Enum
 from pathlib import Path
 
 from . import bootstrap, host, settings
-from .host import require
-from .install import private_file
+from .host import private_file, require
 
 
 class Tool(Enum):

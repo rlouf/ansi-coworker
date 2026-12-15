@@ -220,7 +220,7 @@ class Connections(unittest.TestCase):
             settings.locked(target),
             patch.object(directory, "authorize", return_value=grant),
             patch.object(api, "graphql", side_effect=graphql),
-            patch.object(wizard, "hidden", side_effect=[SECRET, SIGNING]),
+            patch.object(ui, "hidden", side_effect=[SECRET, SIGNING]),
             patch(
                 "click.termui.visible_prompt_func",
                 side_effect=["client", "", "1", "y" if approve else "n"],
@@ -263,7 +263,7 @@ class Connections(unittest.TestCase):
             patch.object(managed.Services, "stop") as stop,
             patch.object(managed.Services, "receiver") as receiver,
             patch.object(managed.Services, "runtime") as runtime,
-            patch.object(wizard, "confirm", side_effect=[False, True]),
+            patch.object(ui, "confirm", side_effect=[False, True]),
         ):
             current = operations.inspect(target)
             self.assertIn("reload", current.options())
@@ -413,7 +413,7 @@ class Connections(unittest.TestCase):
                 ],
             ) as reads,
             patch.object(operations, "api", return_value={"url": HOOK}) as writes,
-            patch.object(wizard, "confirm", side_effect=[False, True]),
+            patch.object(ui, "confirm", side_effect=[False, True]),
             patch.object(routing, "github_ping", return_value=True),
         ):
             current = operations.inspect(target)

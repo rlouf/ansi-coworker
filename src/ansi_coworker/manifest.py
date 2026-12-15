@@ -12,8 +12,7 @@ from aiohttp import web
 
 from . import settings
 from .github_app import App, api, app_jwt
-from .host import require
-from .install import private_file
+from .host import private_file, require
 
 EVENTS = ["issue_comment", "pull_request_review_comment", "pull_request_review"]
 PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "read"}

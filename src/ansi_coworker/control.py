@@ -1,8 +1,11 @@
-"""Terminal presentation of the installation snapshot, plans and check results."""
+"""Route setup and service commands and present installation status."""
 
+import sys
 import time
+from contextlib import nullcontext
 
 from . import (
+    bootstrap,
     funnel,
     github_connection,
     github_setup,
@@ -17,7 +20,101 @@ from . import (
 )
 from .github_app import GitHubError
 from .host import require
+from .install import Installation
 from .operations import Action, Probe
+
+
+def run(
+    command,
+    checkout,
+    *,
+    config=None,
+    apply=False,
+    check=False,
+    discard_draft=False,
+    prepare_only=False,
+    github=False,
+    only=None,
+):
+    require(
+        not apply or config is not None,
+        "Use --apply together with --config FILE.",
+    )
+    config = settings.read_config(config) if config is not None else None
+    bootstrap.tools()  # Reject unsupported hosts before prompting for credentials.
+    installation = Installation(checkout, progress=ui.busy)
+    if discard_draft:
+        installation.paths()
+        with settings.locked(installation):
+            settings.discard(installation.draft)
+        print("Discarded unfinished answers. Active settings are unchanged.")
+        return
+    interactive = config is None and not check and sys.stdin.isatty()
+    guided_setup = interactive and command == "setup" and not prepare_only
+    if guided_setup and github:
+        ui.banner("GitHub")
+        installation.paths()
+        installation.binaries()
+        with settings.locked(installation):
+            github_setup.setup(installation)
+        return
+    edit_settings = interactive and command == "configure" and not only
+    if (
+        (guided_setup or edit_settings)
+        and installation.receiver.exists()
+        and not installation.draft.exists()
+    ):
+        installation.paths(confirm_profile=ui.confirm if guided_setup else None)
+        with settings.locked(installation):
+            snapshot = operations.inspect(installation)
+            if guided_setup or snapshot.authorized:
+                ui.banner("Setup" if guided_setup else "Settings")
+                dashboard(snapshot)
+                return
+    if guided_setup:
+        ui.banner(
+            "Setup",
+            "Have Linear admin access and a test issue ready. GitHub is optional.",
+            "Ctrl-C pauses setup. Run ./ansi-coworker setup again to resume.",
+        )
+        ui.section("Host and model", 1)
+        ui.note(
+            "ansi runs tools in an isolated Linux microVM. Keep this computer awake to receive requests."
+        )
+        ui.note("Setup saves unfinished Linear answers privately on this computer.")
+        installation.paths(confirm_profile=ui.confirm)
+        prerequisites.prepare_tools(installation)
+    else:
+        ui.banner("Setup" if command == "setup" else "Settings")
+        ui.section("Check this host")
+    snapshot = operations.inspect(installation, model=not guided_setup)
+    if check and snapshot.config:
+        display(snapshot)
+        if snapshot.update_listener or not all(c.ok for c in snapshot.checks):
+            raise SystemExit(1)
+        return
+    if not ui.report(snapshot.checks):
+        ui.note("See docs/setup.md for fixes. Run make demo for the offline example.")
+        raise SystemExit(1)
+    if check:
+        return
+    require(
+        config is not None or interactive,
+        "Use a terminal or supply --config FILE for unattended setup.",
+    )
+    # A TOML preview leaves no lock or directories on a fresh machine.
+    preview = config is not None and not apply
+    with nullcontext() if preview else settings.locked(installation):
+        if guided_setup:
+            return guided.setup(installation)
+        wizard.configure(
+            installation,
+            command=command,
+            config=config,
+            snapshot=snapshot,
+            only=only,
+            apply=apply,
+        )
 
 
 def display(current):
@@ -75,7 +172,7 @@ def feedback(current):
     if result.repair:
         change = operations.plan(current, Action(result.repair))
         ui.value("Expected GitHub App webhook", change.webhook)
-        if not wizard.confirm("Update the GitHub App webhook URL to this address?"):
+        if not ui.confirm("Update the GitHub App webhook URL to this address?"):
             return
         operations.apply(change, approved=True)
         (result,) = operations.verify(current, only=[Probe.FEEDBACK])
@@ -104,10 +201,10 @@ def perform(current, action):
             if action == "reload"
             else "Stop the runtime, receiver and any temporary tunnel?"
         )
-        if wizard.confirm(prompt):
+        if ui.confirm(prompt):
             operations.apply(change, approved=True)
     elif action == "start":
-        if wizard.confirm("Start background services? This can use model credits."):
+        if ui.confirm("Start background services? This can use model credits."):
             try:
                 guided.connect(services, current.config)
             except BaseException:
@@ -116,7 +213,7 @@ def perform(current, action):
     elif action in ("renew", "authorize", "repair", "endpoint"):
         if current.expired and current.running:
             change = operations.plan(current, Action.STOP)
-            if not wizard.confirm("Stop active services to replace the expired route?"):
+            if not ui.confirm("Stop active services to replace the expired route?"):
                 return
             operations.apply(change, approved=True)
         prerequisites.prepare_tools(target)

@@ -23,6 +23,7 @@ from ansi_coworker import (
     operations,
     routing,
     settings,
+    ui,
     wizard,
 )
 from ansi_coworker import github_setup as setup
@@ -127,7 +128,7 @@ class GitHubSetup(unittest.TestCase):
                 "click.termui.visible_prompt_func",
                 side_effect=["?", "3", "41", "317", str(key), "y", "y"],
             ),
-            patch.object(wizard, "hidden", return_value=HOOK),
+            patch.object(ui, "hidden", return_value=HOOK),
             patch.object(
                 github_app,
                 "api",
@@ -188,7 +189,7 @@ class GitHubSetup(unittest.TestCase):
             patch.object(github_app.App, "validate"),
             patch.object(github_app.App, "verify", return_value=(account, 2)),
             patch("click.termui.visible_prompt_func", side_effect=["y", "y", "y"]),
-            patch.object(wizard, "hidden") as hidden,
+            patch.object(ui, "hidden") as hidden,
         ):
             updated = setup.connect_app(
                 self.target, existing, linear.Config.load(self.settings)
@@ -227,7 +228,7 @@ class GitHubSetup(unittest.TestCase):
                     "y",
                 ],
             ),
-            patch.object(wizard, "hidden", side_effect=[TOKEN, HOOK]),
+            patch.object(ui, "hidden", side_effect=[TOKEN, HOOK]),
         ):
             main()
             self.assertEqual(self.target.github.stat().st_mode & 0o777, 0o600)
@@ -249,7 +250,7 @@ class GitHubSetup(unittest.TestCase):
             setup.setup(self.target)
         with (
             patch("click.termui.visible_prompt_func", side_effect=["2", REPO]),
-            patch.object(wizard, "hidden", return_value="invalid"),
+            patch.object(ui, "hidden", return_value="invalid"),
             self.assertRaisesRegex(ValueError, "fine-grained"),
         ):
             setup.setup(self.target)
@@ -257,7 +258,7 @@ class GitHubSetup(unittest.TestCase):
             patch(
                 "click.termui.visible_prompt_func", side_effect=["2", REPO, "n", "n"]
             ),
-            patch.object(wizard, "hidden", return_value=TOKEN),
+            patch.object(ui, "hidden", return_value=TOKEN),
             patch.object(
                 github_connection, "verify_account", return_value=("operator", REPO)
             ),

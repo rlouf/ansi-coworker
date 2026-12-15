@@ -11,8 +11,7 @@ from aiohttp import ClientSession, ClientTimeout, web
 
 from . import routing, settings
 from .bridge import linear, state
-from .host import require
-from .install import private_file
+from .host import private_file, require
 
 TEAMS = """query SetupTeams($after: String) {
   teams(first: 50, after: $after) {

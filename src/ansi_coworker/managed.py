@@ -20,8 +20,7 @@ from .bridge import health, linear, state
 from .bridge.linear import Config
 from .github_connection import load as github_connection
 from .github_connection import receiver_env
-from .host import require, until
-from .install import private_file
+from .host import private_file, require, until
 from .settings import CALLBACK, existing, locked, save
 
 ROLES = ("tunnel", "receiver", "runtime")

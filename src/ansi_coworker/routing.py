@@ -17,7 +17,7 @@ from http.client import HTTPConnection, HTTPException
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 from . import bootstrap, funnel, settings
-from .host import require, until
+from .host import private_file, require, until
 
 RENEW = (
     "The temporary tunnel has expired. Run ./ansi-coworker stop, then "
@@ -268,8 +268,6 @@ async def github_ping(redirect, signing):
 
 
 def last_check(target, redirect, signing):
-    from .install import private_file
-
     receipt = target.state / "github-route.checked"
     private_file(receipt)
     if (

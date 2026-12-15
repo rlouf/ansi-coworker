@@ -1,16 +1,9 @@
 """Interactive and unattended configuration for the single-user quickstart."""
 
 import asyncio
-import getpass
-import sys
-import warnings
-from contextlib import nullcontext
 
-import click
-
-from . import bootstrap, directory, settings, ui
+from . import directory, settings, ui
 from .host import require
-from .install import Installation
 
 FIELDS = {
     "endpoint": "Public HTTPS origin",
@@ -47,27 +40,10 @@ def describe(field, value):
     return ", ".join("…" + item[-6:] for item in value.split(","))
 
 
-def hidden(prompt):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        try:
-            return getpass.getpass(prompt)
-        except getpass.GetPassWarning:
-            raise ValueError(
-                "Use a private terminal with hidden input or --config."
-            ) from None
-
-
 def read_answer(field):
     if field in settings.SECRETS:
-        return hidden(ui.prompt(FIELDS[field] + " > "))
+        return ui.hidden(FIELDS[field])
     return ui.ask(FIELDS[field])
-
-
-def confirm(prompt):
-    return click.confirm(
-        ui.prompt(prompt + " [y/N] "), show_default=False, prompt_suffix=""
-    )
 
 
 def choose():
@@ -273,7 +249,7 @@ def permissions(current):
         ui.ok("Access unchanged.")
         return
     ui.value("Only these people will be allowed", ", ".join(people.values()))
-    if confirm("Update Linear access and restart active services?"):
+    if ui.confirm("Update Linear access and restart active services?"):
         operations.apply(change, approved=True)
         ui.ok("Linear access updated.")
 
@@ -340,7 +316,7 @@ def configure(
             ui.note(
                 "Apply to prepare these files. You’ll approve background startup separately."
             )
-        if config is None and not confirm("Apply these changes?"):
+        if config is None and not ui.confirm("Apply these changes?"):
             draft.clear()
             ui.note("Cancelled. Active settings are unchanged.")
             return
@@ -354,121 +330,3 @@ def configure(
     ui.section("Connect Linear")
     endpoints(change.config.redirect)
     ui.note("Follow docs/setup.md to authorize the app and start the two processes.")
-
-
-def run(
-    command,
-    checkout,
-    *,
-    config=None,
-    apply=False,
-    check=False,
-    discard_draft=False,
-    prepare_only=False,
-    github=False,
-    only=None,
-):
-    from . import operations
-
-    require(
-        not apply or config is not None,
-        "Use --apply together with --config FILE.",
-    )
-    config = settings.read_config(config) if config is not None else None
-    bootstrap.tools()  # Reject unsupported hosts before prompting for credentials.
-    installation = Installation(checkout, progress=ui.busy)
-    if discard_draft:
-        installation.paths()
-        with settings.locked(installation):
-            settings.discard(installation.draft)
-        print("Discarded unfinished answers. Active settings are unchanged.")
-        return
-    guided = (
-        command == "setup"
-        and config is None
-        and not check
-        and not prepare_only
-        and sys.stdin.isatty()
-    )
-    if guided and github:
-        from .github_setup import setup as connect_github
-
-        ui.banner("GitHub")
-        installation.paths()
-        installation.binaries()
-        with settings.locked(installation):
-            connect_github(installation)
-        return
-    if (
-        installation.receiver.exists()
-        and not installation.draft.exists()
-        and (
-            guided
-            or (
-                command == "configure"
-                and config is None
-                and not check
-                and not only
-                and sys.stdin.isatty()
-            )
-        )
-    ):
-        from . import control
-
-        installation.paths(confirm_profile=confirm if guided else None)
-        with settings.locked(installation):
-            snapshot = operations.inspect(installation)
-            if guided or snapshot.authorized:
-                ui.banner("Setup" if guided else "Settings")
-                control.dashboard(snapshot)
-                return
-    if guided:
-        ui.banner(
-            "Setup",
-            "Have Linear admin access and a test issue ready. GitHub is optional.",
-            "Ctrl-C pauses setup. Run ./ansi-coworker setup again to resume.",
-        )
-    else:
-        ui.banner("Setup" if command == "setup" else "Settings")
-    ui.section("Host and model" if guided else "Check this host", 1 if guided else None)
-    if guided:
-        from .prerequisites import prepare_tools
-
-        ui.note(
-            "ansi runs tools in an isolated Linux microVM. Keep this computer awake to receive requests."
-        )
-        ui.note("Setup saves unfinished Linear answers privately on this computer.")
-        installation.paths(confirm_profile=confirm)
-        prepare_tools(installation)
-    snapshot = operations.inspect(installation, model=not guided)
-    if check and snapshot.config:
-        from . import control
-
-        control.display(snapshot)
-        if snapshot.update_listener or not all(c.ok for c in snapshot.checks):
-            raise SystemExit(1)
-        return
-    if not ui.report(snapshot.checks):
-        ui.note("See docs/setup.md for fixes. Run make demo for the offline example.")
-        raise SystemExit(1)
-    if check:
-        return
-    require(
-        config is not None or sys.stdin.isatty(),
-        "Use a terminal or supply --config FILE for unattended setup.",
-    )
-    # A TOML preview leaves no lock or directories on a fresh machine.
-    preview = config is not None and not apply
-    with nullcontext() if preview else settings.locked(installation):
-        if guided:
-            from .guided import setup
-
-            return setup(installation)
-        configure(
-            installation,
-            command=command,
-            config=config,
-            snapshot=snapshot,
-            only=only,
-            apply=apply,
-        )

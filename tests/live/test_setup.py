@@ -15,7 +15,8 @@ from ansi_coworker import bootstrap, host, managed, settings
 from ansi_coworker.__main__ import main
 from ansi_coworker.bridge import state
 from ansi_coworker.bridge.linear import Config, Failure, Linear
-from ansi_coworker.install import Installation, private_file
+from ansi_coworker.host import private_file
+from ansi_coworker.install import Installation
 
 ROOT = Path(__file__).resolve().parents[2]
 TEAM, OWNER, OTHER = (str(UUID(int=i)) for i in range(1, 4))

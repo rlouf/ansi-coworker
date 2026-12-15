@@ -11,8 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
-from .host import require
-from .install import private_file
+from .host import private_file, require
 
 FIELDS = (
     "endpoint",

@@ -7,8 +7,7 @@ import sys
 from dataclasses import dataclass
 
 from . import host, settings
-from .host import require
-from .install import private_file
+from .host import private_file, require
 
 SOCKET = "funnel.sock"
 INSTALL = (

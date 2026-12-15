@@ -107,7 +107,7 @@ class FirstUse(unittest.TestCase):
                 "click.termui.visible_prompt_func",
                 side_effect=["?", "1", "", "y", "y", "y", "y"],
             ),
-            patch.object(wizard, "hidden", side_effect=[SECRET, SIGNING]),
+            patch.object(ui, "hidden", side_effect=[SECRET, SIGNING]),
             patch.object(
                 provision,
                 "new_profile",
@@ -507,7 +507,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         state.connect(self.target.state).close()
         receipt = ("thread", "human")
         with (
-            patch.object(wizard, "confirm", return_value=True),
+            patch.object(ui, "confirm", return_value=True),
             patch.object(guided.secrets, "token_hex", side_effect=["first", "second"]),
             patch.object(
                 guided, "delivery", return_value=("Delivered", receipt)
@@ -577,7 +577,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
                 self.assertIsNone(
                     guided.delivery(db, marker, guided.QUESTION, unrelated)[1]
                 )
-            with patch.object(wizard, "confirm", return_value=True):
+            with patch.object(ui, "confirm", return_value=True):
                 guided.conversation(self.target, timeout=0)
             output = self.output.getvalue()
             self.assertIn("Live check pending", output)

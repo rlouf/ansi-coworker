@@ -21,7 +21,7 @@ def setup_funnel(target):
             "Follow Tailscale's sign-in link in your browser to connect this host to your tailnet."
         )
         login = operations.plan(current, operations.Action.LOGIN)
-        if not wizard.confirm("Run sudo tailscale up now?"):
+        if not ui.confirm("Run sudo tailscale up now?"):
             raise
         operations.apply(login, approved=True)
         route = funnel.inspect(target)
@@ -40,14 +40,14 @@ def setup_funnel(target):
             "Tailscale may ask for approval to enable HTTPS and allow Funnel for all tailnet members."
         )
         require(
-            wizard.confirm(
+            ui.confirm(
                 "Use sudo to publish this private socket with Tailscale Funnel?"
             ),
             "Funnel setup cancelled.",
         )
     else:
         require(
-            wizard.confirm("Use this existing public Funnel for ansi?"),
+            ui.confirm("Use this existing public Funnel for ansi?"),
             "Funnel setup cancelled.",
         )
     return operations.apply(change, approved=True)
@@ -63,7 +63,7 @@ def choose(services, previous):
         )
         redirect = None
     elif previous and not active:
-        if wizard.confirm(
+        if ui.confirm(
             f"Change the public endpoint from {previous.removesuffix(CALLBACK)}?"
         ):
             redirect = None
@@ -120,7 +120,7 @@ def choose(services, previous):
                 operations.Action.TUNNEL,
             )
             require(
-                wizard.confirm(
+                ui.confirm(
                     "Install cloudflared privately and open this public tunnel?"
                 ),
                 "No tunnel opened.",
@@ -167,5 +167,5 @@ def choose(services, previous):
             ui.warn(str(exc))
             if funnel.selected(services.target, redirect):
                 ui.note("New Funnel DNS records can take up to 10 minutes to appear.")
-            if not wizard.confirm("Retry the public route check?"):
+            if not ui.confirm("Retry the public route check?"):
                 raise
