@@ -2,7 +2,6 @@
 
 import asyncio
 import sqlite3
-from enum import StrEnum
 
 from aiohttp import ClientError
 
@@ -10,16 +9,7 @@ from . import directory, github_connection, host, managed, manifest, routing, se
 from .bridge import health
 from .github_app import GitHubError, api
 from .host import require
-from .install import Check
-
-
-class Probe(StrEnum):
-    MODEL = "Live model"
-    SERVICES = "Receiver and listener"
-    HTTPS = "HTTPS"
-    LINEAR = "Linear grant"
-    GITHUB = "GitHub"
-    FEEDBACK = "PR feedback"
+from .install import Check, Probe
 
 
 def _services(current):
@@ -35,7 +25,12 @@ def _https(current):
         current.config and current.receiver and not current.expired,
         "Start the receiver or renew the tunnel.",
     )
-    routing.verify(current.target, current.config.redirect, active=True)
+    routing.verify(
+        current.target,
+        current.config.redirect,
+        active=True,
+        feedback=bool(current.github and current.github.signing),
+    )
 
 
 def _linear(current):
@@ -62,44 +57,55 @@ class WrongWebhook(ValueError):
 def _feedback(current):
     gh = current.github
     require(
-        current.config
-        and gh
+        gh and gh.signing and gh.app and current.config,
+        "Connect a GitHub App with feedback first.",
+    )
+    redirect = current.config.redirect
+    expected = redirect.removesuffix(settings.CALLBACK) + "/webhooks/github"
+    auth = gh.app.jwt()
+    hook = api(auth, "/app/hook/config")
+    require(isinstance(hook, dict), "Check the GitHub App webhook settings.")
+    if hook.get("url") != expected:
+        raise WrongWebhook("Update the GitHub App webhook URL in setup.")
+    app = api(auth, "/app")
+    require(
+        isinstance(app, dict)
+        and isinstance(app.get("events"), list)
+        and set(manifest.EVENTS).issubset(app["events"]),
+        "Enable issue comments, PR review comments and PR reviews on the GitHub App.",
+    )
+
+
+def _signature(current):
+    gh = current.github
+    require(
+        gh
         and gh.signing
+        and current.config
         and current.receiver
         and not current.expired
         and not current.stale,
         "Enable GitHub feedback and start the receiver first.",
     )
-    redirect = current.config.redirect
-    if gh.app:
-        expected = redirect.removesuffix(settings.CALLBACK) + "/webhooks/github"
-        auth = gh.app.jwt()
-        hook = api(auth, "/app/hook/config")
-        require(isinstance(hook, dict), "Check the GitHub App webhook settings.")
-        if hook.get("url") != expected:
-            raise WrongWebhook("Update the GitHub App webhook URL in setup.")
-        app = api(auth, "/app")
-        require(
-            isinstance(app, dict)
-            and isinstance(app.get("events"), list)
-            and set(manifest.EVENTS).issubset(app["events"]),
-            "Enable issue comments, PR review comments and PR reviews on the GitHub App.",
-        )
     require(
-        asyncio.run(routing.github_ping(redirect, gh.signing)),
+        asyncio.run(routing.github_ping(current.config.redirect, gh.signing)),
         "Check your public GitHub webhook route.",
     )
 
 
 def verify(current, *, only=None, probe_model=False) -> tuple[Check, ...]:
     """Collect every requested result, including failures, without writing state."""
+    if not current.storage.ok:
+        return (current.storage,)
     probes = {
+        Probe.PROFILE: lambda snapshot: host.model(False, snapshot.target.ansi),
         Probe.MODEL: lambda snapshot: host.model(True, snapshot.target.ansi),
         Probe.SERVICES: _services,
         Probe.HTTPS: _https,
         Probe.LINEAR: _linear,
         Probe.GITHUB: _github,
         Probe.FEEDBACK: _feedback,
+        Probe.SIGNATURE: _signature,
     }
     if only is None:
         only = [Probe.SERVICES, Probe.HTTPS, Probe.LINEAR]
@@ -108,9 +114,11 @@ def verify(current, *, only=None, probe_model=False) -> tuple[Check, ...]:
         if current.github:
             only.append(Probe.GITHUB)
             if current.github.signing:
-                only.append(Probe.FEEDBACK)
+                if current.github.app:
+                    only.append(Probe.FEEDBACK)
+                only.append(Probe.SIGNATURE)
     results = []
-    for name in only:
+    for name in dict.fromkeys(only):
         try:
             detail = probes[name](current)
         except WrongWebhook as exc:

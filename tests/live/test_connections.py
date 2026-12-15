@@ -308,10 +308,15 @@ class Connections(unittest.TestCase):
         self.assertEqual(managed.settings(self.target)[1].actors, {OWNER, OTHER})
 
     def test_signed_receipt_does_not_follow_another_route_or_secret(self):
+        from dataclasses import replace
+
+        current = replace(
+            operations.inspect(self.prepared()),
+            receiver=True,
+            github=github_connection.Connection("owner/repo", "token", SIGN),
+        )
         with patch.object(routing, "github_ping", return_value=True):
-            self.assertTrue(
-                routing.check_github(REDIRECT, SIGN, target=self.prepared())
-            )
+            self.assertTrue(github_setup.signed_route(current))
         self.assertIn("checked", routing.last_check(self.target, REDIRECT, SIGN))
         self.assertNotIn(SIGN, (self.target.state / "github-route.checked").read_text())
         self.assertIn(

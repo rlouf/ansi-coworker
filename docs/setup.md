@@ -423,6 +423,55 @@ a host policy that kills user processes at logout can stop them.
 For automatic restart and supervised operation choose the
 [systemd deployment](deployment.md) with permanent HTTPS.
 
+### Check one connection
+
+Use `./ansi-coworker setup --check` for local checks. Run `doctor` to
+contact the providers. It reports each result even if an earlier check
+failed. To check just Linear and GitHub access, run
+
+```sh
+./ansi-coworker doctor --only linear --only github
+```
+
+| Pass to `--only` | What it checks |
+| --- | --- |
+| `profile` | The default model and local credentials |
+| `model` | A live model request, which can incur a charge |
+| `services` | Receiver, listener and local delivery health |
+| `https` | The public Linear routes and private path restrictions |
+| `linear` | The stored app identity and its access to your team |
+| `github` | Repository access using the installed App or token |
+| `feedback` | The GitHub App webhook address and event subscriptions |
+| `signature` | The receiver accepts a signed GitHub ping and rejects a tampered one |
+
+With `--only`, the selected checks determine the exit status. Only
+`--only model` requests a model response. To check the webhook end to end,
+also confirm a real delivery in GitHub. If the registered URL is stale,
+choose **Verify PR feedback** in setup to review and approve the new URL.
+Running `doctor` leaves the registration unchanged.
+
+### How setup applies changes
+
+The [installation operations](../src/ansi_coworker/operations.py) work
+without a terminal. Click and Rich collect answers, display plans and
+present the results.
+
+1. **Inspect** reads local settings, host capabilities, available tools,
+   installed files and service state. A fresh host can be inspected before
+   it has an agent or a Linear grant.
+2. **Plan** compares the requested settings with that snapshot. The
+   interactive review and TOML preview use the same calculation. Planning
+   makes no provider requests or file changes.
+3. **Apply** requires approval and checks the reviewed inputs again under
+   the installation lock. If settings changed during review, inspect and
+   review a fresh plan. Tool installation, activation and startup have
+   separate approvals.
+4. **Verify** returns one result per selected connection. A failed check
+   can suggest a repair. Applying that repair requires a separate plan.
+
+Snapshots and plans can contain credentials. Keep them in memory and use
+the terminal's redacted review when sharing diagnostics.
+
 ### Disconnect Linear
 
 Run `./ansi-coworker uninstall` from the checkout as the user who ran setup.

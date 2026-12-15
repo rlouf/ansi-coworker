@@ -25,6 +25,7 @@ from ansi_coworker import (
     guided,
     managed,
     prerequisites,
+    provision,
     routing,
     ui,
     wizard,
@@ -105,21 +106,20 @@ class FirstUse(unittest.TestCase):
             ),
             patch.object(wizard, "hidden", side_effect=[SECRET, SIGNING]),
             patch.object(
-                prerequisites,
+                provision,
                 "new_profile",
-                return_value=(
-                    "ANTHROPIC_API_KEY",
-                    '[[models]]\ndefault = true\napi_key_env = "ANTHROPIC_API_KEY"\n',
-                ),
+                return_value='[[models]]\ndefault = true\napi_key_env = "ANTHROPIC_API_KEY"\n',
             ) as init,
             patch.object(
-                prerequisites.host,
+                provision.host,
                 "model",
                 side_effect=[None, ValueError("Invalid key"), None, None],
             ),
         ):
             prerequisites.verify_model(self.target)
-        init.assert_called_once_with("anthropic", "claude-sonnet-4-6")
+        init.assert_called_once_with(
+            self.target, "ANTHROPIC_API_KEY", "claude-sonnet-4-6"
+        )
         self.assertIn("Anthropic API key", self.output.getvalue())
         for file in (self.target.runtime, self.target.profile):
             self.assertEqual(file.stat().st_mode & 0o777, 0o600)
@@ -371,7 +371,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         ):
             self.assertEqual(routing.choose(self.services, None), FUNNEL)
             self.assertEqual(routing.choose(self.services, FUNNEL), FUNNEL)
-            probe.assert_awaited_with(self.target, FUNNEL, False)
+            probe.assert_awaited_with(self.target, FUNNEL, False, feedback=False)
             self.assertEqual(probe.await_count, 2)
             download.assert_not_called()
         self.assertEqual(sudo.call_count, 2)

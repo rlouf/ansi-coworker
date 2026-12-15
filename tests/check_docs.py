@@ -12,7 +12,8 @@ from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
 from ansi_coworker.bridge.linear import Config
-from ansi_coworker.prerequisites import new_profile
+from ansi_coworker.install import Installation
+from ansi_coworker.provision import new_profile
 from ansi_coworker.sample import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -161,7 +162,8 @@ class PublicExamples(unittest.TestCase):
             ("anthropic", "anthropic-messages"),
             ("openai", "chat-completions"),
         ):
-            key, contents = new_profile(provider, "example-model")
+            key = provider.upper() + "_API_KEY"
+            contents = new_profile(Installation(ROOT), key, "example-model")
             (model,) = tomllib.loads(contents)["models"]
             self.assertEqual(model["api"], api)
             self.assertEqual(model["api_key_env"], key)

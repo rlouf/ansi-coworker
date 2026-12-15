@@ -207,10 +207,7 @@ async def temporary_site(app, path):
                         path.unlink()
 
 
-async def probe(target, redirect, active):
-    from . import github_connection
-
-    connection = github_connection.load(target) if active else None
+async def probe(target, redirect, active, *, feedback=False):
     origin = redirect.removesuffix(CALLBACK)
     token = None if active else secrets.token_hex(16)
     body = json.dumps({"probe": secrets.token_hex(16)}).encode()
@@ -234,7 +231,7 @@ async def probe(target, redirect, active):
                     token,
                     body,
                     signature,
-                    linear_only=bool(path) and not (connection and connection.signing),
+                    linear_only=bool(path) and not feedback,
                 )
                 return
             except (ssl.SSLError, ClientError, TimeoutError, ValueError) as error:
@@ -292,39 +289,13 @@ def record_check(target, redirect, signing):
     )
 
 
-def check_github(redirect, signing, *, target):
-    from . import ui
-
-    receipt = target.state / "github-route.checked"
-    try:
-        if asyncio.run(github_ping(redirect, signing)):
-            record_check(target, redirect, signing)
-            ui.ok("Signed GitHub webhook reached the receiver")
-            return True
-    except (ClientError, TimeoutError):
-        pass
-    receipt.unlink(missing_ok=True)
-    ui.warn("GitHub reads are available, but the webhook check failed.")
-    if temporary(redirect):
-        ui.note(
-            "For an older tunnel, run ./ansi-coworker stop and repeat setup. Update both Linear URLs and the GitHub webhook URL."
-        )
-    else:
-        ui.note(
-            "Check POST /webhooks/github in your HTTPS proxy, then retry setup --github."
-        )
-    return False
-
-
-def verify(target, redirect, *, active=False):
+def verify(target, redirect, *, active=False, feedback=False):
     require(
         settings.validate("endpoint", redirect.removesuffix(CALLBACK)) == redirect,
         "Check the HTTPS hostname in ./ansi-coworker configure.",
     )
     funnel.check(target, redirect)
-    target.progress("Checking HTTPS, webhook signatures and private routes…")
-    asyncio.run(probe(target, redirect, active))
-    target.progress("Both Linear routes verified")
+    asyncio.run(probe(target, redirect, active, feedback=feedback))
 
 
 def choose(services, previous):
@@ -427,7 +398,17 @@ def choose(services, previous):
         ui.warn("Update BOTH URLs in your Linear app after this step.")
     while True:
         try:
-            verify(services.target, redirect, active=active)
+            from . import github_connection
+
+            connection = github_connection.load(services.target) if active else None
+            ui.busy("Checking HTTPS, webhook signatures and private routes…")
+            verify(
+                services.target,
+                redirect,
+                active=active,
+                feedback=bool(connection and connection.signing),
+            )
+            ui.ok("Both Linear routes verified")
             return redirect
         except ValueError as exc:
             ui.warn(str(exc))

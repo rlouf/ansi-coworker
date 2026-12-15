@@ -9,7 +9,6 @@ from . import (
     managed,
     operations,
     prerequisites,
-    routing,
     ui,
     wizard,
 )
@@ -58,12 +57,17 @@ def display(current):
         ui.note("GitHub registration is saved. Choose GitHub and resume registration.")
 
 
-def check(current, *, probe_model=False):
-    results = operations.verify(current, probe_model=probe_model)
+def check(current, *, only=None, probe_model=False):
+    results = operations.verify(current, only=only, probe_model=probe_model)
+    if only or not current.storage.ok:
+        return ui.report(results)
     return ui.report((*current.checks, *results))
 
 
 def feedback(current):
+    github_setup.signed_route(current)
+    if not current.github.app:
+        return
     (result,) = operations.verify(current, only=[Probe.FEEDBACK])
     if result.repair:
         change = operations.plan(current, Action(result.repair))
@@ -72,10 +76,6 @@ def feedback(current):
             return
         operations.apply(change, approved=True)
         (result,) = operations.verify(current, only=[Probe.FEEDBACK])
-    if result.ok:
-        routing.record_check(
-            current.target, current.config.redirect, current.github.signing
-        )
     ui.report([result])
 
 
