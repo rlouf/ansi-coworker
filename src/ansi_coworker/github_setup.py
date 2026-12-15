@@ -5,8 +5,8 @@ import re
 from pathlib import Path
 
 from . import github_connection, manifest, routing, ui, wizard
-from .bridge.github_policy import INSTALLATION, REPOSITORY
-from .github_app import App, GitHubError, api
+from .bridge.github_policy import REPOSITORY
+from .github_app import App, GitHubError
 from .github_connection import Connection, check_receiver
 from .host import require
 
@@ -37,10 +37,7 @@ def interview(existing, config):
         re.fullmatch(r"github_pat_[A-Za-z0-9_]+", token),
         "Use a fine-grained personal access token from GitHub.",
     )
-    require(
-        token not in (config.signing, config.secret),
-        "Use separate GitHub and Linear credentials.",
-    )
+    github_connection.distinct_credentials(config, token=token)
     login, repo = asyncio.run(github_connection.verify_account(repo, token))
     ui.ok(f"Verified @{login} can read {repo}")
     return Connection(repo, token, feedback(existing if same else None, config, token))
@@ -72,11 +69,10 @@ def feedback(existing, config, token=""):
                 ui.prompt("GitHub webhook secret (hidden) > ")
             ).strip()
         require(
-            signing.isprintable()
-            and len(signing) >= 20
-            and signing not in (token, config.secret, config.signing),
+            signing.isprintable() and len(signing) >= 20,
             "Use a distinct GitHub webhook secret of at least 20 characters.",
         )
+        github_connection.distinct_credentials(config, token=token, signing=signing)
     return signing
 
 
@@ -134,11 +130,75 @@ def read_app(config):
     return App(app_id, installation, str(key))
 
 
+def registration_link(url, port):
+    ui.note(
+        "Open the private link on this computer and approve the app on GitHub. It expires in ten minutes."
+    )
+    ui.note(f"Over SSH, forward port {port} first with -L {port}:127.0.0.1:{port}.")
+    ui.private_link(url)
+
+
+def register_app(target, config):
+    origin = config.redirect.removesuffix(wizard.CALLBACK)
+    reg = manifest.resume(target, config)
+    if reg:
+        ui.ok(f"Resuming GitHub App {reg.slug}")
+    else:
+        ui.heading("Register a private GitHub App")
+        ui.note(
+            "GitHub will create an App and generate a private key. Setup saves the key and any signing secret privately on this host so you can resume."
+        )
+        ui.rows(
+            [
+                ("Contents", "Read and write"),
+                ("Pull requests", "Read and write"),
+                ("Issues", "Read only"),
+            ]
+        )
+        organization = ui.ask("Organization login, or Enter for your personal account")
+        require(
+            not organization or re.fullmatch("[a-zA-Z0-9-]{1,39}", organization),
+            "Use the organization login without a URL.",
+        )
+        ui.note(
+            "PR feedback lets one trusted reviewer wake ansi on linked drafts and request follow-up commits. Pushes can trigger CI."
+        )
+        feedback = (
+            ui.ask("PR feedback (1 on, 2 off)", choices=["1", "2"], default="1") == "1"
+        )
+        hook = origin + "/webhooks/github" if feedback else ""
+        if hook:
+            ui.value("GitHub will send signed events here", hook)
+        require(
+            wizard.confirm("Register this App in your browser and save its key here?"),
+            "Registration cancelled.",
+        )
+        code = asyncio.run(manifest.register(organization, hook, registration_link))
+        reg = manifest.exchange(target, config, code, hook)
+    if reg.hook and reg.hook != origin + "/webhooks/github":
+        ui.value(
+            "Update the GitHub App webhook before continuing",
+            origin + "/webhooks/github",
+        )
+    ui.value(
+        "Install the app on GitHub and select repositories",
+        f"https://github.com/apps/{reg.slug}/installations/new",
+    )
+    while True:
+        ui.ask("Press Enter after installation")
+        if app := manifest.installation(target, reg):
+            return app, reg.signing
+        require(
+            wizard.confirm("No installation found. Check again?"),
+            "Registration saved. Resume with ./ansi-coworker setup --github.",
+        )
+
+
 def connect_app(target, existing, config, *, register=False):
     signing = None
     if register:
         try:
-            app, signing = manifest.create(target, config)
+            app, signing = register_app(target, config)
         except GitHubError as error:
             raise ValueError(str(error)) from None
     elif (
@@ -155,10 +215,8 @@ def connect_app(target, existing, config, *, register=False):
     else:
         app = read_app(config)
     try:
-        app.validate(target.workspace)
-        account, count = app.verify()
+        account, count = github_connection.verify_app(app, target.workspace)
         repo = account["login"] + "/*"
-        require(INSTALLATION.fullmatch(repo), "Check the installed account.")
         ui.ok(
             f"Verified GitHub App on @{account['login']} · {count} accessible "
             + ("repository" if count == 1 else "repositories")
@@ -173,16 +231,9 @@ def connect_app(target, existing, config, *, register=False):
                     "For an organization, choose one person whose comments and reviews can trigger follow-up work."
                 )
                 login = ui.ask("GitHub username whose reviews wake ansi")
-                require(
-                    re.fullmatch(r"[a-zA-Z0-9-]+", login), "Enter your GitHub username."
-                )
-                account = api(app.token(), f"/users/{login}")
-            require(
-                account["type"] == "User"
-                and type(account["id"]) is int
-                and account["id"] > 0,
-                "Choose a personal account for PR feedback.",
-            )
+            else:
+                login = None
+            account = github_connection.reviewer(app, account, login)
             reviewer = str(account["id"])
             ui.ok(f"Following feedback from @{account['login']}")
         return Connection(repo, "", signing, app, reviewer)
@@ -244,7 +295,7 @@ def signed_route(current):
         routing.record_check(target, redirect, current.github.signing)
         ui.ok("Signed GitHub webhook reached the receiver")
         return True
-    (target.state / "github-route.checked").unlink(missing_ok=True)
+    routing.clear_check(target)
     ui.warn(result.detail)
     if routing.temporary(redirect):
         ui.note(

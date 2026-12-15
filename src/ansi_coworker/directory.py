@@ -121,21 +121,12 @@ def callback_app(nonce, result):
     return app
 
 
-async def authorize(target, api):
-    from . import ui
-
+async def authorize(target, api, show_link):
     url, nonce, verifier = linear.authorization_request(api.config)
     result = asyncio.get_running_loop().create_future()
     path = routing.socket_path(target, api.config.redirect)
     async with routing.temporary_site(callback_app(nonce, result), path):
-        ui.heading("Authorize Linear to find your team")
-        ui.note(
-            "Open this private link as a workspace admin. Grant access only to the team you want. The link expires in ten minutes."
-        )
-        ui.note("You’ll choose who can use ansi before it accepts any issues.")
-        ui.rows([("Permissions", linear.SCOPES)])
-        ui.private_link(url)
-        ui.busy("Waiting for browser approval…")
+        show_link(url)
         try:
             code = await asyncio.wait_for(result, 600)
         except TimeoutError:
@@ -188,37 +179,7 @@ def clean(text):
     return "".join(c if c.isprintable() else " " for c in text)[:100].strip()
 
 
-def select(entries, *, people=False):
-    from . import ui
-
-    require(
-        entries,
-        "No active people in this team. Check Linear membership."
-        if people
-        else "No visible teams. Check the Linear app’s team access and retry setup.",
-    )
-    ui.heading("Who may ask ansi to work?" if people else "Choose the Linear team")
-    if people:
-        ui.note(
-            "Include yourself to test. Only selected people can start work. Separate numbers with commas."
-        )
-    indexed = {str(n): uid for n, uid in enumerate(entries, 1)}
-    for number, uid in indexed.items():
-        ui.choice(number, entries[uid] + (f" · …{uid[-6:]}" if people else ""))
-    while True:
-        raw = ui.ask(
-            "People" if people else "Team",
-            default="1" if not people and len(entries) == 1 else "",
-        )
-        keys = [v.strip() for v in raw.split(",")]
-        if (people or len(keys) == 1) and all(k in indexed for k in keys):
-            return {indexed[k]: entries[indexed[k]] for k in keys}
-        ui.warn(
-            "Choose numbers from the list." if people else "Choose one team number."
-        )
-
-
-async def discover(target, values):
+async def discover(target, values, *, show_link, select):
     credentials = Credentials(
         *(
             values[settings.key(field)]
@@ -228,12 +189,21 @@ async def discover(target, values):
     try:
         async with ClientSession(timeout=ClientTimeout(total=25)) as http:
             api = linear.Linear(None, credentials, http)
-            tokens = await authorize(target, api)
+            tokens = await authorize(target, api, show_link)
             teams = await directory(api, tokens[0])
             selected = select(teams)
+            require(
+                len(selected) == 1 and selected.keys() <= teams.keys(),
+                "Choose one available team.",
+            )
             team = next(iter(selected))
             org, app, _ = await api.identity(tokens[0], team)
-            people = select(await directory(api, tokens[0], team), people=True)
+            members = await directory(api, tokens[0], team)
+            people = select(members, people=True)
+            require(
+                people and people.keys() <= members.keys(),
+                "Choose active team members.",
+            )
             require(app not in people, "Select a human account.")
             return Grant(credentials.client, org, app, team, tokens, selected | people)
     except (linear.Failure, KeyError, TypeError, AttributeError):
@@ -283,23 +253,3 @@ async def installed(target, config, *, people=False):
         raise ValueError(
             "Check app access to your Linear team and try again."
         ) from None
-
-
-def permissions(current):
-    from . import operations, ui, wizard
-
-    config = current.config
-    members = asyncio.run(installed(current.target, config, people=True))
-    ui.value(
-        "Currently allowed",
-        ", ".join(members.get(uid, "…" + uid[-6:]) for uid in sorted(config.actors)),
-    )
-    people = select(members, people=True)
-    change = operations.plan(current, operations.Linear("people", {}, people=people))
-    if change.unchanged:
-        ui.ok("Access unchanged.")
-        return
-    ui.value("Only these people will be allowed", ", ".join(people.values()))
-    if wizard.confirm("Update Linear access and restart active services?"):
-        operations.apply(change, approved=True)
-        ui.ok("Linear access updated.")

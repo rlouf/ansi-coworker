@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
-from ansi_coworker import bootstrap, host, managed, wizard
+from ansi_coworker import bootstrap, host, managed, settings, wizard
 from ansi_coworker.__main__ import main
 from ansi_coworker.bridge import state
 from ansi_coworker.bridge.linear import Config, Failure, Linear
@@ -327,7 +327,7 @@ class Setup(unittest.TestCase):
     def test_private_workspace_doctor_works_before_receiver_setup(self):
         with wizard.locked(self.target):
             self.target.workspace.mkdir(parents=True)
-            wizard.save(self.target.runtime, "OPENAI_API_KEY=fixture")
+            settings.save(self.target.runtime, "OPENAI_API_KEY=fixture")
         with (
             patch("builtins.open") as tty,
             patch("subprocess.run") as run,

@@ -13,6 +13,7 @@ from typing import Literal
 
 from . import (
     directory,
+    funnel,
     github_connection,
     github_host,
     host,
@@ -182,6 +183,11 @@ def inspect(target, *, model=True) -> Inspection:
 
     config = read("Linear settings", linear) if original else None
     gh = read("GitHub settings", lambda: github_connection.load(target))
+    if config:
+        read(
+            "Receiver settings",
+            lambda: github_connection.receiver_env(settings.existing(original), gh),
+        )
     services = managed.Services(target)
     receiver = read("Receiver", lambda: services.running("receiver"), False)
     runtime = read("Runtime", lambda: services.running("runtime"), False)
@@ -243,6 +249,8 @@ class GitHub:
 
 
 class Action(Enum):
+    LOGIN = "tailscale_login"
+    TUNNEL = "quick_tunnel"
     RECEIVER = "receiver"
     RUNTIME = "runtime"
     STOP = "stop"
@@ -250,10 +258,13 @@ class Action(Enum):
     UPDATE_HOOK = "update_hook"
 
 
+Request = Action | Linear | GitHub | Model | Tool | funnel.Route | routing.Proxy
+
+
 @dataclass(frozen=True, repr=False)
 class Plan:
     before: Inspection
-    action: Action | Linear | GitHub | Model | Tool
+    action: Request
     changes: tuple[tuple[str, str], ...] = ()
     config: Config | None = None
     create: tuple[str, ...] = ()
@@ -265,9 +276,24 @@ class Plan:
         return isinstance(self.action, Linear) and not (self.changes or self.create)
 
 
-def plan(current: Inspection, action: Action | Linear | GitHub | Model | Tool) -> Plan:
+def plan(current: Inspection, action: Request) -> Plan:
     """Derive the exact file changes, resources and affected services. No I/O."""
     require(current.storage.ok, current.storage.detail)
+    if isinstance(action, (funnel.Route, routing.Proxy)) or action in (
+        Action.LOGIN,
+        Action.TUNNEL,
+    ):
+        require(not current.receiver, "Stop the receiver before changing the endpoint.")
+        if isinstance(action, routing.Proxy):
+            action.validate()
+            return Plan(current, action, create=("Caddyfile",))
+        if isinstance(action, funnel.Route):
+            return Plan(
+                current, action, create=() if action.ready else ("Public Funnel",)
+            )
+        return Plan(
+            current, action, create=("Quick Tunnel",) if action is Action.TUNNEL else ()
+        )
     if isinstance(action, Tool):
         require(
             action in current.tools, "This installation does not need that host change."
@@ -317,9 +343,7 @@ def plan(current: Inspection, action: Action | Linear | GitHub | Model | Tool) -
             )
         values = existing | changes
         config = Config.load(values)
-        require(
-            config.secret != config.signing, "Use distinct client and webhook secrets."
-        )
+        github_connection.receiver_env(values, current.github)
         host.check_binding(current.identity, config, values)
         reload = action.mode == "people"
         return Plan(
@@ -339,6 +363,7 @@ def plan(current: Inspection, action: Action | Linear | GitHub | Model | Tool) -
         )
         github_connection.check_receiver(current.values)
         connection = action.connection
+        github_connection.receiver_env(current.values, connection)
         build = (
             connection
             and github_host.home(current.target, bool(connection.app))
@@ -349,6 +374,8 @@ def plan(current: Inspection, action: Action | Linear | GitHub | Model | Tool) -
         return Plan(
             current, action, create=("GitHub host",) if build else (), restart=roles
         )
+    if action in (Action.RECEIVER, Action.RELOAD, Action.RUNTIME):
+        github_connection.receiver_env(current.values, current.github)
     if action is Action.RELOAD:
         require(
             current.receiver and current.stale, "The receiver settings are current."
@@ -396,7 +423,12 @@ def _preflight(change, services, *, prepared=False):
             _resources(target) == before.resources,
             "Host resources changed. Review setup again.",
         )
-    if isinstance(change.action, GitHub) or change.action is Action.UPDATE_HOOK:
+    if isinstance(change.action, (GitHub, Linear)) or change.action in (
+        Action.RECEIVER,
+        Action.RELOAD,
+        Action.RUNTIME,
+        Action.UPDATE_HOOK,
+    ):
         require(
             github_connection.load(target) == before.github,
             "GitHub settings changed. Review them again.",
@@ -413,6 +445,8 @@ def _preflight(change, services, *, prepared=False):
             )
     if (
         change.restart
+        or isinstance(change.action, (funnel.Route, routing.Proxy))
+        or change.action in (Action.LOGIN, Action.TUNNEL)
         or (isinstance(change.action, Linear) and change.action.mode == "people")
         or isinstance(change.action, GitHub)
         or change.action in (Action.STOP, Action.UPDATE_HOOK)
@@ -478,6 +512,14 @@ def apply(change: Plan, *, approved: bool, services=None):
     with settings.locked(target):
         _preflight(change, services)
         action = change.action
+        if isinstance(action, funnel.Route):
+            return funnel.publish(target, action)
+        if isinstance(action, routing.Proxy):
+            return action.write(target)
+        if action is Action.LOGIN:
+            return funnel.sudo("up")
+        if action is Action.TUNNEL:
+            return routing.tunnel(services)
         if isinstance(action, Tool):
             provision.install_tool(action)
         elif isinstance(action, Model):

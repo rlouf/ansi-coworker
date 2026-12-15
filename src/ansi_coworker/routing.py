@@ -11,6 +11,7 @@ import socket
 import ssl
 import time
 from contextlib import asynccontextmanager, nullcontext, suppress
+from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
@@ -282,6 +283,10 @@ def last_check(target, redirect, signing):
     return "Route needs verification"
 
 
+def clear_check(target):
+    (target.state / "github-route.checked").unlink(missing_ok=True)
+
+
 def record_check(target, redirect, signing):
     settings.save(
         target.state / "github-route.checked",
@@ -298,121 +303,25 @@ def verify(target, redirect, *, active=False, feedback=False):
     asyncio.run(probe(target, redirect, active, feedback=feedback))
 
 
-def choose(services, previous):
-    from . import ui, wizard
+@dataclass(frozen=True)
+class Proxy:
+    redirect: str
 
-    active = services.running("receiver")
-    redirect = previous
-    if previous and expired(services, previous):
-        require(not active, RENEW)
-        ui.warn(
-            "Your temporary URL expired. Update BOTH URLs in your Linear app after this step."
+    def validate(self):
+        origin = self.redirect.removesuffix(CALLBACK)
+        require(
+            settings.validate("endpoint", origin) == self.redirect,
+            "Check the HTTPS hostname.",
         )
-        redirect = None
-    elif previous and not active:
-        if wizard.confirm(
-            f"Change the public endpoint from {previous.removesuffix(CALLBACK)}?"
-        ):
-            redirect = None
-        elif funnel.selected(services.target, previous):
-            redirect = funnel.setup(services.target)
+        require(not temporary(self.redirect), "Choose a permanent hostname.")
 
-    while not redirect:
-        ui.heading("How should Linear reach this computer?")
-        recommended = funnel.available(services.target)
-        if recommended:
-            ui.ok("Tailscale detected. Use Funnel for a stable public address.")
-        else:
-            ui.note(
-                "Linear needs a public HTTPS address. For a quick trial with test data, choose 2. Use 3 if you already have a domain and proxy."
-            )
-        choice = ui.menu(
-            "Public endpoint",
-            [
-                (
-                    "Tailscale Funnel",
-                    "Stable URL with a Tailscale account",
-                    "For everyday use, choose Funnel if your tailnet allows it. On macOS it needs the open-source tailscaled daemon.",
-                ),
-                (
-                    "Cloudflare Quick Tunnel",
-                    "Temporary URL for testing, no account needed",
-                    "For a quick trial, use test data. Cloudflare sees traffic and the URL changes when the tunnel restarts.",
-                ),
-                (
-                    "My own HTTPS hostname",
-                    "Use your domain and reverse proxy",
-                    "Choose your own hostname if you control DNS and a reverse proxy. Setup provides a Caddy template.",
-                ),
-            ],
-            default="1" if recommended else None,
+    def write(self, target):
+        require(
+            not funnel.selected(target, self.redirect),
+            "This address belongs to the guided Funnel. Choose a different hostname.",
         )
-        if choice == "1":
-            try:
-                redirect = funnel.setup(services.target)
-            except (ValueError, OSError) as exc:
-                ui.warn(str(exc))
-                ui.note(
-                    "Fix Tailscale and retry, choose a different endpoint or press Ctrl-C to pause."
-                )
-        elif choice == "2":
-            ui.heading("Cloudflare Quick Tunnel")
-            ui.warn("The public URL changes each time you restart the tunnel.")
-            ui.note(
-                "Cloudflare terminates HTTPS and can see OAuth callbacks and webhook content. Use test data."
-            )
-            ui.note("Terms at https://www.cloudflare.com/website-terms/")
-            require(
-                wizard.confirm(
-                    "Install cloudflared privately and open this public tunnel?"
-                ),
-                "No tunnel opened.",
-            )
-            ui.busy("Opening a temporary tunnel…")
-            redirect = tunnel(services)
-        elif choice == "3":
-            ui.note(wizard.HINTS["endpoint"])
-            while True:
-                try:
-                    redirect = settings.validate(
-                        "endpoint", wizard.read_answer("endpoint")
-                    )
-                    require(not temporary(redirect), "Choose a permanent hostname.")
-                    require(
-                        not funnel.selected(services.target, redirect),
-                        "This address belongs to the guided Funnel. Choose a different hostname.",
-                    )
-                    break
-                except ValueError as exc:
-                    ui.warn(str(exc))
-            proxy = services.target.state / "Caddyfile"
-            template = (services.target.checkout / "deploy/Caddyfile").read_text()
-            hostname = redirect.removesuffix(CALLBACK).removeprefix("https://")
-            settings.save(proxy, template.replace("ansi.example.org", hostname))
-            ui.value("Caddy template for your proxy", proxy)
-            ui.note(
-                "Route only GET /oauth/callback and POST /webhooks/linear to 127.0.0.1:8787."
-            )
-            ui.ask("Press Enter when DNS and HTTPS are ready")
-    if previous and redirect != previous and not temporary(previous):
-        ui.warn("Update BOTH URLs in your Linear app after this step.")
-    while True:
-        try:
-            from . import github_connection
-
-            connection = github_connection.load(services.target) if active else None
-            ui.busy("Checking HTTPS, webhook signatures and private routes…")
-            verify(
-                services.target,
-                redirect,
-                active=active,
-                feedback=bool(connection and connection.signing),
-            )
-            ui.ok("Both Linear routes verified")
-            return redirect
-        except ValueError as exc:
-            ui.warn(str(exc))
-            if funnel.selected(services.target, redirect):
-                ui.note("New Funnel DNS records can take up to 10 minutes to appear.")
-            if not wizard.confirm("Retry the public route check?"):
-                raise
+        proxy = target.state / "Caddyfile"
+        template = (target.checkout / "deploy/Caddyfile").read_text()
+        hostname = self.redirect.removesuffix(CALLBACK).removeprefix("https://")
+        settings.save(proxy, template.replace("ansi.example.org", hostname))
+        return proxy

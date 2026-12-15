@@ -1,14 +1,18 @@
 """Terminal presentation of the installation snapshot, plans and check results."""
 
+import time
 from types import SimpleNamespace
 
 from . import (
-    directory,
+    funnel,
+    github_connection,
     github_setup,
     guided,
     managed,
     operations,
     prerequisites,
+    routing,
+    settings,
     ui,
     wizard,
 )
@@ -91,7 +95,7 @@ def perform(current, action):
     elif action == "github":
         github_setup.setup(target)
     elif action == "people":
-        directory.permissions(current)
+        wizard.permissions(current)
     elif action == "settings":
         wizard.configure(target, SimpleNamespace(command="configure", only=None), None)
     elif action in ("stop", "reload"):
@@ -163,3 +167,75 @@ def dashboard(current):
         if target.draft.exists():
             return
         current = operations.inspect(target)
+
+
+def status(target):
+    info = managed.status(target)
+    rows = []
+    if connection := github_connection.load(target):
+        events = "owner feedback on" if connection.signing else "PR feedback off"
+        access = "clone and open drafts" if connection.app else "read only"
+        rows.append(("GitHub", f"{connection.repo} ({access}, {events})"))
+    if info["funnel"]:
+        rows.append(("Tailscale Funnel", info["funnel"]))
+    rows.extend(
+        (role, "running" if running else "stopped")
+        for role, running in info["processes"].items()
+    )
+    rows.extend(
+        [("Linear access", info["access"]), ("Listener", info["listener"]["status"])]
+    )
+    for label, stamp in (
+        ("Last request", info["last_request"]),
+        ("Last reply", info["last_reply"]),
+    ):
+        rows.append(
+            (
+                label,
+                time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(stamp))
+                if stamp
+                else "none yet",
+            )
+        )
+    ui.rows(rows)
+    if info["alerts"]:
+        ui.warn(", ".join(info["alerts"]))
+    if info["expired"] or info["alerts"]:
+        ui.warn(
+            routing.RENEW
+            if info["expired"]
+            else "Run ./ansi-coworker setup to reconnect."
+        )
+        raise SystemExit(1)
+
+
+def service(command, target):
+    target.paths(stopping=command in ("stop", "uninstall"))
+    if command == "status":
+        return status(target)
+    if command == "uninstall":
+        managed.uninstall(target)
+        ui.ok("Linear access revoked. Local delivery disabled.")
+        ui.note(
+            "Kept your settings, workspace and history. Check the app in Linear before retiring this host."
+        )
+        return
+    with settings.locked(target):
+        services = managed.Services(target)
+        if command == "stop":
+            # Stop remains usable even with a damaged settings file.
+            managed.stop_all(services)
+            ui.note("Credentials, workspace and journal retained.")
+            return
+        current = operations.inspect(target)
+        require(ui.report(current.checks), "Fix the host checks above, then retry.")
+        require(current.config, "Run ./ansi-coworker setup first.")
+        receiver = operations.plan(current, Action.RECEIVER)
+        runtime = operations.plan(current, Action.RUNTIME)
+        try:
+            funnel.check(target, current.config.redirect)
+            operations.apply(receiver, approved=True, services=services)
+            operations.apply(runtime, approved=True, services=services)
+        except BaseException:
+            services.rollback()
+            raise

@@ -27,6 +27,7 @@ from ansi_coworker import (
     manifest,
     operations,
     routing,
+    settings,
     ui,
     verification,
     wizard,
@@ -87,7 +88,9 @@ class Browser(unittest.IsolatedAsyncioTestCase):
                 ) as exchange,
                 redirect_stdout(io.StringIO()) as out,
             ):
-                task = asyncio.create_task(directory.authorize(None, api))
+                task = asyncio.create_task(
+                    directory.authorize(None, api, wizard.linear_link)
+                )
                 url = await asyncio.wait_for(link, 2)
                 query = parse_qs(urlsplit(url).query)
                 self.assertEqual(query["actor"], ["app"])
@@ -135,7 +138,9 @@ class Browser(unittest.IsolatedAsyncioTestCase):
             patch.object(ui, "private_link", side_effect=link.set_result),
             redirect_stdout(io.StringIO()) as output,
         ):
-            task = asyncio.create_task(manifest.register("example", HOOK))
+            task = asyncio.create_task(
+                manifest.register("example", HOOK, github_setup.registration_link)
+            )
             url = await asyncio.wait_for(link, 2)
             async with ClientSession() as client:
                 async with client.get(
@@ -255,7 +260,7 @@ class Connections(unittest.TestCase):
         target = self.target
         self.first(True)
         services = managed.Services(target)
-        wizard.save(services.record("receiver"), '{"config":"older"}')
+        settings.save(services.record("receiver"), '{"config":"older"}')
         with (
             patch.object(managed.Services, "running", return_value=True),
             patch.object(managed.Services, "stop") as stop,
@@ -302,9 +307,9 @@ class Connections(unittest.TestCase):
                 "click.termui.visible_prompt_func", side_effect=["2", "n", "1,2", "y"]
             ),
         ):
-            directory.permissions(current)
+            wizard.permissions(current)
             self.assertEqual(before, self.target.receiver.read_bytes())
-            directory.permissions(current)
+            wizard.permissions(current)
         self.assertEqual(managed.settings(self.target)[1].actors, {OWNER, OTHER})
 
     def test_signed_receipt_does_not_follow_another_route_or_secret(self):
@@ -350,7 +355,7 @@ class Connections(unittest.TestCase):
         ):
             post.side_effect = [response, []]
             with self.assertRaisesRegex(ValueError, "Resume"):
-                manifest.create(target, config)
+                github_setup.register_app(target, config)
             self.assertEqual(
                 post.call_args_list[0].args[1],
                 "/app-manifests/one-use-code/conversions",
@@ -363,7 +368,7 @@ class Connections(unittest.TestCase):
             patch.object(manifest, "app_jwt", return_value="jwt"),
             patch("click.termui.visible_prompt_func", return_value=""),
         ):
-            app, sign = manifest.create(target, config)
+            app, sign = github_setup.register_app(target, config)
         self.assertEqual(app.installation, "237")
         self.assertEqual(sign, SIGN)
         self.assertEqual(
@@ -395,7 +400,7 @@ class Connections(unittest.TestCase):
         target = self.prepared()
         app = App("35", "237", "unused")
         gh = github_connection.Connection("example/*", "", SIGN, app, "14")
-        wizard.save(target.github, wizard.render("", gh.values()))
+        settings.save(target.github, wizard.render("", gh.values()))
         with (
             patch.object(managed.Services, "running", return_value=True),
             patch.object(managed.Services, "settings_current", return_value=True),

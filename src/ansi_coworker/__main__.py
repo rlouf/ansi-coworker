@@ -90,10 +90,10 @@ def configure(**options):
 
 
 def manage(command):
-    from . import managed
+    from . import control
     from .install import Installation
 
-    managed.run(command, Installation(Path.cwd(), progress=ui.busy))
+    control.service(command, Installation(Path.cwd(), progress=ui.busy))
 
 
 @cli.command()

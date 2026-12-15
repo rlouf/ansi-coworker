@@ -104,9 +104,7 @@ def registration_app(host, ticket, nonce, organization, hook, result):
     return app
 
 
-async def register(organization, hook):
-    from . import ui
-
+async def register(organization, hook, show_link):
     ticket, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     result = asyncio.get_running_loop().create_future()
     with socket.socket() as sock:
@@ -120,13 +118,7 @@ async def register(organization, hook):
         await runner.setup()
         try:
             await web.SockSite(runner, sock).start()
-            ui.note(
-                "Open the private link on this computer and approve the app on GitHub. It expires in ten minutes."
-            )
-            ui.note(
-                f"Over SSH, forward port {port} first with -L {port}:127.0.0.1:{port}."
-            )
-            ui.private_link(f"http://{host}/{ticket}")
+            show_link(f"http://{host}/{ticket}", port)
             try:
                 return await asyncio.wait_for(result, 600)
             except TimeoutError:
@@ -201,12 +193,9 @@ def exchange(target, config, code, hook):
     return reg
 
 
-def create(target, config):
-    from . import ui, wizard
-
+def resume(target, config):
     marker = pending(target)
     private_file(marker)
-    origin = config.redirect.removesuffix(settings.CALLBACK)
     if marker.exists():
         try:
             reg = Registration(**json.loads(marker.read_text()))
@@ -215,68 +204,25 @@ def create(target, config):
                 "Check the private github-app.pending registration."
             ) from None
         reg.validate(config)
-        ui.ok(f"Resuming GitHub App {reg.slug}")
-    else:
-        ui.heading("Register a private GitHub App")
-        ui.note(
-            "GitHub will create an App and generate a private key. Setup saves the key and any signing secret privately on this host so you can resume."
-        )
-        ui.rows(
-            [
-                ("Contents", "Read and write"),
-                ("Pull requests", "Read and write"),
-                ("Issues", "Read only"),
-            ]
-        )
-        organization = ui.ask("Organization login, or Enter for your personal account")
-        require(
-            not organization or re.fullmatch("[a-zA-Z0-9-]{1,39}", organization),
-            "Use the organization login without a URL.",
-        )
-        ui.note(
-            "PR feedback lets one trusted reviewer wake ansi on linked drafts and request follow-up commits. Pushes can trigger CI."
-        )
-        feedback = (
-            ui.ask("PR feedback (1 on, 2 off)", choices=["1", "2"], default="1") == "1"
-        )
-        hook = origin + "/webhooks/github" if feedback else ""
-        if hook:
-            ui.value("GitHub will send signed events here", hook)
-        require(
-            wizard.confirm("Register this App in your browser and save its key here?"),
-            "Registration cancelled.",
-        )
-        code = asyncio.run(register(organization, hook))
-        reg = exchange(target, config, code, hook)
-    if reg.hook and reg.hook != origin + "/webhooks/github":
-        ui.value(
-            "Update the GitHub App webhook before continuing",
-            origin + "/webhooks/github",
-        )
+        return reg
+
+
+def installation(target, reg):
     key = reg.key(target)
     private_file(key)
-    ui.value(
-        "Install the app on GitHub and select repositories",
-        f"https://github.com/apps/{reg.slug}/installations/new",
-    )
-    while True:
-        ui.ask("Press Enter after installation")
-        records = api(app_jwt(reg.app_id, str(key)), "/app/installations?per_page=100")
-        require(isinstance(records, list), "Could not read the App installations.")
-        available = [
-            record
-            for record in records
-            if isinstance(record, dict)
-            and str(record.get("app_id")) == reg.app_id
-            and not record.get("suspended_at")
-        ]
-        if available:
-            require(
-                len(available) == 1,
-                "Multiple installations found. Choose the existing App option to select one.",
-            )
-            return App(reg.app_id, str(available[0].get("id")), str(key)), reg.signing
+    records = api(app_jwt(reg.app_id, str(key)), "/app/installations?per_page=100")
+    require(isinstance(records, list), "Could not read the App installations.")
+    available = [
+        record
+        for record in records
+        if isinstance(record, dict)
+        and str(record.get("app_id")) == reg.app_id
+        and not record.get("suspended_at")
+    ]
+    if available:
         require(
-            wizard.confirm("No installation found. Check again?"),
-            "Registration saved. Resume with ./ansi-coworker setup --github.",
+            len(available) == 1,
+            "Multiple installations found. Choose the existing App option to select one.",
         )
+        return App(reg.app_id, str(available[0].get("id")), str(key))
+    return None

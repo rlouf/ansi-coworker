@@ -1,5 +1,7 @@
 """Literal host settings, private writes and the installation lock."""
 
+import hashlib
+import json
 import os
 import re
 import shlex
@@ -192,3 +194,62 @@ def unattended(current, config):
             )
             updates[name] = validate(field, os.environ[name])
     return updates
+
+
+class Draft:
+    """Resumable answers are separate from the receiver's approved settings."""
+
+    def __init__(self, path, command, original):
+        self.path = path
+        self.command = command
+        self.base = hashlib.sha256(original.encode()).hexdigest()
+
+    def resume(self, current, only=None):
+        private_file(self.path)
+        if not self.path.exists():
+            return None
+        try:
+            saved = json.loads(self.path.read_text())
+            fields, changes = saved["fields"], saved["changes"]
+            require(
+                isinstance(fields, list)
+                and all(f in FIELDS for f in fields)
+                and isinstance(changes, dict)
+                and changes.keys() <= {key(f) for f in fields}
+                and all(
+                    isinstance(v, str) and v.isprintable() for v in changes.values()
+                ),
+                "Invalid draft. Use --discard-draft to begin again.",
+            )
+            require(
+                saved["command"] == self.command and (not only or fields == [only]),
+                "Resume the original command or use --discard-draft.",
+            )
+            if saved["base"] != self.base:
+                require(
+                    changes.items() <= current.items(),
+                    "receiver.env changed during setup. Review it and use --discard-draft.",
+                )
+                self.clear()
+                return [], {}
+        except (KeyError, TypeError, json.JSONDecodeError):
+            raise ValueError(
+                "Unreadable setup draft. Use --discard-draft to begin again."
+            ) from None
+        return fields, changes
+
+    def checkpoint(self, fields, changes):
+        save(
+            self.path,
+            json.dumps(
+                {
+                    "command": self.command,
+                    "base": self.base,
+                    "fields": fields,
+                    "changes": changes,
+                }
+            ),
+        )
+
+    def clear(self):
+        self.path.unlink(missing_ok=True)

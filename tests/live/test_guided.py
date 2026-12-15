@@ -21,12 +21,15 @@ from test_setup import ANSWERS, ORIGIN, ROOT, SECRET, SIGNING
 
 from ansi_coworker import (
     bootstrap,
+    control,
+    endpoints,
     funnel,
     guided,
     managed,
     prerequisites,
     provision,
     routing,
+    settings,
     ui,
     wizard,
 )
@@ -147,7 +150,7 @@ class FirstUse(unittest.TestCase):
             ) as verify,
         ):
             self.assertEqual(
-                routing.choose(self.services, None), ORIGIN + wizard.CALLBACK
+                endpoints.choose(self.services, None), ORIGIN + wizard.CALLBACK
             )
         self.assertEqual(verify.call_count, 2)
         self.assertIn("Check callback", self.output.getvalue())
@@ -159,7 +162,7 @@ class FirstUse(unittest.TestCase):
             patch.object(bootstrap, "install") as install,
             self.assertRaisesRegex(ValueError, "No tunnel"),
         ):
-            routing.choose(self.services, None)
+            endpoints.choose(self.services, None)
         self.assertIn("open-source tailscaled", self.output.getvalue())
         self.assertFalse(install.called)
         self.assertFalse(self.services.children)
@@ -186,7 +189,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             patch.object(routing, "verify"),
         ):
             self.assertEqual(
-                routing.choose(self.services, QUICK.replace("new", "old")), QUICK
+                endpoints.choose(self.services, QUICK.replace("new", "old")), QUICK
             )
             self.assertEqual(routing.current(self.services), QUICK)
             self.assertIn("Update BOTH URLs", self.output.getvalue())
@@ -207,7 +210,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
         with (
             patch.object(prerequisites, "verify_model"),
             patch.object(self.target, "check_workspace") as check,
-            patch.object(routing, "choose", side_effect=cancel),
+            patch.object(endpoints, "choose", side_effect=cancel),
             self.assertRaises(KeyboardInterrupt),
         ):
             guided.setup(self.target, guided.SimpleNamespace(command="setup"))
@@ -224,12 +227,12 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
         with patch.object(Path, "read_bytes", return_value=b""):
             self.assertFalse(other.running("tunnel"))
             try:
-                wizard.save(
+                settings.save(
                     record, json.dumps({"pid": child.process.pid, "instance": "wrong"})
                 )
                 self.assertFalse(self.services.running("tunnel"))
             finally:
-                wizard.save(record, original)
+                settings.save(record, original)
             self.assertTrue(self.services.running("tunnel"))
             self.services.rollback()
         self.assertIsNotNone(child.process.poll())
@@ -238,7 +241,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
     def test_workspace_failure_preserves_answers_and_precedes_a_new_tunnel(self):
         target = self.target
         target.workspace.mkdir(parents=True)
-        wizard.save(target.draft, SECRET)
+        settings.save(target.draft, SECRET)
         report = {
             "ok": False,
             "checks": [
@@ -252,7 +255,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
         )
         with (
             patch.object(prerequisites, "verify_model"),
-            patch.object(routing, "choose") as choose,
+            patch.object(endpoints, "choose") as choose,
             patch("subprocess.run", return_value=failure) as run,
             self.assertRaises(ValueError) as raised,
         ):
@@ -280,7 +283,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             self.assertNotIn(SIGNING, str(raised.exception))
 
     def test_stale_pid_never_signals_another_process(self):
-        wizard.save(
+        settings.save(
             self.services.record("runtime"),
             json.dumps({"pid": os.getpid(), "instance": "f" * 32}),
         )
@@ -304,18 +307,18 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
                 },
             ),
         ):
-            wizard.save(self.target.receiver, wizard.render("", values))
-            managed.status(self.target)  # Permanent ingress needs no tunnel.
+            settings.save(self.target.receiver, wizard.render("", values))
+            control.status(self.target)  # Permanent ingress needs no tunnel.
             values["LINEAR_REDIRECT_URI"] = QUICK
-            wizard.save(self.target.receiver, wizard.render("", values))
+            settings.save(self.target.receiver, wizard.render("", values))
             for current in (None, QUICK.replace("new", "old")):
                 with patch.object(routing, "current", return_value=current):
                     with self.assertRaises(SystemExit) as result:
-                        managed.status(self.target)
+                        control.status(self.target)
                     self.assertEqual(result.exception.code, 1)
                     self.assertIn(routing.RENEW, self.output.getvalue())
             with patch.object(routing, "current", return_value=QUICK):
-                managed.status(self.target)
+                control.status(self.target)
 
     def tailscale(self):
         # Exercise the real CLI arguments and JSON parsing without a tailnet.
@@ -369,8 +372,8 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
             patch.object(routing, "probe") as probe,
             patch.object(bootstrap, "install") as download,
         ):
-            self.assertEqual(routing.choose(self.services, None), FUNNEL)
-            self.assertEqual(routing.choose(self.services, FUNNEL), FUNNEL)
+            self.assertEqual(endpoints.choose(self.services, None), FUNNEL)
+            self.assertEqual(endpoints.choose(self.services, FUNNEL), FUNNEL)
             probe.assert_awaited_with(self.target, FUNNEL, False, feedback=False)
             self.assertEqual(probe.await_count, 2)
             download.assert_not_called()
@@ -391,16 +394,16 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
             patch("click.termui.visible_prompt_func", return_value=""),
             self.assertRaisesRegex(ValueError, "Sign in"),
         ):
-            funnel.setup(self.target)
+            endpoints.setup_funnel(self.target)
         self.node.write_text(self.running)
         with (
             patch("click.termui.visible_prompt_func", return_value="n"),
             self.assertRaisesRegex(ValueError, "cancelled"),
         ):
-            funnel.setup(self.target)
+            endpoints.setup_funnel(self.target)
         (self.home / "help").write_text("localhost:port")
         with self.assertRaisesRegex(ValueError, "Install or update"):
-            funnel.setup(self.target)
+            endpoints.setup_funnel(self.target)
         sudo.assert_not_called()
         self.assertFalse(funnel.selected(self.target, FUNNEL))
 
@@ -414,7 +417,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         ):
             self.serve.write_text(json.dumps(config))
             with self.assertRaisesRegex(ValueError, "already uses port 443"):
-                funnel.setup(self.target)
+                endpoints.setup_funnel(self.target)
         self.serve.write_text('{"TCP":{"8443":{"HTTPS":true}}}')
         self.config["Web"][NODE + ":443"]["Handlers"]["/other"] = {
             "Proxy": "http://localhost:8123"
@@ -428,7 +431,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
             patch("click.termui.visible_prompt_func", side_effect=changed),
             self.assertRaisesRegex(ValueError, "already uses port 443"),
         ):
-            funnel.setup(self.target)
+            endpoints.setup_funnel(self.target)
         sudo.assert_not_called()
         self.assertFalse(funnel.selected(self.target, FUNNEL))
 
@@ -440,17 +443,19 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
             patch("click.termui.visible_prompt_func", return_value="y"),
             self.assertRaisesRegex(ValueError, "reconnect"),
         ):
-            funnel.setup(self.target)  # CLI returned success but the route is missing.
+            endpoints.setup_funnel(
+                self.target
+            )  # CLI returned success but the route is missing.
         self.assertFalse(funnel.selected(self.target, FUNNEL))
         self.serve.write_text(json.dumps(self.config))
         with (
             patch("click.termui.visible_prompt_func", return_value=""),
             self.assertRaisesRegex(ValueError, "cancelled"),
         ):
-            funnel.setup(self.target)
+            endpoints.setup_funnel(self.target)
         self.assertFalse(funnel.selected(self.target, FUNNEL))
         with patch("click.termui.visible_prompt_func", return_value="y"):
-            self.assertEqual(funnel.setup(self.target), FUNNEL)
+            self.assertEqual(endpoints.setup_funnel(self.target), FUNNEL)
         sudo.assert_called_once()
 
     def test_missing_tailscale_allows_custom_endpoint_without_managing_it(self):
@@ -462,7 +467,7 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
             ),
             patch.object(routing, "probe"),
         ):
-            self.assertEqual(routing.choose(self.services, None), FUNNEL)
+            self.assertEqual(endpoints.choose(self.services, None), FUNNEL)
         self.assertIn(funnel.INSTALL, self.output.getvalue())
         self.assertIsNone(routing.socket_path(self.target, FUNNEL))
 
@@ -470,17 +475,17 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
         self.check_socket_receiver(QUICK, "public.sock")
 
     def test_funnel_uses_a_separate_linear_only_socket(self):
-        wizard.save(self.target.state / "funnel.url", FUNNEL)
+        settings.save(self.target.state / "funnel.url", FUNNEL)
         self.check_socket_receiver(FUNNEL, "funnel.sock")
 
     def check_socket_receiver(self, redirect, name):
-        settings = {
+        values = {
             wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)
         }
-        settings["LINEAR_REDIRECT_URI"] = redirect
-        settings["GITHUB_WEBHOOK_SECRET"] = "different-signing-secret"
-        settings["ANSI_LINEAR_GITHUB_REPO"] = "example/private"
-        wizard.save(self.target.receiver, wizard.render("", settings))
+        values["LINEAR_REDIRECT_URI"] = redirect
+        values["GITHUB_WEBHOOK_SECRET"] = "different-signing-secret"
+        values["ANSI_LINEAR_GITHUB_REPO"] = "example/private"
+        settings.save(self.target.receiver, wizard.render("", values))
         self.services.receiver()
         self.services.receiver()
         self.assertEqual(list(self.services.children), ["receiver"])

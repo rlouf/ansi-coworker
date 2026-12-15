@@ -11,16 +11,15 @@ import socket
 import sqlite3
 import subprocess
 import sys
-import time
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import funnel, host, mac_service, routing
-from .bridge import health, state
+from .bridge import health, linear, state
 from .bridge.linear import Config
-from .github_connection import check_receiver
 from .github_connection import load as github_connection
+from .github_connection import receiver_env
 from .host import require, until
 from .install import private_file
 from .settings import CALLBACK, existing, locked, save
@@ -57,9 +56,19 @@ def database(target):
 
 
 def authorized(db):
-    return bool(
-        db.execute("SELECT 1 FROM installation WHERE access IS NOT NULL").fetchone()
-    )
+    return db.execute(
+        "SELECT org,app,team FROM installation WHERE access IS NOT NULL"
+    ).fetchone()
+
+
+@contextmanager
+def authorization(db, config):
+    """Expire the one-time browser link even if the operator cancels."""
+    url = linear.authorize(db, config)
+    try:
+        yield url
+    finally:
+        db.execute("DELETE FROM authorization")
 
 
 @dataclass(frozen=True)
@@ -240,20 +249,7 @@ class Services:
             )
             values, config = settings(target)
             env = local_env(target)
-            connection = github_connection(target)
-            if connection:
-                check_receiver(values)
-                env.update(connection.receiver())
-                if connection.signing:
-                    env["ANSI_LINEAR_GITHUB_WEBHOOK"] = "1"
-            env.update(
-                {
-                    k: v
-                    for k, v in values.items()
-                    if k.startswith(("LINEAR_", "GITHUB_"))
-                    or k in ("ANSI_LINEAR_GITHUB_REPO", "ANSI_LINEAR_PUBLISH_TOKEN")
-                }
-            )
+            env.update(receiver_env(values, github_connection(target)))
             if path := routing.socket_path(target, config.redirect):
                 env["ANSI_LINEAR_TUNNEL_SOCKET"] = str(path)
             self.launch(
@@ -315,44 +311,29 @@ class Services:
 
 
 def status(target):
+    """Report local service health and activity without loading any terminal code."""
     services = Services(target)
     _, config = settings(target)
-    if connection := github_connection(target):
-        events = "owner feedback on" if connection.signing else "PR feedback off"
-        access = "clone and open drafts" if connection.app else "read only"
-        print(f"  GitHub   {connection.repo} ({access}, {events})")
-    if funnel.check(target, config.redirect):
-        print(f"  Tailscale Funnel   {config.redirect.removesuffix(CALLBACK)}")
-    expired = routing.expired(services, config.redirect)
-    for role in ROLES:
-        if role != "tunnel" or services.record(role).exists():
-            print(f"  {role}   {'running' if services.running(role) else 'stopped'}")
     with database(target) as db:
         info = asyncio.run(health.snapshot(db, target.state))
-        print(
-            f"  Linear access   {info['access']}\n  Listener   {info['listener']['status']}"
-        )
-        for label, sql in (
-            ("Last request", "SELECT max(received) FROM inbox"),
-            (
-                "Last reply",
-                "SELECT max(sent) FROM outbox WHERE kind='response' AND remote IS NOT NULL",
-            ),
-        ):
-            stamp = db.execute(sql).fetchone()[0]
-            print(
-                f"  {label}   "
-                + (
-                    time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(stamp))
-                    if stamp
-                    else "none yet"
-                )
-            )
-    if info["alerts"]:
-        print("  " + ", ".join(info["alerts"]))
-    if expired or info["alerts"]:
-        print(routing.RENEW if expired else "  Run ./ansi-coworker setup to reconnect.")
-        raise SystemExit(1)
+        info["last_request"] = db.execute("SELECT max(received) FROM inbox").fetchone()[
+            0
+        ]
+        info["last_reply"] = db.execute(
+            "SELECT max(sent) FROM outbox WHERE kind='response' AND remote IS NOT NULL"
+        ).fetchone()[0]
+    info["expired"] = routing.expired(services, config.redirect)
+    info["funnel"] = (
+        config.redirect.removesuffix(CALLBACK)
+        if funnel.check(target, config.redirect)
+        else None
+    )
+    info["processes"] = {
+        role: services.running(role)
+        for role in ROLES
+        if role != "tunnel" or services.record(role).exists()
+    }
+    return info
 
 
 def stop_all(services):
@@ -365,7 +346,6 @@ def stop_all(services):
 
 
 def uninstall(target):
-    from . import ui
     from .bridge.server import revoke
 
     store = target.state / "bridge.sqlite"
@@ -385,33 +365,3 @@ def uninstall(target):
         stop_all(Services(target))
         with closing(state.connect(root)) as db:
             revoke(root, db, config)
-    ui.ok("Linear access revoked. Local delivery disabled.")
-    ui.note(
-        "Kept your settings, workspace and history. Check the app in Linear before retiring this host."
-    )
-
-
-def run(command, target):
-    from . import ui
-
-    target.paths(stopping=command in ("stop", "uninstall"))
-    if command == "status":
-        return status(target)
-    if command == "uninstall":
-        return uninstall(target)
-    with locked(target):
-        services = Services(target)
-        if command == "stop":
-            stop_all(services)
-            print("  Credentials, workspace and journal retained.")
-            return
-        _, config = settings(target)
-        require(not routing.expired(services, config.redirect), routing.RENEW)
-        require(ui.report(target.checks()), "Fix the host checks above, then retry.")
-        try:
-            funnel.check(target, config.redirect)
-            services.receiver()
-            services.runtime()
-        except BaseException:
-            services.rollback()
-            raise
