@@ -587,6 +587,42 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
 
 
 class Terminal(unittest.TestCase):
+    def test_menu_spacing_separates_groups_and_keeps_details_with_choices(self):
+        def answer(prompt):
+            print(prompt + "1")
+            return "1"
+
+        for tty, no_color in ((True, ""), (True, "1"), (False, "")):
+            with (
+                self.subTest(tty=tty, no_color=no_color),
+                redirect_stdout(io.StringIO()) as stream,
+                patch.object(stream, "isatty", return_value=tty),
+                patch.dict(
+                    os.environ, TERM="xterm-256color", NO_COLOR=no_color, COLUMNS="38"
+                ),
+                patch("click.termui.visible_prompt_func", side_effect=answer),
+                patch("getpass.getpass", return_value="secret") as read,
+            ):
+                ui.note("Choose a route.")
+                ui.menu("Route", [("Tunnel", "Temporary URL", "For testing")])
+                ui.hidden("Key")
+                gap = "\n\n" if tty else "\n"
+                output = unstyle(stream.getvalue())
+                self.assertEqual(
+                    output,
+                    gap.join(
+                        [
+                            "  Choose a route.",
+                            "  1  Tunnel\n     Temporary URL",
+                            "  ?  Help me choose",
+                            "  Route [1] > 1\n",
+                        ]
+                    ),
+                )
+                self.assertEqual(
+                    unstyle(read.call_args.args[0]), ("\n" if tty else "") + "  Key > "
+                )
+
     def test_setup_keeps_copyable_values_literal_in_color_and_plain_text(self):
         sample = "[bold]demo[/bold] :rocket: [123abc]"
         for color in (True, False):
@@ -647,7 +683,9 @@ class Terminal(unittest.TestCase):
             patch.object(stream, "isatty", return_value=True),
         ):
             wizard.endpoints(QUICK)
-            ui.rows([("Long copyable value", QUICK)])
+            ui.rows([("Long copyable value", QUICK), ("Team", "Example")])
         lines = [line.strip() for line in unstyle(stream.getvalue()).splitlines()]
         self.assertEqual(lines.count(QUICK), 2)
-        self.assertIn(QUICK.replace("/oauth/callback", "/webhooks/linear"), lines)
+        self.assertEqual(lines[:4], ["Redirect URI", QUICK, "", "Webhook URL"])
+        self.assertEqual(lines[4], QUICK.replace("/oauth/callback", "/webhooks/linear"))
+        self.assertEqual(lines[-4:], [QUICK, "", "Team", "Example"])

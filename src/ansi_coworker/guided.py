@@ -37,7 +37,6 @@ def approval(url):
     print(flush=True)
     # The one-use state must not be sent to a redirected stdout or logfile.
     ui.private_link(url)
-    print()
     ui.ask("Press Enter after Linear confirms installation")
 
 

@@ -68,6 +68,7 @@ def model(installation, *, replace=False):
         )
         choices = {"1": ("anthropic", "claude-sonnet-4-6"), "2": ("openai", "gpt-4.1")}
         provider, example = choices[choice]
+        ui.space()
         ui.note(
             "Press Enter for the model in brackets or type a model ID available to your account."
         )
@@ -77,6 +78,7 @@ def model(installation, *, replace=False):
                 break
             ui.warn("Enter a model ID available to this account.")
         variable = provider.upper() + "_API_KEY"
+        ui.space()
     ui.note("Your key stays in a private runtime.env file for restarts.")
     key = os.getenv(variable)
     if not key or not ui.confirm(f"Save the existing {variable} from this shell?"):
@@ -97,7 +99,6 @@ def model(installation, *, replace=False):
 
 def verify_model(installation):
     current = model(installation)
-    print()
     if not ui.confirm("Check this model with a small, potentially billable request?"):
         ui.note("Check skipped. Startup can still use model credits.")
         return

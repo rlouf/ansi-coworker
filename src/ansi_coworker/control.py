@@ -82,6 +82,7 @@ def run(
             "ansi runs tools in an isolated Linux microVM. Keep this computer awake to receive requests."
         )
         ui.note("Setup saves unfinished Linear answers privately on this computer.")
+        ui.space()
         installation.paths(confirm_profile=ui.confirm)
         prerequisites.prepare_tools(installation)
     else:

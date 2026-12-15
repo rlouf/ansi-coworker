@@ -57,6 +57,7 @@ def choose():
 
 def endpoints(redirect):
     ui.value("Redirect URI", redirect)
+    ui.space()
     ui.value(
         "Webhook URL", redirect.removesuffix(settings.CALLBACK) + "/webhooks/linear"
     )
@@ -76,6 +77,7 @@ def app_instructions(redirect):
             ("Permission changes", "Loss of team access"),
         ]
     )
+    ui.space()
     ui.note(
         "Keep OAuth app revocation enabled and save the app. You’ll authorize it later."
     )
@@ -190,7 +192,6 @@ def review(change, *, guided=False):
         )
     else:
         ui.note("Your model profile, grants and board settings stay in place.")
-    print()
 
 
 def linear_link(url):
@@ -218,6 +219,7 @@ def select_members(entries, *, people=False):
         ui.note(
             "Include yourself to test. Only selected people can start work. Separate numbers with commas."
         )
+        ui.space()
     indexed = {str(n): uid for n, uid in enumerate(entries, 1)}
     for number, uid in indexed.items():
         ui.choice(number, entries[uid] + (f" · …{uid[-6:]}" if people else ""))

@@ -37,16 +37,24 @@ def console(*, error=False):
     )
 
 
+def space():
+    """Separate groups in a terminal, including when color is disabled."""
+    if sys.stdout.isatty():
+        print()
+
+
 def banner(title, *details):
     out = console()
     brand = Text.assemble(("ansi-coworker", ACCENT), "  /  ", (title, "bold"))
     out.print()
     if out.is_terminal:
-        for line in details:
-            brand.append("\n" + line)
+        if details:
+            brand.append("\n\n" + "\n".join(details))
         out.print(Panel(brand, border_style="dim", padding=(0, 1)))
     else:
         out.print(brand)
+        if details:
+            space()
         for line in details:
             note(line)
 
@@ -71,7 +79,7 @@ def _line(text, prefix=None, *, style="", error=False):
     # Wrap prose, but never split a path or URL in the middle.
     out = console(error=error)
     prefix = prefix or Text("  ")
-    if out.is_terminal:
+    if out.file.isatty():
         text = textwrap.fill(
             text,
             max(1, out.width - prefix.cell_len),
@@ -112,6 +120,8 @@ def prompt(label):
     """Render a single prompt for Click or the private getpass reader."""
     out = console()
     with out.capture() as result:
+        if out.file.isatty():
+            out.print()
         out.print(Text("  " + label, ACCENT), soft_wrap=True, end="")
     return result.get()
 
@@ -149,9 +159,12 @@ def ask(label, *, default="", choices=None):
 def menu(label, options, *, default=None):
     """Offer more context on demand without advancing the interview."""
     tips = {}
+    space()
     for number, (title, detail, tip) in enumerate(options, 1):
         choice(number, title, detail)
         tips[str(number)] = tip
+        if detail:
+            space()
     choice("?", "Help me choose")
     if default is None:
         label += f" [{'/'.join(tips)}]"
@@ -159,6 +172,7 @@ def menu(label, options, *, default=None):
         answer = ask(label, default=default, choices=[*tips, "?"])
         if answer != "?":
             return answer
+        space()
         for number, tip in tips.items():
             _line(tip, Text(f"  {number}  ", ACCENT))
 
@@ -179,7 +193,9 @@ def rows(items):
     out = console()
     column = max(cell_len(label) for label, _ in items)
     if any(4 + column + cell_len(detail) > out.width for _, detail in items):
-        for label, detail in items:
+        for index, (label, detail) in enumerate(items):
+            if index:
+                space()
             value(label, detail)
         return
     table = Table.grid(padding=(0, 2))
