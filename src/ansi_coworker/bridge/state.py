@@ -124,15 +124,6 @@ CREATE TABLE IF NOT EXISTS subissues (
     issue TEXT NOT NULL, title_key TEXT NOT NULL, title TEXT NOT NULL,
     id TEXT PRIMARY KEY, pending_creation TEXT REFERENCES outbox, UNIQUE(issue,title_key)
 );
--- The only permitted post to a stopped thread is its one host-authored
--- receipt. Wait for the listener to finish the cancellation first.
-CREATE VIEW IF NOT EXISTS deliverable AS
-SELECT i.* FROM work_items i WHERE i.stopped=0 OR (
-    i.mode='stop' AND NOT EXISTS (
-        SELECT 1 FROM executions e JOIN inbox b USING(request)
-        WHERE b.thread=i.thread
-    )
-);
 CREATE TABLE IF NOT EXISTS project_drafts (
     request TEXT PRIMARY KEY REFERENCES inbox,
     status TEXT NOT NULL DEFAULT 'eligible',
@@ -152,10 +143,25 @@ WORK_ITEMS = """
 CREATE VIEW work_items AS
 SELECT i.rowid AS sequence, i.*, t.issue, t.started, f.metadata AS feedback,
        w.repo AS watched_repo,
-       (t.stopped OR i.mode='withdrawn' OR (i.mode='github' AND w.id IS NULL)) AS stopped
+       (t.stopped OR i.withdrawn OR (i.mode='github' AND w.id IS NULL)) AS stopped,
+       CASE WHEN b.held THEN 'held' WHEN b.remote IS NOT NULL THEN b.remote
+            WHEN b.id IS NOT NULL THEN 'pending' END AS board_check
 FROM inbox i JOIN threads t USING(thread)
 LEFT JOIN github_feedback f USING(request)
-LEFT JOIN github_watches w ON w.id=f.watch AND w.thread=i.thread;
+LEFT JOIN github_watches w ON w.id=f.watch AND w.thread=i.thread
+LEFT JOIN outbox b ON b.request=i.request AND b.kind='board.start';
+"""
+
+DELIVERABLE = """
+-- The only permitted post to a stopped thread is its one host-authored
+-- receipt. Wait for the listener to finish the cancellation first.
+CREATE VIEW deliverable AS
+SELECT i.* FROM work_items i WHERE i.stopped=0 OR (
+    i.mode='stop' AND NOT i.withdrawn AND NOT EXISTS (
+        SELECT 1 FROM executions e JOIN inbox b USING(request)
+        WHERE b.thread=i.thread
+    )
+);
 """
 
 
@@ -204,10 +210,6 @@ def connect(root):
     # would resurrect old waits after their cancellation had been confirmed.
     with transaction(db):
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version < 4:
-            db.execute("DROP VIEW IF EXISTS work_items")
-            db.execute(WORK_ITEMS)
-            db.execute("PRAGMA user_version=4")
         if version == 0:
             db.execute("""INSERT OR IGNORE INTO executions(request,waiting)
                 SELECT i.request, i.finished FROM inbox i LEFT JOIN questions q USING(request)
@@ -221,6 +223,22 @@ def connect(root):
             db.execute("ALTER TABLE outbox ADD COLUMN queued REAL")
             db.execute("""UPDATE outbox SET queued=CASE WHEN tries=0 THEN due ELSE
                 (SELECT received FROM inbox i WHERE i.request=outbox.request) END""")
+        if version < 5:
+            if "withdrawn" not in {
+                r["name"] for r in db.execute("PRAGMA table_info(inbox)")
+            }:
+                db.execute(
+                    "ALTER TABLE inbox ADD COLUMN withdrawn INTEGER NOT NULL DEFAULT 0"
+                )
+            # A pending board.start already records the check, including its
+            # retry count and any hold. Never re-enqueue it during an upgrade.
+            db.execute("UPDATE inbox SET mode='advice' WHERE mode='checking'")
+            db.execute("UPDATE inbox SET withdrawn=1 WHERE mode='withdrawn'")
+            db.execute("DROP VIEW IF EXISTS deliverable")
+            db.execute("DROP VIEW IF EXISTS work_items")
+            db.execute(WORK_ITEMS)
+            db.execute(DELIVERABLE)
+            db.execute("PRAGMA user_version=5")
     return db
 
 

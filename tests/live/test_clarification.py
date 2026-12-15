@@ -8,13 +8,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from aiohttp import web
 from evidence import measurements
 from fixture import event, reply
 from test_host import SNAPSHOT
 from test_runtime import TURN, WORKSPACE, RuntimeExample
 from test_workflow import Board
 
-from ansi_coworker.bridge import state
+from ansi_coworker.bridge import recovery, server, state, workflow
 
 BRIEF = (
     "Prepare the implementation brief and clarify the open decision.\n"
@@ -25,6 +26,8 @@ DECISION = "Use [] and cover Unicode"
 
 
 class Clarifications(Board, RuntimeExample):
+    outage = 0
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         await self.setup_board()
@@ -32,6 +35,12 @@ class Clarifications(Board, RuntimeExample):
         self.started, self.release = asyncio.Event(), asyncio.Event()
         self.release.set()
         self.filter_override = {}
+
+    async def graphql(self, request):
+        if self.outage and (await request.json())["query"] == workflow.CURRENT:
+            self.outage -= 1
+            raise web.HTTPServiceUnavailable()
+        return await super().graphql(request)
 
     async def answer(self, trigger):
         (p,) = TURN["messages"](trigger)
@@ -234,6 +243,72 @@ class Clarifications(Board, RuntimeExample):
                 {"stateId": "verify"},
             ],
         )
+
+    async def test_outage_cannot_replace_the_first_decision(self):
+        async with self.runtime():
+            await self.delegate()
+            await self.activity("elicitation")
+            self.outage = 4
+            with patch.object(server.random, "uniform", return_value=0.01):
+                await self.deliver(reply(DECISION))
+                await self.deliver(reply("Thank you", activity="later"))
+                await self.activity("response")
+                await self.activity("response")
+        self.assertEqual(self.inputs[1][0], "runtime.wait.matched")
+        self.assertEqual(self.inputs[1][1]["body"], DECISION)
+        self.assertEqual(self.inputs[2][1]["prior"][-1]["body"], DECISION)
+
+    async def test_restart_with_held_answer_preserves_order_and_allows_mentions(self):
+        async with self.runtime():
+            await self.delegate()
+            await self.activity("elicitation")
+            self.outage = 6
+            with patch.object(server.random, "uniform", return_value=0.01):
+                await self.deliver(reply(DECISION))
+                await self.deliver(reply(DECISION))
+                await self.deliver(reply("Thank you", activity="later"))
+                async with asyncio.timeout(5):
+                    while not (
+                        held := self.db.execute(
+                            "SELECT id FROM delivery_queue WHERE held AND kind='board.start'"
+                        ).fetchone()
+                    ):
+                        await asyncio.sleep(0.01)
+            mention = event("independent")
+            mention["agentSession"]["sourceCommentId"] = "comment"
+            await self.deliver(mention)
+            await self.activity("thought", "independent")
+            await self.activity("response", "independent")
+            self.assertEqual(self.turns, ["session:thread", "session:independent"])
+        await self.client.close()
+        recovery.recover(self.db, held["id"])
+        await self.start_receiver()
+        async with self.runtime():
+            await self.activity("response")
+            await self.activity("response")
+        self.assertEqual(self.turns[2:], ["prompt:decision", "prompt:later"])
+        self.assertEqual(self.inputs[2][0], "runtime.wait.matched")
+        self.assertEqual(self.inputs[2][1]["body"], DECISION)
+
+    async def test_disabling_board_writes_preserves_a_parked_decision(self):
+        async with self.runtime():
+            await self.delegate()
+            await self.activity("elicitation")
+            before = list(self.writes)
+            await self.client.close()
+            await self.setup_board(disable=True)
+            await self.start_receiver()
+            await self.deliver(reply(DECISION))
+            await self.activity("response")
+            self.assertEqual(self.writes, before)
+            self.assertEqual(self.inputs[-1][0], "runtime.wait.matched")
+            await self.client.close()
+            await self.setup_board()
+            await self.start_receiver()
+            await self.deliver(reply("Thank you", activity="later"))
+            await self.activity("response")
+        self.assertEqual(self.inputs[-1][0], "linear.reply")
+        self.assertEqual(self.inputs[-1][1]["prior"][-1]["body"], DECISION)
 
     async def test_other_sender_or_thread_cannot_resolve_a_decision(self):
         await self.enable_projects()

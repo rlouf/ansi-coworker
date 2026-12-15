@@ -294,6 +294,51 @@ class Delivery(Example):
 
 
 class Checkpoint(Example):
+    async def test_v4_preserves_a_held_check_wait_and_withdrawal(self):
+        old = self.root / "version4"
+        old.mkdir()
+        with closing(sqlite3.connect(old / "bridge.sqlite")) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript(state.SCHEMA)
+            state.migrate_deliveries(db)
+            db.executescript("""
+                ALTER TABLE outbox ADD COLUMN queued REAL;
+                PRAGMA user_version=4;
+                INSERT INTO threads VALUES('t','issue',1,0);
+                INSERT INTO delegations VALUES('t','human','grant',NULL);
+                INSERT INTO inbox(request,thread,actor,mode,activity,body,received)
+                VALUES ('ask','t','human','delegate',NULL,'',0),
+                       ('answer','t','human','checking','a','',1),
+                       ('other','t','other','withdrawn','b','',2);
+                UPDATE inbox SET event='evt', finished=1 WHERE request='ask';
+                INSERT INTO executions VALUES('ask','run',1);
+                INSERT INTO questions VALUES('ask','handle',NULL);
+                INSERT INTO outbox(id,request,kind,body,due,position,generation,held,tries)
+                VALUES ('op','answer','board.start','',0,1,'grant',1,6);
+            """)
+        for _ in range(2):
+            with closing(state.connect(old)) as db:
+                self.assertEqual(
+                    tuple(
+                        db.execute(
+                            "SELECT mode,board_check FROM work_items WHERE request='answer'"
+                        ).fetchone()
+                    ),
+                    ("advice", "held"),
+                )
+                self.assertEqual(
+                    db.execute("SELECT tries FROM delivery_queue").fetchone()[0], 6
+                )
+                self.assertEqual(
+                    db.execute("SELECT waiting FROM executions").fetchone()[0], 1
+                )
+                self.assertEqual(
+                    db.execute(
+                        "SELECT stopped FROM work_items WHERE request='other'"
+                    ).fetchone()[0],
+                    1,
+                )
+
     async def test_v1_unsent_replies_are_checked_even_without_a_marker(self):
         old = self.root / "previous"
         old.mkdir()
@@ -311,7 +356,7 @@ class Checkpoint(Example):
             """)
         for _ in range(2):
             with closing(state.connect(old)) as db:
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
                 self.assertEqual(
                     db.execute("SELECT seq FROM checkpoint").fetchone()[0], 9
                 )

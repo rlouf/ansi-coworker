@@ -68,12 +68,13 @@ def command(db, request, mode):
     )
 
 
-def checked(db, request, allowed):
-    """Only the current delegation lookup can promote a turn to board access."""
+def checked(db, request):
+    """Only a successful handoff check can route a turn to a delegated session."""
     db.execute(
-        """UPDATE inbox SET mode=? WHERE request=? AND mode='checking'
-        AND thread IN (SELECT thread FROM threads WHERE stopped=0)""",
-        ("delegate" if allowed else "advice", request),
+        """UPDATE inbox SET mode='delegate' WHERE request IN (
+            SELECT request FROM work_items WHERE request=? AND mode='advice'
+            AND board_check='pending' AND stopped=0 AND event IS NULL)""",
+        (request,),
     )
 
 
@@ -81,13 +82,14 @@ NEXT = f"""
 SELECT i.*, org, team, EXISTS (
     SELECT 1 FROM project_drafts d WHERE d.request=i.request
 ) AS can_propose_project,
-    i.mode='advice' AND EXISTS (
-        SELECT 1 FROM delegations d JOIN workflow WHERE d.thread=i.thread AND d.actor=i.actor
-        AND (i.activity IS NULL OR EXISTS (
+    i.mode='advice' AND i.board_check IS NULL AND EXISTS (
+        SELECT 1 FROM delegations d WHERE d.thread=i.thread AND d.actor=i.actor
+        AND (EXISTS (SELECT 1 FROM workflow) OR EXISTS (
+            SELECT 1 FROM questions q JOIN inbox asker USING(request)
+            WHERE asker.thread=i.thread AND asker.actor=i.actor AND q.reply IS NULL))
+        AND (i.activity IS NULL OR (d.generation IS NOT NULL AND EXISTS (
             SELECT 1 FROM inbox first WHERE first.thread=i.thread
-            AND first.activity IS NULL AND first.mode='delegate'))
-    ) AND NOT EXISTS (
-        SELECT 1 FROM outbox o WHERE o.request=i.request AND o.kind='board.start'
+            AND first.activity IS NULL AND first.mode='delegate')))
     ) AS check_board
 FROM work_items i JOIN installation
 WHERE access IS NOT NULL AND started=1 AND stopped=0 AND event IS NULL
@@ -102,9 +104,9 @@ AND NOT (i.mode='delegate' AND EXISTS (
     WHERE q.reply IS NULL AND asker.stopped=0 AND asker.issue=i.issue
     AND asker.thread!=i.thread))
 AND NOT EXISTS (
-    SELECT 1 FROM inbox busy JOIN threads b USING(thread)
-    WHERE b.issue=i.issue AND busy.finished=0 AND busy.mode!='worker'
-    AND (busy.event IS NOT NULL OR (busy.mode='checking' AND b.stopped=0)))
+    SELECT 1 FROM work_items busy
+    WHERE busy.issue=i.issue AND busy.finished=0 AND busy.mode!='worker'
+    AND (busy.event IS NOT NULL OR (busy.board_check='pending' AND NOT busy.stopped)))
 AND (activity IS NULL OR EXISTS (
     SELECT 1 FROM inbox original WHERE original.thread=i.thread
     AND original.mode IN ('advice','delegate') AND original.activity IS NULL AND original.event IS NOT NULL))
@@ -120,7 +122,6 @@ def claim(db):
             return None
         request = row["request"]
         if row["check_board"]:
-            db.execute("UPDATE inbox SET mode='checking' WHERE request=?", (request,))
             state.enqueue(db, request, "board.start", "")
         else:
             reserve(db, request)
@@ -138,13 +139,13 @@ def withdraw(db, actors):
     # else's conversation loses only their own requests.
     for row in db.execute(
         f"""SELECT thread FROM work_items WHERE stopped=0 AND activity IS NULL
-            AND mode IN ('advice','checking','delegate') AND actor NOT IN ({allowed})""",
+            AND mode IN ('advice','delegate') AND actor NOT IN ({allowed})""",
         tuple(actors),
     ).fetchall():
         retire(db, row["thread"])
     db.execute(
-        f"""UPDATE inbox SET mode='withdrawn' WHERE activity IS NOT NULL
-            AND actor NOT IN ({allowed}) AND mode NOT IN ('github','withdrawn')
+        f"""UPDATE inbox SET withdrawn=1 WHERE activity IS NOT NULL
+            AND actor NOT IN ({allowed}) AND mode!='github' AND NOT withdrawn
             AND (finished=0 OR request IN (SELECT request FROM delivery_queue))""",
         tuple(actors),
     )
@@ -172,7 +173,7 @@ def retire(db, thread, *, actor=None, activity=None):
     if actor is None:
         # A later closure, removal or revocation also withdraws an unsent receipt.
         db.execute(
-            "UPDATE inbox SET mode='withdrawn' WHERE thread=? AND mode='stop'",
+            "UPDATE inbox SET withdrawn=1 WHERE thread=? AND mode='stop'",
             (thread,),
         )
     if not db.execute(
