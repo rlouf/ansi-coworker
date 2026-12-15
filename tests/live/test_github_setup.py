@@ -49,10 +49,11 @@ class GitHubSetup(unittest.TestCase):
         target.data.mkdir(parents=True, mode=0o700)
         target.workspace.mkdir(parents=True, mode=0o700)
         self.settings = {
-            wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)
+            settings.key(k): settings.validate(k, v)
+            for k, v in zip(wizard.FIELDS, ANSWERS)
         }
-        with wizard.locked(target), closing(state.connect(target.state)) as db:
-            settings.save(target.receiver, wizard.render("", self.settings))
+        with settings.locked(target), closing(state.connect(target.state)) as db:
+            settings.save(target.receiver, settings.render("", self.settings))
             db.execute(
                 "INSERT INTO installation VALUES(1,'client','org',?,'app','access','refresh',0)",
                 (TEAM,),
@@ -290,11 +291,12 @@ class GitHubSetup(unittest.TestCase):
     def test_coding_workspace_upgrades_once_without_replacing_custom_files(self):
         target = self.target
         root = github_host.home(target, coding=True)
-        old = root / "work/live"
+        old = root / "work-v2/live"
         old.mkdir(parents=True)
         (old / "custom").write_text("mine")
         live = github_host.coding_workspace(target, root)
         self.assertNotEqual(live.parent, old.parent)
+        self.assertFalse((live / "agents/packer.md").exists())
         self.assertEqual((old / "custom").read_text(), "mine")
         for name in (
             "skills/answer/bin/github-work",

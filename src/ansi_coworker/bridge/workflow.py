@@ -57,10 +57,21 @@ def resolve(items, selector, option):
     return matches[0]
 
 
-async def configure(linear, args):
-    if args.create_subissues and not args.work_log:
+async def configure(
+    linear,
+    *,
+    in_progress,
+    in_review,
+    needs_input=None,
+    create_subissues=False,
+    work_log=False,
+    apply=False,
+    disable=False,
+    **options,
+):
+    if create_subissues and not work_log:
         raise ValueError("--create-subissues requires --work-log")
-    if args.disable:
+    if disable:
         with state.transaction(linear.db):
             if specialist:
                 specialist.retire(linear.db)
@@ -69,7 +80,7 @@ async def configure(linear, args):
         return
     token = await linear.access()
     if specialist:
-        extra = await specialist.prepare(linear, token, args)
+        extra = await specialist.prepare(linear, token, **options)
     labels, after = [], None
     while True:
         team = (
@@ -81,19 +92,17 @@ async def configure(linear, args):
             raise ValueError("Incomplete state catalog. Check the team's workflow.")
         labels.extend(team["labels"]["nodes"])
         page = team["labels"]["pageInfo"]
-        if not args.needs_input or not page["hasNextPage"]:
+        if not needs_input or not page["hasNextPage"]:
             break
         if not page["endCursor"] or page["endCursor"] == after:
             raise ValueError("Incomplete label catalog. Check the team's labels.")
         after = page["endCursor"]
     states = team["states"]["nodes"]
-    progress = resolve(states, args.in_progress, "--in-progress")
-    review = resolve(states, args.in_review, "--in-review")
+    progress = resolve(states, in_progress, "--in-progress")
+    review = resolve(states, in_review, "--in-review")
     if progress == review or any(s["type"] != "started" for s in (progress, review)):
         raise ValueError("Choose two distinct states of type started.")
-    label = (
-        resolve(labels, args.needs_input, "--needs-input") if args.needs_input else None
-    )
+    label = resolve(labels, needs_input, "--needs-input") if needs_input else None
     if label and label["isGroup"]:
         raise ValueError("Choose a label instead of a label group.")
     print("Team", team["id"])
@@ -103,11 +112,9 @@ async def configure(linear, args):
         ("Needs input", label),
     ):
         print(role, f"{item['name']} ({item['id']})" if item else "disabled")
-    print("Work log", "enabled" if args.work_log else "disabled")
-    print(
-        "Sub-issues", "create in this team" if args.create_subissues else "propose only"
-    )
-    if args.apply:
+    print("Work log", "enabled" if work_log else "disabled")
+    print("Sub-issues", "create in this team" if create_subissues else "propose only")
+    if apply:
         with state.transaction(linear.db):
             if specialist:
                 specialist.retire_changed(linear.db, *extra)
@@ -117,10 +124,10 @@ async def configure(linear, args):
             )
             if specialist:
                 specialist.save(linear.db, *extra)
-            if args.work_log:
+            if work_log:
                 linear.db.execute(
                     "INSERT INTO work_log_settings VALUES (1,?)",
-                    (args.create_subissues,),
+                    (create_subissues,),
                 )
         print("Delegated board updates enabled.")
     else:

@@ -85,7 +85,7 @@ class FirstUse(unittest.TestCase):
         )
         self.output = self.enterContext(redirect_stdout(io.StringIO()))
         self.target = Installation(ROOT)
-        self.enterContext(wizard.locked(self.target))
+        self.enterContext(settings.locked(self.target))
         self.services = managed.Services(self.target)
 
     def tearDown(self):
@@ -140,7 +140,7 @@ class FirstUse(unittest.TestCase):
             patch.object(routing, "check_routes", side_effect=ssl.SSLError()),
             self.assertRaisesRegex(ValueError, "HTTPS verification failed"),
         ):
-            routing.verify(self.target, ORIGIN + wizard.CALLBACK, active=True)
+            routing.verify(self.target, ORIGIN + settings.CALLBACK, active=True)
         with (
             patch(
                 "click.termui.visible_prompt_func", side_effect=["3", ORIGIN, "", "y"]
@@ -150,7 +150,7 @@ class FirstUse(unittest.TestCase):
             ) as verify,
         ):
             self.assertEqual(
-                endpoints.choose(self.services, None), ORIGIN + wizard.CALLBACK
+                endpoints.choose(self.services, None), ORIGIN + settings.CALLBACK
             )
         self.assertEqual(verify.call_count, 2)
         self.assertIn("Check callback", self.output.getvalue())
@@ -213,7 +213,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             patch.object(endpoints, "choose", side_effect=cancel),
             self.assertRaises(KeyboardInterrupt),
         ):
-            guided.setup(self.target, guided.SimpleNamespace(command="setup"))
+            guided.setup(self.target)
         check.assert_called_once_with(ROOT / "live")
         self.assertFalse(self.services.running("tunnel"))
 
@@ -259,7 +259,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             patch("subprocess.run", return_value=failure) as run,
             self.assertRaises(ValueError) as raised,
         ):
-            guided.setup(target, guided.SimpleNamespace(command="setup"))
+            guided.setup(target)
         message = str(raised.exception)
         self.assertIn("ansi doctor failed (plugins)", message)
         self.assertIn("./ansi-coworker doctor --workspace", message)
@@ -293,7 +293,8 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
 
     def test_status_checks_the_configured_tunnel_even_without_a_record(self):
         values = {
-            wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)
+            settings.key(k): settings.validate(k, v)
+            for k, v in zip(wizard.FIELDS, ANSWERS)
         }
         with (
             closing(state.connect(self.target.state)),
@@ -307,10 +308,10 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
                 },
             ),
         ):
-            settings.save(self.target.receiver, wizard.render("", values))
+            settings.save(self.target.receiver, settings.render("", values))
             control.status(self.target)  # Permanent ingress needs no tunnel.
             values["LINEAR_REDIRECT_URI"] = QUICK
-            settings.save(self.target.receiver, wizard.render("", values))
+            settings.save(self.target.receiver, settings.render("", values))
             for current in (None, QUICK.replace("new", "old")):
                 with patch.object(routing, "current", return_value=current):
                     with self.assertRaises(SystemExit) as result:
@@ -480,12 +481,13 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
 
     def check_socket_receiver(self, redirect, name):
         values = {
-            wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)
+            settings.key(k): settings.validate(k, v)
+            for k, v in zip(wizard.FIELDS, ANSWERS)
         }
         values["LINEAR_REDIRECT_URI"] = redirect
         values["GITHUB_WEBHOOK_SECRET"] = "different-signing-secret"
         values["ANSI_LINEAR_GITHUB_REPO"] = "example/private"
-        settings.save(self.target.receiver, wizard.render("", values))
+        settings.save(self.target.receiver, settings.render("", values))
         self.services.receiver()
         self.services.receiver()
         self.assertEqual(list(self.services.children), ["receiver"])
@@ -526,16 +528,15 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
 
     def test_resuming_shows_both_current_addresses_without_prompting(self):
         current = {
-            wizard.key(k): wizard.validate(k, v) for k, v in zip(wizard.FIELDS, ANSWERS)
+            settings.key(k): settings.validate(k, v)
+            for k, v in zip(wizard.FIELDS, ANSWERS)
         }
         with patch("click.termui.visible_prompt_func") as prompt:
             self.assertEqual(
                 wizard.interview(
-                    self.target,
-                    guided.SimpleNamespace(command="setup"),
+                    settings.Draft(self.target.draft, "setup", ""),
                     current,
-                    "",
-                    lambda old: old,
+                    select_endpoint=lambda old: old,
                 ),
                 {},
             )

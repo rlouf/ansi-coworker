@@ -123,6 +123,22 @@ assert not {'click', 'rich', 'ansi_coworker.ui', 'ansi_coworker.wizard'} & sys.m
             Linear("configure", {"LINEAR_WEBHOOK_SECRET": SIGNING}),
         )
 
+    def test_listener_edits_invalidate_an_upgrade_plan(self):
+        self.fixture.install_grant()
+        path = self.target.plugin / "plugin.yaml"
+        previous = path.read_bytes().replace(b'"ansi-coworker"', b'"ansi-linear"')
+        path.write_bytes(previous)
+        current = inspect(self.target)
+        change = plan(current, Linear("setup", self.answers))
+        self.assertTrue(change.update_listener)
+        with self.assertRaisesRegex(ValueError, "listener"):
+            plan(current, Action.RUNTIME)
+        custom = previous.replace(b'"listen"', b'"serve"')
+        path.write_bytes(custom)
+        with self.assertRaisesRegex(ValueError, "manifest differs"):
+            apply(change, approved=True)
+        self.assertEqual(path.read_bytes(), custom)
+
     def test_linear_review_is_invalidated_by_github_rotation(self):
         self.fixture.install_grant()
         original = self.target.receiver.read_text()

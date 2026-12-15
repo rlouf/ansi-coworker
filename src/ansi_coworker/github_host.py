@@ -18,7 +18,7 @@ PLUGIN = "github-reads"
 WORK = "github-work"
 SERVER = "github-mcp-server"
 # Version the bundled agent, schema and helper independently of the Rust host.
-CODING_WORKSPACE = "work-v2"
+CODING_WORKSPACE = "work-v3"
 
 
 def home(target, coding=False):

@@ -7,7 +7,7 @@ import sqlite3
 import time
 from contextlib import closing
 
-from . import specialist, recovery, state
+from . import recovery, specialist, state
 
 
 def running(root, name):
@@ -125,8 +125,7 @@ async def snapshot(db, root, delivery=None):
             "head": head,
             "lag": head - cursor if cursor is not None else None,
         },
-        "work": dict(counts)
-        | (specialist.health(db) if specialist else {}),
+        "work": dict(counts) | (specialist.health(db) if specialist else {}),
         "deliveries": dict(queue)
         | {
             "oldest": oldest
@@ -163,7 +162,7 @@ async def snapshot(db, root, delivery=None):
     return report
 
 
-def run(args):
+def run(delivery=None):
     root = state.directory()
     path = root / "bridge.sqlite"
     if not path.is_file():
@@ -174,7 +173,7 @@ def run(args):
                 sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
             ) as db:
                 db.row_factory = sqlite3.Row
-                report = asyncio.run(snapshot(db, root, args.delivery))
+                report = asyncio.run(snapshot(db, root, delivery))
         except sqlite3.Error:
             report = {"alerts": ["store_unavailable"]}
     print(json.dumps(report, indent=2))

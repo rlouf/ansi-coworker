@@ -1,7 +1,6 @@
 """Terminal presentation of the installation snapshot, plans and check results."""
 
 import time
-from types import SimpleNamespace
 
 from . import (
     funnel,
@@ -33,7 +32,7 @@ def display(current):
     if not config:
         ui.warn("Check the Linear settings before starting the agent.")
         return
-    origin = config.redirect.removesuffix(wizard.CALLBACK)
+    origin = config.redirect.removesuffix(settings.CALLBACK)
     if current.expired:
         ui.warn("The temporary tunnel expired. Renew it before starting the agent.")
     if not current.authorized:
@@ -97,7 +96,7 @@ def perform(current, action):
     elif action == "people":
         wizard.permissions(current)
     elif action == "settings":
-        wizard.configure(target, SimpleNamespace(command="configure", only=None), None)
+        wizard.configure(target, command="configure")
     elif action in ("stop", "reload"):
         change = operations.plan(current, Action(action))
         prompt = (
@@ -125,7 +124,7 @@ def perform(current, action):
             ui.report(operations.inspect(target, model=False).checks),
             "Fix the host checks above, then retry.",
         )
-        guided.setup(target, SimpleNamespace(command="setup"))
+        guided.setup(target)
     else:
         raise ValueError("Choose an action from this installation.")
 

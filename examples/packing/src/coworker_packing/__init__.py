@@ -93,6 +93,7 @@ def covered(db, row):
 
 def fail(db, row):
     from ansi_coworker.bridge import state
+
     from . import patches
 
     key = row["request"]
@@ -203,38 +204,44 @@ def retire(db):
         inbox.retire(db, row["thread"])
 
 
-async def prepare(linear, token, args):
+async def prepare(
+    linear,
+    token,
+    *,
+    draft_pr=False,
+    sample_project=None,
+    sample_repo=None,
+    sample_base=None,
+    ci_check=None,
+    ci_app_id=None,
+):
     from . import drafts, worker
 
-    if args.draft_pr and not args.sample_project:
+    if draft_pr and not sample_project:
         raise ValueError("--draft-pr requires --sample-project")
-    if not args.draft_pr and (args.ci_check is not None or args.ci_app_id is not None):
+    if not draft_pr and (ci_check is not None or ci_app_id is not None):
         raise ValueError("CI settings require --draft-pr")
     profile = policy = None
-    if args.sample_project:
-        project = (await linear.graphql(token, PROJECT, id=args.sample_project))[
-            "project"
-        ]
+    if sample_project:
+        project = (await linear.graphql(token, PROJECT, id=sample_project))["project"]
         if (
             not project
-            or project["id"] != args.sample_project
+            or project["id"] != sample_project
             or {"id": linear.config.team} not in project["teams"]["nodes"]
         ):
             raise ValueError("Choose a project ID in the installed Linear team")
-        repo, base, files = worker.snapshot(
-            args.sample_repo or ".", args.sample_base or "HEAD"
-        )
+        repo, base, files = worker.snapshot(sample_repo or ".", sample_base or "HEAD")
         await worker.probe()
         profile = (1, project["id"], repo, base, worker.PROFILE, json.dumps(files))
         print(f"Sample project {project['id']} in team {linear.config.team}")
         print(f"Worker {worker.PROFILE} using {repo} at {base}")
-        if args.draft_pr:
-            policy = await drafts.configure(linear, base, args.ci_check, args.ci_app_id)
+        if draft_pr:
+            policy = await drafts.configure(linear, base, ci_check, ci_app_id)
         else:
             print(
                 "Applying this profile permits private Linear patch uploads for verified delegations in this project."
             )
-    elif args.sample_repo or args.sample_base:
+    elif sample_repo or sample_base:
         raise ValueError("Set --sample-project to enable the sample worker")
     return profile, policy
 

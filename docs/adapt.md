@@ -113,8 +113,8 @@ The [offline agent](../workspace/agents/liaison.md) works on a disposable
 exercise. The [live agent](../live/agents/liaison.md) receives normalized
 events and returns structured updates. For a first customization, change
 the live instructions to cite a file and state one next step. Keep the
-`liaison` and `packer` identifiers, subscriptions, output schemas and
-session keys stable. The [listener](../src/ansi_coworker/bridge/listener.py)
+`liaison` identifier, subscriptions, output schemas and session keys
+stable. The optional packing-list example also uses `packer`. The [listener](../src/ansi_coworker/bridge/listener.py)
 and [read policy](../src/ansi_coworker/bridge/read_policy.py) verify them.
 Changing a name in Linear requires no edits to those identifiers.
 

@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
-from ansi_coworker import bootstrap, host, managed, settings, wizard
+from ansi_coworker import bootstrap, host, managed, settings
 from ansi_coworker.__main__ import main
 from ansi_coworker.bridge import state
 from ansi_coworker.bridge.linear import Config, Failure, Linear
@@ -164,7 +164,7 @@ class Setup(unittest.TestCase):
         active = self.target.receiver
         self.assertEqual(active.stat().st_mode & 0o777, 0o600)
         self.assertEqual(active.parent.stat().st_mode & 0o777, 0o700)
-        profile = wizard.existing(active.read_text())
+        profile = settings.existing(active.read_text())
         self.assertEqual(Config.load(profile).secret, SECRET)
         self.assertEqual(Config.load(profile).signing, SIGNING)
         self.assertEqual(active.parent, self.target.state)
@@ -194,7 +194,7 @@ class Setup(unittest.TestCase):
     def install_grant(self):
         self.cli("setup", *self.args, "--apply")
         with (
-            wizard.locked(self.target),
+            settings.locked(self.target),
             closing(state.connect(self.target.state)) as db,
         ):
             db.execute(
@@ -283,9 +283,19 @@ class Setup(unittest.TestCase):
         self.assertEqual(upgrade.state, state_dir)
         self.assertEqual(upgrade.runtime_env()["ANSI_SESSION_STORE"], str(original))
         self.assertIn("ansi-linear", bootstrap.path("uv").parts)
-        self.assertIn("Nothing changed", self.cli("setup", *self.args, "--apply"))
-        self.assertEqual(store.stat().st_ino, inode)
+        self.assertIn(
+            "liaison-listener command", self.cli("setup", "--check", status=1)
+        )
+        self.assertIn("Update the liaison-listener", self.cli("setup", *self.args))
         self.assertEqual(manifest.read_bytes(), previous)
+        self.assertIn(
+            "Updating the liaison-listener", self.cli("setup", *self.args, "--apply")
+        )
+        self.assertEqual(store.stat().st_ino, inode)
+        self.assertEqual(
+            manifest.read_bytes(), (upgrade.source / "plugin.yaml").read_bytes()
+        )
+        self.assertIn("Nothing changed", self.cli("setup", *self.args, "--apply"))
         self.assertFalse(self.target.state.exists())
         manifest.write_bytes(previous.replace(b'"listen"', b'"serve"'))
         self.assertIn("manifest differs", self.cli("setup", "--check", status=1))
@@ -325,7 +335,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
 
     def test_private_workspace_doctor_works_before_receiver_setup(self):
-        with wizard.locked(self.target):
+        with settings.locked(self.target):
             self.target.workspace.mkdir(parents=True)
             settings.save(self.target.runtime, "OPENAI_API_KEY=fixture")
         with (
@@ -350,7 +360,7 @@ class Setup(unittest.TestCase):
         personal = self.home / "personal.sqlite"
         personal.write_bytes(b"private journal")
         personal.chmod(0o600)
-        with wizard.locked(self.target):
+        with settings.locked(self.target):
             folder = self.target.journal_dir
             folder.symlink_to(self.home, target_is_directory=True)
             self.assertIn("journal directory", self.cli("setup", "--check", status=1))
@@ -387,7 +397,8 @@ class Setup(unittest.TestCase):
         self.target.receiver.unlink()
         self.cli("setup", *self.args, "--apply")
         self.assertEqual(
-            wizard.existing(original), wizard.existing(self.target.receiver.read_text())
+            settings.existing(original),
+            settings.existing(self.target.receiver.read_text()),
         )
 
     def test_change_one_value_keep_extras_rotate_and_reject_wrong_installation(self):
@@ -440,7 +451,7 @@ class Setup(unittest.TestCase):
             "replacement-value", self.cli("configure", *self.args, "--apply")
         )
         self.assertEqual(
-            wizard.existing(receiver.read_text())["LINEAR_CLIENT_SECRET"],
+            settings.existing(receiver.read_text())["LINEAR_CLIENT_SECRET"],
             "replacement-value",
         )
         with closing(sqlite3.connect(self.target.state / "bridge.sqlite")) as db:
@@ -565,7 +576,7 @@ class Setup(unittest.TestCase):
 
     def test_reject_stale_draft_and_concurrent_wizard(self):
         self.cli("setup", *self.args, "--apply")
-        with wizard.locked(self.target):
+        with settings.locked(self.target):
             self.assertIn(
                 "Another setup", self.cli("configure", *self.args, "--apply", status=2)
             )

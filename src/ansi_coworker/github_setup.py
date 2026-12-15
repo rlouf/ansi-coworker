@@ -4,7 +4,7 @@ import asyncio
 import re
 from pathlib import Path
 
-from . import github_connection, manifest, routing, ui, wizard
+from . import github_connection, manifest, routing, settings, ui, wizard
 from .bridge.github_policy import REPOSITORY
 from .github_app import App, GitHubError
 from .github_connection import Connection, check_receiver
@@ -79,7 +79,7 @@ def feedback(existing, config, token=""):
 def app_webhook(config):
     ui.value(
         "Webhook URL",
-        config.redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
+        config.redirect.removesuffix(settings.CALLBACK) + "/webhooks/github",
     )
     ui.note(
         "Keep SSL verification on. For a new webhook, set a random secret of at least 20 characters. You’ll paste it here later."
@@ -139,7 +139,7 @@ def registration_link(url, port):
 
 
 def register_app(target, config):
-    origin = config.redirect.removesuffix(wizard.CALLBACK)
+    origin = config.redirect.removesuffix(settings.CALLBACK)
     reg = manifest.resume(target, config)
     if reg:
         ui.ok(f"Resuming GitHub App {reg.slug}")
@@ -253,7 +253,7 @@ def instructions(connection, redirect):
         if connection.signing:
             ui.value(
                 "GitHub App webhook",
-                redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
+                redirect.removesuffix(settings.CALLBACK) + "/webhooks/github",
             )
             ui.note(
                 "New drafts are watched automatically. Leave a comment on the draft asking for a change. Check the same PR for a commit and Linear for the test results."
@@ -273,7 +273,7 @@ def instructions(connection, redirect):
             f"https://github.com/{connection.repo}/settings/hooks/new",
         )
         ui.value(
-            "Payload URL", redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github"
+            "Payload URL", redirect.removesuffix(settings.CALLBACK) + "/webhooks/github"
         )
         ui.note(
             "Use application/json, your GitHub webhook secret and SSL verification."

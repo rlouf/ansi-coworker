@@ -8,7 +8,6 @@ import re
 import time
 import unittest
 from contextlib import redirect_stdout
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -35,7 +34,7 @@ from ansi_coworker import (
 from ansi_coworker.bridge import linear
 from ansi_coworker.github_app import App
 
-REDIRECT = ORIGIN + wizard.CALLBACK
+REDIRECT = ORIGIN + settings.CALLBACK
 HOOK = ORIGIN + "/webhooks/github"
 SIGN = "fixture webhook secret value"
 END = {"hasNextPage": False, "endCursor": None}
@@ -55,7 +54,7 @@ class Browser(unittest.IsolatedAsyncioTestCase):
             TestServer(directory.callback_app("good", result)) as server,
             ClientSession() as client,
         ):
-            url = str(server.make_url(wizard.CALLBACK))
+            url = str(server.make_url(settings.CALLBACK))
             for query in (
                 "?code=a",
                 "?state=bad&code=x",
@@ -218,7 +217,7 @@ class Connections(unittest.TestCase):
             return {"team": {"id": TEAM, "members": {"nodes": [USER], "pageInfo": END}}}
 
         with (
-            wizard.locked(target),
+            settings.locked(target),
             patch.object(directory, "authorize", return_value=grant),
             patch.object(api, "graphql", side_effect=graphql),
             patch.object(wizard, "hidden", side_effect=[SECRET, SIGNING]),
@@ -227,9 +226,7 @@ class Connections(unittest.TestCase):
                 side_effect=["client", "", "1", "y" if approve else "n"],
             ),
         ):
-            return wizard.configure(
-                target, SimpleNamespace(command="setup"), None, lambda _: REDIRECT
-            )
+            return wizard.configure(target, select_endpoint=lambda _: REDIRECT)
 
     def test_confirm_before_activating_named_accounts(self):
         self.assertIsNone(self.first(False))
@@ -400,7 +397,7 @@ class Connections(unittest.TestCase):
         target = self.prepared()
         app = App("35", "237", "unused")
         gh = github_connection.Connection("example/*", "", SIGN, app, "14")
-        settings.save(target.github, wizard.render("", gh.values()))
+        settings.save(target.github, settings.render("", gh.values()))
         with (
             patch.object(managed.Services, "running", return_value=True),
             patch.object(managed.Services, "settings_current", return_value=True),
