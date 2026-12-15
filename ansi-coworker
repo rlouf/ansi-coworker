@@ -2,7 +2,7 @@
 # Use the locked checkout and bootstrap uv on a fresh Linux host.
 set -eu
 umask 077
-cd "$(dirname "$0")"
+root=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
 if [ "$#" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
     set -- setup
 fi
@@ -23,6 +23,6 @@ if ! command -v ansi >/dev/null; then
 fi
 if ! command -v uv >/dev/null; then
     command -v python3 >/dev/null || { echo "Install Python 3 or uv to begin." >&2; exit 1; }
-    exec python3 -I src/ansi_coworker/bootstrap.py --launcher "$@"
+    exec python3 -I "$root/src/ansi_coworker/bootstrap.py" --launcher "$@"
 fi
-exec uv run --locked --extra live --extra runtime python -I -m ansi_coworker "$@"
+exec uv run --project "$root" --locked python -I -m ansi_coworker "$@"

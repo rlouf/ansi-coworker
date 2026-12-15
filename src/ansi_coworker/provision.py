@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from enum import Enum
 from pathlib import Path
 
 from . import bootstrap, host, settings
+from .bootstrap import COMMAND
 from .host import private_file, require
 
 
@@ -82,7 +84,7 @@ def install_tool(tool):
                 "sudo",
                 "apt-get",
                 *args,
-                error="Check apt and sudo permissions, then rerun ./ansi-coworker setup.",
+                error=f"Check apt and sudo permissions, then rerun {COMMAND} setup.",
             )
     elif tool is Tool.KVM:
         import pwd
@@ -96,7 +98,8 @@ def install_tool(tool):
             error="Ask an administrator for access to /dev/kvm.",
         )
     elif tool is Tool.SESSION:
-        os.execlp("sg", "sg", "kvm", "-c", "exec ./ansi-coworker setup")
+        command = shlex.join([sys.executable, "-I", "-m", "ansi_coworker", "setup"])
+        os.execlp("sg", "sg", "kvm", "-c", "exec " + command)
 
 
 @dataclass(frozen=True, repr=False)

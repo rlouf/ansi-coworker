@@ -25,11 +25,12 @@ from aiohttp import (
 )
 
 from . import bootstrap, funnel, settings
+from .bootstrap import COMMAND
 from .host import private_file, require, until
 
 RENEW = (
-    "The temporary tunnel has expired. Run ./ansi-coworker stop, then "
-    "./ansi-coworker setup and update both URLs in Linear."
+    f"The temporary tunnel has expired. Run {COMMAND} stop, then "
+    f"{COMMAND} setup and update both URLs in Linear."
 )
 WEBHOOK = "/webhooks/linear"
 CALLBACK = settings.CALLBACK
@@ -344,7 +345,7 @@ def verify(
 ):
     require(
         settings.validate("endpoint", redirect.removesuffix(CALLBACK)) == redirect,
-        "Check the HTTPS hostname in ./ansi-coworker configure.",
+        f"Check the HTTPS hostname in {COMMAND} configure.",
     )
     funnel.check(target, redirect)
     options = {"handover": True} if handover else {}
@@ -371,7 +372,7 @@ class Proxy:
             "This address belongs to the guided Funnel. Choose a different hostname.",
         )
         proxy = target.state / "Caddyfile"
-        template = (target.checkout / "deploy/Caddyfile").read_text()
+        template = (target.bundle / "deploy/Caddyfile").read_text()
         hostname = self.redirect.removesuffix(CALLBACK).removeprefix("https://")
         settings.save(proxy, template.replace("ansi.example.org", hostname))
         return proxy

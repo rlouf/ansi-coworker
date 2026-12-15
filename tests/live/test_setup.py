@@ -6,7 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from contextlib import closing, redirect_stderr, redirect_stdout
+from contextlib import chdir, closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
@@ -45,11 +45,10 @@ class Setup(unittest.TestCase):
                 clear=True,
             )
         )
-        self.target = Installation(ROOT)
+        self.target = Installation()
         self.file = self.home / "install.toml"
         self.file.write_text(PUBLIC)
         self.args = ["--config", str(self.file)]
-        self.enterContext(patch("pathlib.Path.cwd", return_value=ROOT))
         self.kvm = self.enterContext(patch.object(host, "virtualization"))
         self.enterContext(patch("shutil.which", return_value="/usr/bin/tool"))
         self.enterContext(patch.object(host, "command", side_effect=self.command))
@@ -186,10 +185,10 @@ class Setup(unittest.TestCase):
         # Receiver activation and the first runtime launch can be separate commands.
         self.assertFalse(private.exists())
         self.assertEqual(
-            Installation(ROOT).runtime_env()["ANSI_SESSION_STORE"], str(private)
+            Installation().runtime_env()["ANSI_SESSION_STORE"], str(private)
         )
         with closing(state.connect(self.target.state)):
-            self.assertEqual(Installation(ROOT).journal, private)
+            self.assertEqual(Installation().journal, private)
         self.assertFalse(self.target.draft.exists())
         self.assertEqual(self.calls, ["boot", "listener", "doctor"])
         active = self.target.receiver
@@ -296,7 +295,7 @@ class Setup(unittest.TestCase):
         # Simulate the layout used before the wizard created a private journal.
         self.target.journal_dir.rmdir()
         original = self.home / ".ansi/ansi.sqlite"
-        self.assertEqual(Installation(ROOT).journal, original)
+        self.assertEqual(Installation().journal, original)
         state_dir = self.target.state.rename(self.home / ".local/state/ansi-linear")
         data_dir = self.target.data.rename(self.home / ".local/share/ansi-linear")
         manifest = self.target.plugin / "plugin.yaml"
@@ -309,7 +308,7 @@ class Setup(unittest.TestCase):
                 (TEAM,),
             )
         inode = store.stat().st_ino
-        upgrade = Installation(ROOT)
+        upgrade = Installation()
         self.assertEqual(upgrade.workspace, data_dir / "work/live")
         self.assertEqual(upgrade.state, state_dir)
         self.assertEqual(upgrade.runtime_env()["ANSI_SESSION_STORE"], str(original))
@@ -416,7 +415,10 @@ class Setup(unittest.TestCase):
             os.umask(previous)
 
     def test_preview_cancel_and_equivalent_front_ends(self):
-        self.assertIn("Preview only", self.cli("setup", *self.args))
+        with chdir(self.home):
+            self.assertIn(
+                "Preview only", self.cli("setup", "--config", "./install.toml")
+            )
         self.assertFalse(self.target.state.exists())
         self.cli("setup", "--prepare-only", answers=["invalid", *ANSWERS, "n"])
         self.assertEqual(self.hidden, 2)

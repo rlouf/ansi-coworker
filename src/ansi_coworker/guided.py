@@ -17,6 +17,7 @@ from . import (
     verification,
     wizard,
 )
+from .bootstrap import COMMAND
 from .bridge import linear, state
 from .host import require
 
@@ -101,7 +102,7 @@ def connect(services, config):
                 )
             elif choice:
                 raise ValueError(
-                    "Authorization paused. Use ./ansi-coworker configure for edits, then repeat setup."
+                    f"Authorization paused. Use {COMMAND} configure for edits, then repeat setup."
                 )
         ui.ok(
             f"Linear app …{identity['app'][-6:]} connected to team …{identity['team'][-6:]}"
@@ -154,7 +155,7 @@ def delivery(db, marker, question, initial=None, *, since=None):
             return problem, None
         return waiting(initial), None
     if rows["ack_held"]:
-        return "Linear acknowledgment held. Check ./ansi-coworker status.", None
+        return f"Linear acknowledgment held. Check {COMMAND} status.", None
     if rows["ack_tries"] and not rows["ack_receipt"]:
         return "Webhook received, retrying the acknowledgment to Linear", None
     if not rows["event"]:
@@ -186,12 +187,12 @@ def retry_help(stage, initial):
         ui.note(f"Last update — {stage}.")
     if not initial:
         ui.note(
-            "Run ./ansi-coworker doctor --only delivery to compare Linear’s latest session with this receiver."
+            f"Run {COMMAND} doctor --only delivery to compare Linear’s latest session with this receiver."
         )
     ui.heading("Try again")
-    ui.note("Check ./ansi-coworker status for the receiver and listener.")
+    ui.note(f"Check {COMMAND} status for the receiver and listener.")
     ui.note(
-        "Run ./ansi-coworker setup and choose Test a conversation in Linear for a fresh code. Leave the agent running."
+        f"Run {COMMAND} setup and choose Test a conversation in Linear for a fresh code. Leave the agent running."
     )
 
 
@@ -204,7 +205,7 @@ def conversation(target, timeout=120):
         "Keep this terminal open beside Linear. You’ll send two messages, with two minutes per step including the response."
     )
     if not ui.confirm("Check a live reply in a test issue now? This uses your model."):
-        ui.note("Skipped. Run ./ansi-coworker setup whenever you want to test.")
+        ui.note(f"Skipped. Run {COMMAND} setup whenever you want to test.")
         return "skipped"
     initial = None
     with managed.database(target) as db:
@@ -308,7 +309,7 @@ def setup(target):
                 )
             require(
                 ui.confirm("Start and connect the agent now?"),
-                "Files prepared. Repeat ./ansi-coworker setup to connect.",
+                f"Files prepared. Repeat {COMMAND} setup to connect.",
             )
         connect(services, config)
     except BaseException:
@@ -328,7 +329,7 @@ def setup(target):
     else:
         ui.section("Services running · Linear delivery unverified")
         ui.note(
-            f"Conversation check {delivery_result}. Run ./ansi-coworker setup to test a reply."
+            f"Conversation check {delivery_result}. Run {COMMAND} setup to test a reply."
         )
     ui.note(
         "For a question, select @ansi in a new issue comment. Reply in the same thread to continue."
@@ -336,18 +337,18 @@ def setup(target):
     ui.note(
         "To delegate a task, open Assignee and choose ansi. You stay assigned while ansi works."
     )
-    ui.heading("From this checkout")
+    ui.heading("Manage your coworker")
     ui.rows(
         [
-            ("Check status", "./ansi-coworker status"),
-            ("Diagnose", "./ansi-coworker doctor"),
-            ("Stop", "./ansi-coworker stop"),
+            ("Check status", f"{COMMAND} status"),
+            ("Diagnose", f"{COMMAND} doctor"),
+            ("Stop", f"{COMMAND} stop"),
         ]
     )
     if routing.temporary(config.redirect):
         ui.warn(
-            "Stopping this tunnel expires its URLs. Run ./ansi-coworker setup again and update both Linear URLs and any GitHub webhook."
+            f"Stopping this tunnel expires its URLs. Run {COMMAND} setup again and update both Linear URLs and any GitHub webhook."
         )
     else:
-        ui.note("After a restart, run ./ansi-coworker start to reconnect.")
-    ui.note("Manage GitHub later with ./ansi-coworker setup --github.")
+        ui.note(f"After a restart, run {COMMAND} start to reconnect.")
+    ui.note(f"Manage GitHub later with {COMMAND} setup --github.")

@@ -2,7 +2,8 @@
 
 import asyncio
 
-from . import directory, settings, ui
+from . import bootstrap, directory, settings, ui
+from .bootstrap import COMMAND
 from .host import require
 
 FIELDS = {
@@ -65,7 +66,8 @@ def endpoints(redirect):
 
 def app_instructions(redirect):
     ui.heading("In Linear  →  Workspace settings  →  API")
-    ui.note("Create or edit the OAuth app named ansi. Use assets/ansi.png as its icon.")
+    ui.note("Create or edit the OAuth app named ansi.")
+    ui.value("App icon", bootstrap.RESOURCES / "assets/ansi.png")
     ui.note("Enable webhooks on the app itself. Paste both addresses exactly as shown.")
     print()
     endpoints(redirect)
@@ -349,7 +351,7 @@ def configure(
         if select_endpoint and not current and settings.key("team_id") not in updates:
             grant = first_grant(installation, draft, updates)
             if not grant:
-                ui.note("Paused. Repeat ./ansi-coworker setup to resume.")
+                ui.note(f"Paused. Repeat {COMMAND} setup to resume.")
                 return
         mode = "reconnect" if select_endpoint else command
         try:
@@ -379,7 +381,7 @@ def configure(
             draft.clear()
             ui.note("Discarded unfinished answers.")
         else:
-            ui.note("Paused. Repeat ./ansi-coworker setup to authorize again.")
+            ui.note(f"Paused. Repeat {COMMAND} setup to authorize again.")
         return
     if change.unchanged:
         ui.ok("Already configured. Nothing changed.")

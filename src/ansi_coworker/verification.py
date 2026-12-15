@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from aiohttp import ClientError
 
 from . import directory, github_connection, host, managed, manifest, routing, settings
+from .bootstrap import COMMAND
 from .bridge import health, linear
 from .github_app import GitHubError, api
 from .host import require
@@ -113,9 +114,7 @@ def _delivery(current):
             prefix + "First activity held. See docs/linear.md#find-a-blocked-reply.",
         )
         stage = "retrying" if row["tries"] else "pending"
-        raise ValueError(
-            prefix + f"First activity {stage}. Check ./ansi-coworker status."
-        )
+        raise ValueError(prefix + f"First activity {stage}. Check {COMMAND} status.")
     arrival = row["received"] - created.timestamp()
     duration = row["sent"] - row["received"]
     require(

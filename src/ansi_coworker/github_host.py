@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from . import bootstrap, host
+from .bootstrap import COMMAND
 from .github_app import OWNER
 from .host import require
 from .install import LISTENER
@@ -37,7 +38,7 @@ def coding_workspace(target, root):
 
 
 def manifests(target, coding):
-    plugins = target.checkout / "plugins"
+    plugins = target.bundle / "plugins"
     common = {LISTENER: plugins / LISTENER}
     if coding:
         return {**common, PLUGIN: plugins / "app" / PLUGIN, WORK: plugins / WORK}
@@ -48,7 +49,7 @@ def _plugins(target, root, release, *, install=()):
     """Check policy hooks on new and reused profiles without credentials."""
     env = {
         "HOME": str(root),
-        "PATH": os.pathsep.join((str(release), str(root / "bin"), os.environ["PATH"])),
+        "PATH": os.pathsep.join((str(release), str(root / "bin"), target.tools_path())),
     }
     for name, source in install:
         host.command(
@@ -57,7 +58,7 @@ def _plugins(target, root, release, *, install=()):
             "install",
             source,
             "--no-connect",
-            cwd=target.checkout / "live",
+            cwd=target.bundle / "live",
             env=env,
             raw=True,
             error=f"Could not install {name} in the private profile.",
@@ -68,7 +69,7 @@ def _plugins(target, root, release, *, install=()):
         "show",
         PLUGIN,
         "--json",
-        cwd=target.checkout / "live",
+        cwd=target.bundle / "live",
         env=env,
         error="Could not verify the GitHub plugin.",
     )
@@ -109,7 +110,7 @@ def prepare(target, *, coding=False):
 
 def runtime(target, env, connection):
     root = home(target, bool(connection.app))
-    message = "Check the private GitHub host, then run ./ansi-coworker setup --github."
+    message = f"Check the private GitHub host, then run {COMMAND} setup --github."
     require(root.resolve() == root and root.is_dir(), message)
     # A workspace plugin takes precedence over an installed one. Do not give
     # a substituted plugin access to the operator's GitHub credential.

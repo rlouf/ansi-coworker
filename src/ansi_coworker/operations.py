@@ -24,6 +24,7 @@ from . import (
     routing,
     settings,
 )
+from .bootstrap import COMMAND
 from .bridge.linear import Config
 from .github_app import api
 from .host import private_file, require
@@ -366,7 +367,7 @@ def plan(current: Inspection, action: Request) -> Plan:
         if current.update_listener:
             require(
                 not current.running,
-                "Run ./ansi-coworker stop before refreshing the listener.",
+                f"Run {COMMAND} stop before refreshing the listener.",
             )
         return Plan(
             current,
@@ -382,7 +383,7 @@ def plan(current: Inspection, action: Request) -> Plan:
     if isinstance(action, GitHub):
         require(
             current.config and current.authorized,
-            "Connect Linear with ./ansi-coworker setup first.",
+            f"Connect Linear with {COMMAND} setup first.",
         )
         github_connection.check_receiver(current.values)
         connection = action.connection

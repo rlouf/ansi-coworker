@@ -18,6 +18,7 @@ from . import (
     ui,
     wizard,
 )
+from .bootstrap import COMMAND
 from .github_app import GitHubError
 from .host import require
 from .install import Installation
@@ -26,7 +27,6 @@ from .operations import Action, Probe
 
 def run(
     command,
-    checkout,
     *,
     config=None,
     apply=False,
@@ -42,7 +42,7 @@ def run(
     )
     config = settings.read_config(config) if config is not None else None
     bootstrap.tools()  # Reject unsupported hosts before prompting for credentials.
-    installation = Installation(checkout, progress=ui.busy)
+    installation = Installation(progress=ui.busy)
     if discard_draft:
         installation.paths()
         with settings.locked(installation):
@@ -74,7 +74,7 @@ def run(
         ui.banner(
             "Setup",
             "Have Linear admin access and a test issue ready. GitHub is optional.",
-            "Ctrl-C pauses setup. Run ./ansi-coworker setup again to resume.",
+            f"Ctrl-C pauses setup. Run {COMMAND} setup again to resume.",
         )
         ui.section("Host and model", 1)
         ui.note(
@@ -187,9 +187,7 @@ def connect_github(target):
     upgrading = target.receiver.exists() and not target.boot.exists()
     if upgrading:
         prerequisites.prepare_tools(target)
-    require(
-        target.receiver.exists(), "Connect Linear with ./ansi-coworker setup first."
-    )
+    require(target.receiver.exists(), f"Connect Linear with {COMMAND} setup first.")
     target.binaries()
     if upgrading:
         current = operations.inspect(target, model=False)
@@ -332,9 +330,7 @@ def status(target):
         ui.warn(", ".join(info["alerts"]))
     if info["expired"] or info["alerts"]:
         ui.warn(
-            routing.RENEW
-            if info["expired"]
-            else "Run ./ansi-coworker setup to reconnect."
+            routing.RENEW if info["expired"] else f"Run {COMMAND} setup to reconnect."
         )
         raise SystemExit(1)
 
@@ -359,7 +355,7 @@ def service(command, target):
             return
         current = operations.inspect(target)
         require(ui.report(current.checks), "Fix the host checks above, then retry.")
-        require(current.config, "Run ./ansi-coworker setup first.")
+        require(current.config, f"Run {COMMAND} setup first.")
         receiver = operations.plan(current, Action.RECEIVER)
         runtime = operations.plan(current, Action.RUNTIME)
         try:

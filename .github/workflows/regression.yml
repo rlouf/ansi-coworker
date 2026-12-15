@@ -31,6 +31,7 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           make test-setup prepare-live
+          TMPDIR=/private/tmp .venv/bin/python -I tests/live/installed.py
           .venv/bin/python -I src/ansi_coworker/bootstrap.py ansi "$RUNNER_TEMP/ansi-bin"
           .venv/bin/python -I src/ansi_coworker/bootstrap.py boot "$RUNNER_TEMP/boot"
           echo "$RUNNER_TEMP/ansi-bin" >> "$GITHUB_PATH"
@@ -74,6 +75,8 @@ jobs:
           python-version: "3.12"
           enable-cache: false
       - run: make test-setup
+      - name: Install and exercise the standalone wheel in a separate home
+        run: .venv/bin/python -I tests/live/installed.py
       - run: make test-offline
         if: matrix.profile == 'release'
       - name: Install the pinned ansi CLI, runtime and guest

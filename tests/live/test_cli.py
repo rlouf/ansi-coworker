@@ -49,9 +49,8 @@ class Commands(unittest.TestCase):
     def test_forward_typed_arguments_and_defaults(self):
         with patch.object(control, "run") as run:
             self.invoke("configure", "--config", "settings.toml", "--apply")
-            command, root = run.call_args.args
+            (command,) = run.call_args.args
             args = run.call_args.kwargs
-            self.assertEqual(root, Path.cwd())
             self.assertEqual(command, "configure")
             self.assertEqual(args["config"], Path("settings.toml"))
             self.assertTrue(args["apply"])

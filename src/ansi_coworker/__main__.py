@@ -9,6 +9,7 @@ from pathlib import Path
 import click
 
 from . import ui, wizard
+from .bootstrap import COMMAND
 from .bridge import specialist
 from .install import Probe
 
@@ -62,7 +63,7 @@ def run_wizard(command, options):
     modes = ("github", "prepare_only") if command == "setup" else ("only",)
     exclusive(options, "check", "config", "discard_draft", *modes)
     try:
-        control.run(command, Path.cwd(), **options)
+        control.run(command, **options)
     except (KeyboardInterrupt, EOFError, click.Abort):
         click.echo("\nPaused. Run the same command to resume.")
         raise SystemExit(130) from None
@@ -103,7 +104,7 @@ def manage(command):
     from . import control
     from .install import Installation
 
-    control.service(command, Installation(Path.cwd(), progress=ui.busy))
+    control.service(command, Installation(progress=ui.busy))
 
 
 @cli.command()
@@ -141,7 +142,7 @@ def doctor(workspace, only):
     from .install import Installation
 
     exclusive({"workspace": workspace, "only": only}, "workspace", "only")
-    target = Installation(Path.cwd())
+    target = Installation()
     if workspace:
         raise SystemExit(target.show_workspace_doctor())
 
@@ -223,7 +224,7 @@ def recover_draft(request):
     from .host import require
     from .install import Installation
 
-    target = None if os.getenv("ANSI_LINEAR_STATE_DIR") else Installation(Path.cwd())
+    target = None if os.getenv("ANSI_LINEAR_STATE_DIR") else Installation()
     try:
         with settings.locked(target) if target else nullcontext():
             if target:
@@ -320,9 +321,9 @@ def main():
     except ModuleNotFoundError as exc:
         if exc.name not in ("aiohttp", "ansi"):
             raise
-        message = "Install the receiver and SDK with uv sync --locked --extra live --extra runtime."
+        message = "Reinstall ansi-coworker to restore its receiver and runtime SDK."
     except sqlite3.Error:
-        message = "Cannot read the receiver store. Check ./ansi-coworker status and the private state directory."
+        message = f"Cannot read the receiver store. Check {COMMAND} status and the private state directory."
     except (ValueError, OSError) as exc:
         message = str(exc)
     ui.error("Command failed", message)

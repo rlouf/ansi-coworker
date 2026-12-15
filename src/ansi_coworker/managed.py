@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import funnel, host, mac_service, routing
+from .bootstrap import COMMAND
 from .bridge import health, linear, state
 from .bridge.linear import Config
 from .github_connection import load as github_connection
@@ -29,7 +30,7 @@ ROLES = ("tunnel", "receiver", "runtime")
 def local_env(target):
     return {
         "HOME": str(target.home),
-        "PATH": os.environ["PATH"],
+        "PATH": target.tools_path(),
         "ANSI_LINEAR_STATE_DIR": str(target.state),
         "ANSI_LINEAR_WORKSPACE": str(target.workspace),
     }
@@ -37,7 +38,7 @@ def local_env(target):
 
 def settings(target):
     private_file(target.receiver)
-    require(target.receiver.exists(), "Run ./ansi-coworker setup first.")
+    require(target.receiver.exists(), f"Run {COMMAND} setup first.")
     values = existing(target.receiver.read_text())
     config = Config.load(values)
     host.binding(target.state, config, values)
@@ -46,9 +47,7 @@ def settings(target):
 
 def database(target):
     path = target.state / "bridge.sqlite"
-    require(
-        path.is_file() and not path.is_symlink(), "Run ./ansi-coworker setup first."
-    )
+    require(path.is_file() and not path.is_symlink(), f"Run {COMMAND} setup first.")
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
     db.row_factory = sqlite3.Row
     return closing(db)
@@ -156,7 +155,7 @@ class Services:
 
     def stop(self, role):
         with self.owned(role) as fd:
-            timeout = f"Timed out stopping {role}. Check ./ansi-coworker status."
+            timeout = f"Timed out stopping {role}. Check {COMMAND} status."
             if isinstance(fd, socket.socket):
                 try:
                     fd.send(b"stop")
@@ -256,7 +255,7 @@ class Services:
         if self.running("receiver"):
             require(
                 self.settings_current(),
-                "The running receiver has older settings. Run ./ansi-coworker setup to reload.",
+                f"The running receiver has older settings. Run {COMMAND} setup to reload.",
             )
         else:
             require(
@@ -271,7 +270,7 @@ class Services:
                 "receiver",
                 [sys.executable, "-I", "-m", "ansi_coworker", "serve"],
                 env,
-                target.checkout,
+                target.bundle,
             )
 
         def ready():
@@ -287,15 +286,13 @@ class Services:
                 probe.settimeout(0.5)
                 return probe.connect_ex(str(path) if path else ("127.0.0.1", 8787)) == 0
 
-        until(ready, 20, "Receiver startup timed out. Check ./ansi-coworker status.")
+        until(ready, 20, f"Receiver startup timed out. Check {COMMAND} status.")
         target.progress("Receiver running")
 
     def runtime(self):
         target = self.target
         with database(target) as db:
-            require(
-                authorized(db), "Authorize this app with ./ansi-coworker setup first."
-            )
+            require(authorized(db), f"Authorize this app with {COMMAND} setup first.")
             if not self.running("runtime"):
                 require(
                     not health.running(target.state, "listener"),
@@ -316,7 +313,7 @@ class Services:
             def ready():
                 require(
                     self.running("runtime"),
-                    "Runtime exited. Check the model and microVM with ./ansi-coworker setup --check.",
+                    f"Runtime exited. Check the model and microVM with {COMMAND} setup --check.",
                 )
                 if health.running(target.state, "listener"):
                     row = db.execute("SELECT phase FROM listener_state").fetchone()
@@ -326,7 +323,7 @@ class Services:
             until(
                 ready,
                 600,
-                "Listener did not connect. Check ./ansi-coworker status and retry setup.",
+                f"Listener did not connect. Check {COMMAND} status and retry setup.",
             )
         target.progress("Runtime and listener connected")
 

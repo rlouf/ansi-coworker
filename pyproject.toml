@@ -1,6 +1,6 @@
 [build-system]
-requires = ["uv_build>=0.9,<0.14"]
-build-backend = "uv_build"
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
 
 [project]
 name = "ansi-coworker"
@@ -12,14 +12,15 @@ license = "Apache-2.0"
 dependencies = [
   "click>=8.2,<9",
   "rich>=14,<16",
-]
-
-[project.optional-dependencies]
-runtime = ["ansi-runtime==0.1.1"]
-live = [
   "aiohttp>=3.12,<4",
   "jsonschema>=4.23,<5",
+  "ansi-runtime==0.1.1",
 ]
+
+# Older checkout and deployment commands still request these extras.
+[project.optional-dependencies]
+runtime = []
+live = []
 
 [project.scripts]
 ansi-coworker = "ansi_coworker.__main__:main"
@@ -32,3 +33,34 @@ example = ["coworker-packing"]
 
 [tool.uv.sources]
 coworker-packing = {path = "examples/packing", editable = true}
+
+# Keep a single source for the checkout and wheel. Never ship a user's live
+# workspace, reference files, local config or generated deployment files.
+[tool.hatch.build]
+dev-mode-dirs = ["src"]
+include = [
+  "/src/ansi_coworker/**/*.py",
+  "/assets/ansi.png",
+  "/config/setup.toml.example",
+  "/deploy/Caddyfile",
+  "/live/ansi.toml",
+  "/live/agents/liaison.md",
+  "/live/events/*.json",
+  "/live/skills/answer/SKILL.md",
+  "/live/skills/answer/bin/linear-turn",
+  "/live/skills/answer/bin/github-work",
+  "/plugins/liaison-listener/plugin.yaml",
+  "/plugins/github-reads/plugin.yaml",
+  "/plugins/github-work/plugin.yaml",
+  "/plugins/app/github-reads/plugin.yaml",
+  "/plugins/linear-reads/plugin.yaml",
+  "/plugins/linear-reads/HELP.md",
+]
+
+[tool.hatch.build.targets.wheel.sources]
+"src" = ""
+"assets" = "ansi_coworker/_assets/assets"
+"config" = "ansi_coworker/_assets/config"
+"deploy" = "ansi_coworker/_assets/deploy"
+"live" = "ansi_coworker/_assets/live"
+"plugins" = "ansi_coworker/_assets/plugins"

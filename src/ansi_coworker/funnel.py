@@ -7,6 +7,7 @@ import sys
 from dataclasses import dataclass
 
 from . import host, settings
+from .bootstrap import COMMAND
 from .host import private_file, require
 
 SOCKET = "funnel.sock"
@@ -17,7 +18,7 @@ INSTALL = (
     else "Install or update Tailscale at https://tailscale.com/download/linux then select Funnel again."
 )
 CONFLICT = "Tailscale Serve or Funnel already uses port 443. Check 'tailscale serve status' or choose another endpoint."
-REPAIR = "Check 'tailscale funnel status'. Stop the agent and run ./ansi-coworker setup to reconnect."
+REPAIR = f"Check 'tailscale funnel status'. Stop the agent and run {COMMAND} setup to reconnect."
 
 
 def selected(target, redirect):

@@ -199,17 +199,11 @@ name = "ansi-coworker"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "click" },
-    { name = "rich" },
-]
-
-[package.optional-dependencies]
-live = [
     { name = "aiohttp" },
-    { name = "jsonschema" },
-]
-runtime = [
     { name = "ansi-runtime" },
+    { name = "click" },
+    { name = "jsonschema" },
+    { name = "rich" },
 ]
 
 [package.dev-dependencies]
@@ -219,10 +213,10 @@ example = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiohttp", marker = "extra == 'live'", specifier = ">=3.12,<4" },
-    { name = "ansi-runtime", marker = "extra == 'runtime'", specifier = "==0.1.1" },
+    { name = "aiohttp", specifier = ">=3.12,<4" },
+    { name = "ansi-runtime", specifier = "==0.1.1" },
     { name = "click", specifier = ">=8.2,<9" },
-    { name = "jsonschema", marker = "extra == 'live'", specifier = ">=4.23,<5" },
+    { name = "jsonschema", specifier = ">=4.23,<5" },
     { name = "rich", specifier = ">=14,<16" },
 ]
 provides-extras = ["runtime", "live"]

@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import tomllib
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from . import bootstrap, host
+from .bootstrap import COMMAND
 from .host import private_file, require
 from .settings import existing, save
 
@@ -82,9 +84,9 @@ class Check:
 
 
 class Installation:
-    def __init__(self, checkout, *, progress=lambda _: None):
+    def __init__(self, bundle=bootstrap.RESOURCES, *, progress=lambda _: None):
         self.progress = progress
-        self.checkout = checkout.resolve()
+        self.bundle = bundle.resolve()
         self.home = Path.home()
         name = bootstrap.install_name()
         self.state = self.home / ".local/state" / name
@@ -97,7 +99,7 @@ class Installation:
         self.runtime = self.state / "runtime.env"
         self.profile = self.home / ".ansi/models.toml"
         self.draft = self.state / "setup.pending"
-        self.source = self.checkout / "plugins" / LISTENER
+        self.source = self.bundle / "plugins" / LISTENER
         # Older receivers have a cursor into the user's default ansi journal.
         # Pin the private directory before activation, even if the first
         # runtime has not created the database yet.
@@ -122,9 +124,9 @@ class Installation:
             require(
                 path.is_absolute()
                 and path.resolve() == path
-                and not path.is_relative_to(self.checkout)
-                and not self.checkout.is_relative_to(path),
-                "Use a separate checkout and real directories outside it for host data.",
+                and not path.is_relative_to(self.bundle)
+                and not self.bundle.is_relative_to(path),
+                "Keep host data in real directories outside the program files.",
             )
             for parent in (path, *path.parents):
                 if parent.exists():
@@ -164,8 +166,8 @@ class Installation:
     def inspect(self):
         require(
             (self.source / "plugin.yaml").is_file()
-            and (self.checkout / "live/ansi.toml").is_file(),
-            "Run setup from the root of a reviewed ansi-coworker checkout.",
+            and (self.bundle / "live/ansi.toml").is_file(),
+            "The bundled templates are missing. Reinstall ansi-coworker.",
         )
         work = self.workspace.parent
         require(
@@ -227,14 +229,16 @@ class Installation:
             return False
         require(
             installed == expected.replace(b'"ansi-coworker"', b'"ansi-linear"'),
-            "Review the existing liaison-listener. Its manifest differs from this checkout.",
+            "Review the existing liaison-listener. Its manifest differs from the bundled version.",
         )
         return True
 
     def tools_path(self):
-        path = os.environ["PATH"]
+        # A tool installer can expose just one command on PATH. Resolve the
+        # listener, policy hooks and Git helper from its private environment.
+        path = os.pathsep.join((sysconfig.get_path("scripts"), os.environ["PATH"]))
         tool = bootstrap.path("ansi")
-        if tool.is_file() and shutil.which("ansi") != str(tool):
+        if tool.is_file():
             return str(tool.parent) + os.pathsep + path
         return path
 
@@ -289,7 +293,7 @@ class Installation:
         return runtime
 
     def ansi(self, *args, **kwargs):
-        return host.command(*args, cwd=self.checkout, env=self.runtime_env(), **kwargs)
+        return host.command(*args, cwd=self.bundle, env=self.runtime_env(), **kwargs)
 
     def binaries(self):
         host.version(self.ansi)
@@ -345,7 +349,7 @@ class Installation:
         live.mkdir(mode=0o700)
         (live / "plugins").mkdir()
         (live / "reference").mkdir()
-        source = self.checkout / "live"
+        source = self.bundle / "live"
         for pattern in (
             "ansi.toml",
             "agents/*.md",
@@ -368,7 +372,7 @@ class Installation:
             "install",
             self.source,
             "--no-connect",
-            cwd=self.checkout / "live",
+            cwd=self.bundle / "live",
             env={"HOME": str(stage), "PATH": self.tools_path()},
             raw=True,
             error="Could not install liaison-listener. Review its manifest and retry.",
@@ -406,7 +410,7 @@ class Installation:
     def doctor_root(self):
         # A first run can check the profile and journal against the template
         # before creating public routes or installing the listener.
-        return self.workspace if self.workspace.exists() else self.checkout / "live"
+        return self.workspace if self.workspace.exists() else self.bundle / "live"
 
     def check_workspace(self, root):
         host.command(
@@ -416,7 +420,7 @@ class Installation:
             cwd=root,
             env=self.runtime_env(),
             explain=doctor_failure,
-            error="Run ./ansi-coworker doctor --workspace in a private terminal, then retry setup.",
+            error=f"Run {COMMAND} doctor --workspace in a private terminal, then retry setup.",
         )
 
     def show_workspace_doctor(self):

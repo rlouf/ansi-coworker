@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from aiohttp import ClientSession, ClientTimeout, web
 
 from . import routing, settings
+from .bootstrap import COMMAND
 from .bridge import linear, state
 from .host import private_file, require
 
@@ -59,7 +60,7 @@ class Grant:
         ):
             require(
                 not db.execute("SELECT 1 FROM installation").fetchone(),
-                "An installation already exists. Check ./ansi-coworker status.",
+                f"An installation already exists. Check {COMMAND} status.",
             )
             db.execute(
                 "INSERT INTO installation VALUES(1,?,?,?,?,?,?,?)",

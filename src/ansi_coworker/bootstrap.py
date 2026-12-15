@@ -3,11 +3,28 @@
 import hashlib
 import io
 import os
+import shlex
 import sys
 import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
+
+# Wheels carry a private copy. Editable installs use the same files in the
+# source tree. Never search the caller's directory for executable templates.
+PACKAGE = Path(__file__).resolve().parent
+CHECKOUT = (
+    PACKAGE.parent.name == "src" and (PACKAGE.parents[1] / "pyproject.toml").is_file()
+)
+RESOURCES = PACKAGE.parents[1] if CHECKOUT else PACKAGE / "_assets"
+
+COMMAND = "ansi-coworker"
+if CHECKOUT:
+    COMMAND = (
+        "./ansi-coworker"
+        if Path.cwd() == RESOURCES
+        else shlex.quote(str(RESOURCES / "ansi-coworker"))
+    )
 
 ANSI_VERSION = "0.11.0"
 RELEASE = f"rlouf/ansi/releases/download/v{ANSI_VERSION}"
@@ -139,7 +156,7 @@ def install(tool):
     root = binary.parent.parent
     if not os.getuid():
         raise ValueError("Run setup as a regular user without sudo.")
-    if root.resolve() != root or root.is_relative_to(Path.cwd().resolve()):
+    if root.resolve() != root or root.is_relative_to(RESOURCES):
         raise ValueError(f"Keep {root} outside the checkout and free of links.")
     for folder in (Path.home(), root.parent.parent, root.parent):
         if folder.exists() and (
@@ -202,7 +219,8 @@ if __name__ == "__main__":
             )
         uv = install("uv")
         os.environ["PATH"] = str(uv.parent) + os.pathsep + os.environ["PATH"]
-        os.execv("./ansi-coworker", ["./ansi-coworker", *sys.argv[2:]])
+        launcher = str(RESOURCES / "ansi-coworker")
+        os.execv(launcher, [launcher, *sys.argv[2:]])
     except (OSError, ValueError) as error:
         sys.exit(str(error))
     except (KeyboardInterrupt, EOFError):

@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
+from .bootstrap import RESOURCES
 from .host import private_file, require
 
 FIELDS = (
@@ -76,17 +77,18 @@ def validate(field, value):
 
 
 def read_config(path):
+    example = RESOURCES / "config/setup.toml.example"
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise ValueError(
-            "Cannot read setup TOML. Check the path and syntax in config/setup.toml.example."
+            f"Cannot read setup TOML. Check the path and syntax in {example}."
         ) from None
     rotate = data.pop("rotate_secrets", False)
     require(isinstance(rotate, bool), "Use true or false for rotate_secrets.")
     require(
         data.keys() <= set(FIELDS) - set(SECRETS),
-        "Unknown setup setting. Follow config/setup.toml.example and keep secrets in the environment.",
+        f"Unknown setup setting. Follow {example} and keep secrets in the environment.",
     )
     require(data or rotate, "Supply at least one setup setting.")
     return {key(f): validate(f, v) for f, v in data.items()}, rotate

@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from . import github_connection, manifest, routing, settings, ui
+from .bootstrap import COMMAND
 from .bridge.github_policy import REPOSITORY
 from .github_app import App, GitHubError
 from .github_connection import Connection, check_receiver
@@ -109,7 +110,7 @@ def read_app(config):
     app_webhook(config)
     ui.heading("3  Save and install")
     ui.note(
-        "Save the app. Under General, generate a private key and keep the .pem file outside this checkout and the agent workspace."
+        "Save the app. Under General, generate a private key and keep the .pem file outside the program directory and the agent workspace."
     )
     ui.value(
         "Restrict the key in another terminal, using your file’s path",
@@ -198,7 +199,7 @@ def register_app(target, config):
             return app, reg.signing
         require(
             ui.confirm("No installation found. Check again?"),
-            "Registration saved. Resume with ./ansi-coworker setup --github.",
+            f"Registration saved. Resume with {COMMAND} setup --github.",
         )
 
 
@@ -252,7 +253,7 @@ def connect_app(target, existing, config, *, register=False):
 def instructions(connection, redirect, *, verified=False):
     if connection.signing and not verified:
         ui.warn(
-            "PR feedback pending. Verify PR feedback in ./ansi-coworker setup before testing comments."
+            f"PR feedback pending. Verify PR feedback in {COMMAND} setup before testing comments."
         )
     ui.heading("Try it in Linear")
     ui.note("Start a new comment and choose @ansi from the mention menu.")
@@ -322,7 +323,7 @@ def signed_route(current):
     ui.warn(result.detail)
     if routing.temporary(redirect):
         ui.note(
-            "For an older tunnel, run ./ansi-coworker stop and repeat setup. Update both Linear URLs and the GitHub webhook URL."
+            f"For an older tunnel, run {COMMAND} stop and repeat setup. Update both Linear URLs and the GitHub webhook URL."
         )
     else:
         ui.note(
@@ -338,7 +339,7 @@ def setup(target):
     current = operations.inspect(target)
     require(
         current.config and current.authorized,
-        "Connect Linear with ./ansi-coworker setup first.",
+        f"Connect Linear with {COMMAND} setup first.",
     )
     check_receiver(current.values)
     config, existing = current.config, current.github
@@ -446,7 +447,7 @@ def setup(target):
     operations.apply(change, approved=True)
     ui.ok("GitHub settings saved")
     if not current.runtime:
-        ui.note("Run ./ansi-coworker setup to start the agent.")
+        ui.note(f"Run {COMMAND} setup to start the agent.")
     verified = (
         connection.signing
         and current.receiver
