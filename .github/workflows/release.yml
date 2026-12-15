@@ -85,7 +85,7 @@ jobs:
         run: |
           if [[ -z "$GH_TOKEN" ]]; then
             echo "::warning::Set TAP_REPOSITORY_TOKEN for automatic updates. Run Update formula for ansi-coworker in rlouf/homebrew-tap to publish this version."
-            echo 'Run `gh workflow run update.yml --repo rlouf/homebrew-tap --ref main -f formula=ansi-coworker`.' >> "$GITHUB_STEP_SUMMARY"
+            echo '    gh workflow run update.yml --repo rlouf/homebrew-tap --ref main -f formula=ansi-coworker' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           gh workflow run update.yml --repo rlouf/homebrew-tap --ref main -f formula=ansi-coworker
