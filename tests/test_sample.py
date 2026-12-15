@@ -6,8 +6,8 @@ from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 
-from ansi_coworker.demo import FakeLinear, ScriptedWorker, demo, reset
-from ansi_coworker.sample import Settings, conversation
+from coworker_packing.demo import FakeLinear, ScriptedWorker, demo, reset
+from coworker_packing.sample import Settings, conversation
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -7,7 +7,7 @@ import sqlite3
 import time
 from contextlib import closing
 
-from . import recovery, state
+from . import specialist, recovery, state
 
 
 def running(root, name):
@@ -50,18 +50,12 @@ def trace(db, delivery):
     ).fetchone()
     if not source:
         raise ValueError("no request recorded for this delivery ID")
-    # Follow the host-owned work ID. Another request on this issue or in
-    # the same conversation must never be treated as this one's child.
-    rows = db.execute(
-        """SELECT i.request,i.thread,i.issue,i.mode,i.received,i.event,i.matched,i.attempt,
-          i.finished,i.stopped,t.queue_id,t.attempts,t.phase,t.retry_at,t.terminal,t.reason,
-          j.stage AS patch_stage FROM work_items i LEFT JOIN turns t USING(request)
-          LEFT JOIN outbox o ON o.request=?1 AND o.kind='work.start'
-          LEFT JOIN patch_jobs j ON j.id=o.id
-          WHERE i.request=?1 OR i.request IN ('worker:'||o.id,'result:'||o.id)
-          ORDER BY i.sequence""",
-        (source["request"],),
-    ).fetchall()
+    query = """SELECT i.request,i.thread,i.issue,i.mode,i.received,i.event,i.matched,i.attempt,
+          i.finished,i.stopped,t.queue_id,t.attempts,t.phase,t.retry_at,t.terminal,t.reason
+          FROM work_items i LEFT JOIN turns t USING(request) WHERE i.request=?"""
+    rows = db.execute(query, (source["request"],)).fetchall()
+    if specialist:
+        rows = specialist.trace(db, source["request"], query, rows)
     result = []
     for row in rows:
         turn = dict(row)
@@ -132,11 +126,7 @@ async def snapshot(db, root, delivery=None):
             "lag": head - cursor if cursor is not None else None,
         },
         "work": dict(counts)
-        | {
-            "waiting_ci": db.execute(
-                "SELECT count(*) FROM patch_jobs WHERE stage='ci'"
-            ).fetchone()[0]
-        },
+        | (specialist.health(db) if specialist else {}),
         "deliveries": dict(queue)
         | {
             "oldest": oldest

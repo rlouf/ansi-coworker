@@ -108,7 +108,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
         if "ready" in prompt and "linear.request" not in prompt:
             return RuntimeExample.chunk(content="ready")
         return RuntimeExample.chunk(
-            content=json.dumps({"body": "Nothing, including no newline."})
+            content=json.dumps({"body": "Five, doubled to ten."})
         )
 
     async def command(self, name):

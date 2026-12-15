@@ -29,6 +29,7 @@ TURN = runpy.run_path(str(WORKSPACE / "skills/answer/bin/linear-turn"))
 
 
 class RuntimeExample(Example):
+    workspace = WORKSPACE
     start_timeout = 10
 
     async def model(self, request):
@@ -136,7 +137,7 @@ class RuntimeExample(Example):
             "PATH": os.environ["PATH"],
             "ANSI_SHELL_CONTROLLER": shutil.which("false") or "/bin/false",
             "ANSI_LINEAR_STATE_DIR": str(self.root),
-            "ANSI_LINEAR_WORKSPACE": str(WORKSPACE),
+            "ANSI_LINEAR_WORKSPACE": str(self.workspace),
         }
         await self.prepare_runtime(home)
         await self.ansi("doctor")
@@ -144,7 +145,10 @@ class RuntimeExample(Example):
 
     async def prepare_runtime(self, home):
         await self.ansi(
-            "plugins", "install", "../plugins/liaison-listener", "--no-connect"
+            "plugins",
+            "install",
+            str(WORKSPACE.parent / "plugins/liaison-listener"),
+            "--no-connect",
         )
 
     async def command(self, *args):

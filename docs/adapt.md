@@ -95,16 +95,16 @@ Pick the smallest permission set that covers the job.
 | Deliver a packing-list patch from a different checkout | Set `--sample-repo` to a trusted local Git checkout and `--sample-base` to a reviewed commit. Preserve the three [original files](../examples/packing-list) and layout. The worker reads committed bytes and returns a private patch. |
 | Publish to GitHub | Follow the [draft PR setup](draft-pr.md) for a disposable repository, a separate publishing credential and signed check events. New drafts are watched automatically when owner feedback is enabled. |
 
-The [packing-list example](../src/ansi_coworker/bridge/packing_list) owns
+The [packing-list example](../examples/packing/src/coworker_packing) owns
 the worker, private patch uploads and optional draft publishing. The
 [GitHub feedback handler](../src/ansi_coworker/bridge/github.py) works
 independently for comments and reviews on linked PRs.
 
-For a new kind of change, define allowed paths and inputs in [the host profile](../src/ansi_coworker/bridge/packing_list/worker.py),
-change the [specialist](../live/agents/packer.md) and its
+For a new kind of change, define allowed paths and inputs in [the host profile](../examples/packing/src/coworker_packing/worker.py),
+change the [specialist](../examples/packing/agents/packer.md) and its
 [event schemas](../live/events), and update the
-[proposal checks](../src/ansi_coworker/bridge/packing_list/patches.py) and
-[publication limits](../src/ansi_coworker/bridge/packing_list/drafts.py). Keep file
+[proposal checks](../examples/packing/src/coworker_packing/patches.py) and
+[publication limits](../examples/packing/src/coworker_packing/drafts.py). Keep file
 selection, sandbox commands, destinations and approval on the host.
 
 ## Change an agent safely

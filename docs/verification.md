@@ -419,7 +419,7 @@ No publishing credentials are needed to repeat these tests.
   An unexpected human push blocks publication. A mention, undelegation
   and Stop prevent subsequent writes. Stopped jobs ignore later CI events.
 
-The four GraphQL operations in [the host adapter](../src/ansi_coworker/bridge/packing_list/drafts.py)
+The four GraphQL operations in [the host adapter](../examples/packing/src/coworker_packing/drafts.py)
 validate against [GitHub's schema](https://github.com/octokit/graphql-schema/blob/main/schema.graphql).
 The [sample workflow](../config/packing-ci.yml) passed actionlint 1.7.12.
 The installed listener and Linux sandbox ran locally. No GitHub Actions

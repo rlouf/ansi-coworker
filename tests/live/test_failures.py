@@ -201,6 +201,19 @@ class LocalFailures(Example):
             r[0] for r in self.db.execute("SELECT body FROM outbox WHERE kind='error'")
         ]
 
+    async def test_ordinary_thread_never_enters_example_workflow(self):
+        self.send("runtime.attempt.completed")
+        self.send(
+            "liaison.update",
+            {"body": "I will work on it.", "outcome": "implement"},
+            source="agent:liaison",
+            caused_by="fact-1",
+        )
+        self.assertFalse(any("empty JSON" in body for body in self.errors()))
+        self.assertFalse(
+            self.db.execute("SELECT 1 FROM outbox WHERE kind LIKE 'work.%'").fetchone()
+        )
+
     async def test_only_the_terminal_fact_for_the_correct_root_can_speak(self):
         failure = {"reason": PRIVATE, "last_error": {"message": PRIVATE}}
         dead = "runtime.queue_item.dead_lettered"

@@ -3,8 +3,7 @@
   "type": "object",
   "properties": {
     "body": {"type": "string", "minLength": 1, "maxLength": 8000},
-    "outcome": {"type": "string", "enum": ["ready", "question", "resumed", "implement"]},
-    "empty": {"type": "string", "enum": ["array", "silent"]},
+    "outcome": {"type": "string", "enum": ["ready", "question", "resumed"]},
     "work_log": {
       "type": "object",
       "properties": {

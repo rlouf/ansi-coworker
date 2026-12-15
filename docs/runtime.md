@@ -101,7 +101,7 @@ In one terminal, prepare a clean copy and start a foreground runtime with
 a dedicated journal outside the guest workspace.
 
 ```sh
-uv sync --locked --extra runtime
+uv sync --locked --extra runtime --group example
 make reset
 mkdir -p .state
 ansi -C workspace --session-store "$PWD/.state/sample.sqlite" runtime serve

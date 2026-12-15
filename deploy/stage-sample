@@ -19,4 +19,6 @@ git -C "$sample" fetch --no-tags --no-write-fetch-head --depth=1 "$PWD" "$rev:re
 test "$(git -C "$sample" rev-parse HEAD)" = "$rev"
 sudo chown -R ansi-linear:ansi-linear "$sample"
 sudo install -D -m 0644 /opt/ansi-linear/current/deploy/packing.conf "$dropin"
+# Only this opt-in installation needs the specialist's agent and events.
+sudo cp -a /opt/ansi-linear/current/examples/packing/live/. /opt/ansi-linear/work/live/
 sudo systemctl daemon-reload

@@ -2,7 +2,7 @@
 
 import json
 
-from . import state
+from . import specialist, state
 
 
 def prior_context(db, row, reserved=0):
@@ -37,7 +37,7 @@ def prior_context(db, row, reserved=0):
 def record_turn(db, row, event):
     """The completed attempt commits the wait and its structured output together."""
     result = event.get("payload", {}).get("result", {})
-    output = "packing.proposal" if row["mode"] == "worker" else "liaison.update"
+    output = specialist.OUTPUT if row["mode"] == "worker" else "liaison.update"
     updates = [
         p["payload"]
         for p in result.get("publish_event_requests", [])

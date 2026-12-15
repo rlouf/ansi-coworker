@@ -6,8 +6,8 @@ from urllib.parse import urlsplit
 from aiohttp import ClientError
 from yarl import URL
 
-from .. import state, workflow
-from ..linear import Failure
+from ansi_coworker.bridge import state, workflow
+from ansi_coworker.bridge.linear import Failure
 
 UPLOAD = """mutation PreparePatch($filename: String!, $size: Int!) {
   fileUpload(filename: $filename, size: $size, contentType: "text/plain", makePublic: false) {

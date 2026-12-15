@@ -6,8 +6,8 @@ import re
 
 from aiohttp import ClientError
 
-from .. import state
-from ..linear import Failure
+from ansi_coworker.bridge import state
+from ansi_coworker.bridge.linear import Failure
 from . import worker
 
 API = "https://api.github.com"

@@ -5,7 +5,7 @@ import logging
 import time
 from datetime import datetime
 
-from . import packing_list, state
+from . import specialist, state
 from .linear import Failure, Uncertain
 
 LOG = logging.getLogger(__name__)
@@ -62,12 +62,14 @@ async def configure(linear, args):
         raise ValueError("--create-subissues requires --work-log")
     if args.disable:
         with state.transaction(linear.db):
-            packing_list.retire(linear.db)
+            if specialist:
+                specialist.retire(linear.db)
             linear.db.execute("DELETE FROM workflow")
         print("Delegated board updates disabled.")
         return
     token = await linear.access()
-    profile, policy = await packing_list.prepare(linear, token, args)
+    if specialist:
+        extra = await specialist.prepare(linear, token, args)
     labels, after = [], None
     while True:
         team = (
@@ -107,19 +109,14 @@ async def configure(linear, args):
     )
     if args.apply:
         with state.transaction(linear.db):
-            packing_list.retire_changed(linear.db, profile, policy)
+            if specialist:
+                specialist.retire_changed(linear.db, *extra)
             linear.db.execute(
                 "INSERT OR REPLACE INTO workflow VALUES (1,?,?,?)",
                 (progress["id"], review["id"], label and label["id"]),
             )
-            if profile:
-                linear.db.execute(
-                    "INSERT INTO sample_profile VALUES(?,?,?,?,?,?)", profile
-                )
-            if policy:
-                linear.db.execute(
-                    "INSERT INTO draft_policy VALUES(?,?,?,?,?,?)", policy
-                )
+            if specialist:
+                specialist.save(linear.db, *extra)
             if args.work_log:
                 linear.db.execute(
                     "INSERT INTO work_log_settings VALUES (1,?)",
@@ -253,9 +250,8 @@ def active(linear, request, *, delivery=False):
     row = linear.db.execute(
         """
         SELECT i.issue, i.thread, i.activity, d.actor, d.generation, d.owned_label,
-               org, team, app, w.progress, w.review, w.needs_input, s.project
+               org, team, app, w.progress, w.review, w.needs_input
         FROM work_items i JOIN delegations d USING(thread)
-        LEFT JOIN sample_threads s USING(thread)
         JOIN installation LEFT JOIN workflow w ON w.singleton=1
         WHERE request=? AND i.stopped=0 AND access IS NOT NULL AND team=?
         AND (? OR (w.singleton=1 AND i.actor=d.actor
@@ -264,7 +260,12 @@ def active(linear, request, *, delivery=False):
         (request, linear.config.team, delivery),
     ).fetchone()
     if row and row["actor"] in linear.config.actors:
-        return row
+        return dict(
+            row,
+            project=specialist.project(linear.db, row["thread"])
+            if specialist
+            else None,
+        )
 
 
 async def current(linear, key, *, delivery=False, **options):
@@ -317,7 +318,11 @@ def matches_patch(issue, patch):
 async def execute(linear, job):
     """Only the receiver holds a token. Recheck the grant on every attempt."""
     key, action = job["request"], job["kind"]
-    if action == "board.ready" and not await packing_list.ready(linear, job):
+    if (
+        action == "board.ready"
+        and specialist
+        and not await specialist.ready(linear, job)
+    ):
         return None
     checked = await current(linear, key)
     if not checked:
@@ -353,10 +358,8 @@ async def execute(linear, job):
                 AND request IN (SELECT request FROM inbox WHERE thread=?)""",
                 (grant, row["thread"]),
             )
-            linear.db.execute(
-                """INSERT INTO sample_threads SELECT ?, project FROM sample_profile WHERE project=?""",
-                (row["thread"], (session["issue"].get("project") or {}).get("id")),
-            )
+            if specialist:
+                specialist.bind(linear.db, row["thread"], session["issue"])
     if patch:
         with state.transaction(linear.db):
             state.begin_write(linear.db, job, "board update")

@@ -114,6 +114,19 @@ class Setup(unittest.TestCase):
         self.hidden = hidden.call_count
         return output
 
+    def test_standard_install_has_only_the_liaison_and_no_example_files(self):
+        self.install_grant()
+        root = self.target.workspace
+        self.assertEqual(
+            [p.name for p in (root / "agents").glob("*.md")], ["liaison.md"]
+        )
+        self.assertFalse(list((root / "reference").iterdir()))
+        self.assertNotIn(
+            "sample_patch", (root / "events/linear.request.json").read_text()
+        )
+        self.assertNotIn("implement", (root / "events/liaison.update.json").read_text())
+        self.assertNotIn("packing-list", (root / "skills/answer/SKILL.md").read_text())
+
     def test_guidance_before_credentials_and_review(self):
         output = self.cli("setup", "--prepare-only", answers=[*ANSWERS, "n"])
         self.assertIn("Agent session events", output)
@@ -464,7 +477,7 @@ class Setup(unittest.TestCase):
         output = self.cli("setup", "--prepare-only", answers=["y"], status=1)
         self.assertIn("install the paired ansi v0.10.0", output)
         self.assertIn("/dev/kvm", output)
-        self.assertIn("Waiting for input", output)
+        self.assertIn("make demo", output)
         self.assertEqual(self.hidden, 0)
         self.assertFalse(self.target.state.exists())
         self.assertIn("make demo", self.cli("setup", *self.args, status=1))

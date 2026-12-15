@@ -1,7 +1,6 @@
 """Command-line entry point for the ansi-coworker checkout."""
 
 import asyncio
-import json
 import os
 import sqlite3
 from pathlib import Path
@@ -10,9 +9,8 @@ from types import SimpleNamespace
 import click
 
 from . import ui, wizard
-from .demo import demo, reset
+from .bridge import specialist
 from .install import Probe
-from .sample import Settings, conversation
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
@@ -145,44 +143,6 @@ def doctor(workspace, only):
         raise SystemExit(1)
 
 
-cli.command()(demo)
-cli.command()(reset)
-
-
-@cli.command()
-@click.argument("step", type=click.Choice(["question", "delegate", "reply"]))
-@click.option(
-    "--run",
-    default="sample",
-    show_default=True,
-    help="Use one name for every step of a run.",
-)
-@click.option(
-    "--socket",
-    type=click.Path(path_type=Path),
-    help="Send to this trusted ansi Unix socket.",
-)
-def event(step, run, socket):
-    """Preview a sample event or send it to local ansi."""
-    item = conversation(Settings.load(Path.cwd()), run)[step]
-    if socket is None:
-        click.echo(json.dumps({"type": item.type, "payload": item.payload}, indent=2))
-    else:
-        asyncio.run(emit(socket, item))
-
-
-async def emit(socket, item):
-    from ansi import Runtime
-
-    async with Runtime.connect(f"unix://{socket.absolute()}") as runtime:
-        if not any(agent["slug"] == "liaison" for agent in await runtime.agents()):
-            raise ValueError("the selected runtime does not serve the liaison agent")
-        receipt = await runtime.publish(
-            item.type, item.payload, idempotency_key=item.key
-        )
-        click.echo(json.dumps(receipt, indent=2))
-
-
 def receiver(command, **options):
     from .bridge.server import run
 
@@ -241,6 +201,16 @@ def deliveries(**options):
     run(SimpleNamespace(**options))
 
 
+if specialist:
+    from coworker_packing.cli import register, workflow_options
+
+    register(cli)
+else:
+
+    def workflow_options(fn):
+        return fn
+
+
 @cli.command()
 @click.option("--dry-run", is_flag=True, help="Resolve IDs without enabling writes.")
 @click.option("--apply", is_flag=True, help="Save the verified mapping.")
@@ -266,20 +236,7 @@ def deliveries(**options):
     is_flag=True,
     help="Create proposed sub-issues with --work-log.",
 )
-@click.option(
-    "--sample-project", help="Linear project UUID for the packing-list sample."
-)
-@click.option(
-    "--sample-repo", help="Local Git checkout. Defaults to the current directory."
-)
-@click.option("--sample-base", help="Git revision to pin. Defaults to HEAD.")
-@click.option(
-    "--draft-pr",
-    is_flag=True,
-    help="Publish the sample to ANSI_LINEAR_GITHUB_REPO and wait for CI.",
-)
-@click.option("--ci-check", help="Exact required GitHub check run name.")
-@click.option("--ci-app-id", type=int, help="GitHub App ID that runs the check.")
+@workflow_options
 def workflow(**options):
     """Preview or enable delegated Linear status updates."""
     exclusive(options, "dry_run", "apply", "disable", required=True)

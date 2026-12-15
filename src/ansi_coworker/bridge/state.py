@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
+from . import specialist
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS authorization (
     state TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires REAL NOT NULL
@@ -31,14 +33,6 @@ CREATE TABLE IF NOT EXISTS workflow (
 CREATE TABLE IF NOT EXISTS work_log_settings (
     singleton INTEGER PRIMARY KEY REFERENCES workflow ON DELETE CASCADE,
     create_subissues INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS sample_profile (
-    singleton INTEGER PRIMARY KEY REFERENCES workflow ON DELETE CASCADE,
-    project TEXT NOT NULL, repo TEXT NOT NULL, base TEXT NOT NULL,
-    profile TEXT NOT NULL, files TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS sample_threads (
-    thread TEXT PRIMARY KEY REFERENCES threads, project TEXT NOT NULL
 );
 -- An eligible thread has no authority until the writer binds a unique
 -- Linear history record. A second thread cannot claim the same delegation.
@@ -118,31 +112,6 @@ CREATE TABLE IF NOT EXISTS pending_writes (
 CREATE TABLE IF NOT EXISTS board_attempts (
     id TEXT PRIMARY KEY REFERENCES pending_writes ON DELETE CASCADE, patch TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS patch_jobs (
-    id TEXT PRIMARY KEY REFERENCES outbox, thread TEXT NOT NULL REFERENCES threads,
-    decision TEXT NOT NULL, stage TEXT NOT NULL,
-    source TEXT, tests TEXT, patch TEXT, asset TEXT, failure TEXT
-);
-CREATE INDEX IF NOT EXISTS patch_by_thread ON patch_jobs(thread,stage);
-CREATE TABLE IF NOT EXISTS draft_policy (
-    singleton INTEGER PRIMARY KEY REFERENCES workflow ON DELETE CASCADE,
-    repo TEXT NOT NULL, repo_id INTEGER NOT NULL, base_ref TEXT NOT NULL,
-    check_name TEXT NOT NULL, app_id INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS drafts (
-    work TEXT PRIMARY KEY REFERENCES patch_jobs, generation TEXT NOT NULL,
-    repo TEXT NOT NULL, repo_id INTEGER NOT NULL,
-    base_ref TEXT NOT NULL, base_sha TEXT NOT NULL, branch TEXT NOT NULL,
-    parent TEXT NOT NULL, head TEXT, number INTEGER, url TEXT,
-    run INTEGER, conclusion TEXT
-);
-CREATE INDEX IF NOT EXISTS draft_branch ON drafts(repo_id,branch);
--- A fast check can arrive before GitHub returns the new PR number or head.
-CREATE TABLE IF NOT EXISTS check_events (
-    repo_id INTEGER NOT NULL, run INTEGER NOT NULL, work TEXT NOT NULL REFERENCES drafts,
-    number INTEGER NOT NULL, head TEXT NOT NULL, conclusion TEXT NOT NULL,
-    PRIMARY KEY (repo_id,run)
-);
 -- Keep only the owned section. The rest of the description belongs to the team.
 CREATE TABLE IF NOT EXISTS work_logs (
     issue TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
@@ -221,6 +190,16 @@ def connect(root):
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
     db.executescript(SCHEMA)
+    if specialist:
+        db.executescript(specialist.SCHEMA)
+    elif (
+        db.execute("SELECT 1 FROM sqlite_master WHERE name='sample_profile'").fetchone()
+        and db.execute("SELECT 1 FROM sample_profile").fetchone()
+    ):
+        db.close()
+        raise ValueError(
+            "This store uses the optional example. Run make test-setup to install it before starting."
+        )
     # Adopt active turns and parked waits once. Repeating this on startup
     # would resurrect old waits after their cancellation had been confirmed.
     with transaction(db):
@@ -333,10 +312,8 @@ def retire(db, thread, *, actor=None, activity=None):
     ).rowcount:
         return
     db.execute("DELETE FROM github_watches WHERE thread=?", (thread,))
-    db.execute(
-        "UPDATE patch_jobs SET stage='cancelled' WHERE thread=? AND stage!='done'",
-        (thread,),
-    )
+    if specialist:
+        specialist.cancel_thread(db, thread)
     db.execute(
         """UPDATE project_drafts SET status='cancelled'
         WHERE status IN ('eligible','pending','approved')

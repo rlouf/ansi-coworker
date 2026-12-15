@@ -16,8 +16,8 @@ from test_patch import DECISION, SOURCE, TESTS, PatchExample
 from test_stop import stop
 
 from ansi_coworker.bridge import github, health, state
-from ansi_coworker.bridge.packing_list import drafts
-from ansi_coworker.bridge.packing_list import worker as packing
+from coworker_packing import drafts
+from coworker_packing import worker as packing
 
 REPO = "example/sandbox"
 URL = f"https://github.com/{REPO}/pull/42"

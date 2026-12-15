@@ -23,7 +23,7 @@ from ansi_coworker.bridge import (
     server,
     state,
 )
-from ansi_coworker.bridge.packing_list import worker as packing
+from coworker_packing import worker as packing
 
 
 class Conversations(LogBoard, Scripted):

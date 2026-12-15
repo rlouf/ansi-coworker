@@ -3,7 +3,7 @@
 import json
 import struct
 
-from . import state
+from . import specialist, state
 
 
 async def cancel_session(namespace, session, command):
@@ -40,7 +40,7 @@ async def drain(db, runtime, root):
         if not finished:
             await cancel_session(
                 runtime.namespace,
-                "agent/packer/packing-" + request.removeprefix("worker:"),
+                specialist.SESSION + request.removeprefix("worker:"),
                 {"op": "cancel", "cascade": True},
             )
         with state.transaction(db):

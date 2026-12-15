@@ -18,10 +18,11 @@ from test_runtime import TURN, WORKSPACE, RuntimeExample
 from test_stop import stop
 from test_work_log import AGREED, PLAN, LogBoard
 
-from ansi_coworker.bridge import packing_list, state, workflow
+from ansi_coworker.bridge import state, workflow
+import coworker_packing as packing_list
 from ansi_coworker.bridge.linear import Failure
-from ansi_coworker.bridge.packing_list import artifacts
-from ansi_coworker.bridge.packing_list import worker as packing
+from coworker_packing import artifacts
+from coworker_packing import worker as packing
 
 SAMPLE = WORKSPACE.parent / packing.DIRECTORY
 ORIGINAL = (SAMPLE / "packlist.py").read_text()
@@ -53,6 +54,8 @@ IMPLEMENT = {
 
 
 class PatchFixture(LogBoard):
+    workspace = WORKSPACE.parent / "examples/packing/live"
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.issue["project"] = {"id": "project"}

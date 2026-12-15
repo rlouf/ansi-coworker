@@ -15,7 +15,6 @@ from . import bootstrap, host
 from .host import require
 
 LISTENER = "liaison-listener"
-SAMPLE = ("TASK.md", "packlist.py", "test_packlist.py")
 
 
 def private_file(path, *, confirm_permissions=None):
@@ -384,8 +383,8 @@ class Installation:
     def prepare_workspace(self, stage):
         live = stage / "live"
         live.mkdir(mode=0o700)
-        for folder in ("plugins", "reference"):
-            (live / folder).mkdir()
+        (live / "plugins").mkdir()
+        (live / "reference").mkdir()
         source = self.checkout / "live"
         for pattern in (
             "ansi.toml",
@@ -400,11 +399,6 @@ class Installation:
                 target = live / path.relative_to(source)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(path, target)
-        for name in SAMPLE:
-            shutil.copyfile(
-                self.checkout / "examples/packing-list" / name,
-                live / "reference" / name,
-            )
         return live
 
     def prepare_listener(self, stage):

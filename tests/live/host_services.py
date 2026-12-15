@@ -56,7 +56,7 @@ class Services(GuestTools, PatchFixture, RuntimeExample):
             "-i",
             "-E",
             f"s#^(STORAGE|ASSETS) = .*#\\1 = {{{self.origin!r}}}#",
-            module.parent / "packing_list/artifacts.py",
+            module.parents[2] / "coworker_packing/artifacts.py",
         )
         settings = f"""LINEAR_CLIENT_ID=client
 LINEAR_CLIENT_SECRET={self.config.secret}
