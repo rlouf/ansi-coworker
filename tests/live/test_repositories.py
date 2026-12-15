@@ -7,19 +7,23 @@ import runpy
 import subprocess
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from click.testing import CliRunner
 from fixture import Example, event, reply
 from test_github import CALLER
 from test_github_feedback import COMMENT, INLINE, REVIEW, GitHubDeliveries, feedback
 from test_runtime import RuntimeExample
 from test_setup import ROOT
 
+from ansi_coworker.__main__ import cli
 from ansi_coworker.bridge import (
     git_tools,
     github,
+    health,
     linear,
     read_policy,
     repositories,
@@ -302,6 +306,96 @@ class RepositoryTest(unittest.TestCase):
             self.submit(self.home / "guest" / TARGET)
         self.token.assert_not_called()
         self.assertTrue(github.draft_url(self.db, REQUEST))
+
+    def lose_draft_receipt(self):
+        root = self.checkout()
+        (root / "hello.py").write_text("print('recover me')\n")
+        self.lost = True
+        with self.assertRaisesRegex(GitHubError, "Lost PR response"):
+            self.submit(root)
+        return root
+
+    def test_terminal_failure_leaves_a_recoverable_draft(self):
+        self.lose_draft_receipt()
+        with state.transaction(self.db):
+            row = self.db.execute("SELECT * FROM work_items").fetchone()
+            with self.assertLogs(turns.LOG):
+                turns.report(self.db, row, "silent")
+        repositories.cleanup(self.root, self.db)
+        self.assertFalse(list((self.root / "git").iterdir()))
+        with closing(state.connect(self.root)) as db:
+            report = asyncio.run(health.snapshot(db, self.root))
+            self.assertIn("draft_unconfirmed", report["alerts"])
+            self.assertEqual(report["unresolved_writes"][0]["request"], REQUEST)
+            url = repositories.recover_draft(
+                db, REQUEST, self.app, "sample/*", reviewer="71", actors={"human"}
+            )
+            self.assertEqual(url, "https://github.com/sample/repo/pull/44")
+            self.assertEqual(github.draft_url(db, REQUEST), url)
+            self.assertEqual(
+                db.execute("SELECT number FROM github_watches").fetchone()[0], 44
+            )
+            self.assertFalse(
+                asyncio.run(health.snapshot(db, self.root))["unresolved_writes"]
+            )
+        self.token.assert_called_with(TARGET, review=True)
+        self.assertEqual(len(self.pulls), 1)
+
+    def test_no_second_post_or_receipt_for_missing_or_ambiguous_draft(self):
+        root = self.lose_draft_receipt()
+        pr = self.pulls.pop()
+        with self.assertRaisesRegex(GitHubError, "unconfirmed"):
+            self.submit(root)
+        self.assertFalse(self.pulls)
+        self.db.execute("UPDATE inbox SET finished=1")
+        for matches in ([], [pr, pr], [dict(pr, head=dict(pr["head"], sha="other"))]):
+            self.pulls = matches
+            with self.assertRaises(GitHubError):
+                repositories.recover_draft(self.db, REQUEST, self.app, "sample/*")
+            self.assertIsNone(github.draft_url(self.db, REQUEST))
+            self.assertTrue(self.db.execute("SELECT 1 FROM pending_drafts").fetchone())
+
+    def test_recovery_after_stop_never_restores_a_watch(self):
+        self.lose_draft_receipt()
+        self.db.execute("UPDATE threads SET stopped=1")
+        self.db.execute("UPDATE inbox SET finished=1")
+        repositories.recover_draft(
+            self.db, REQUEST, self.app, "sample/*", reviewer="71", actors={"human"}
+        )
+        self.assertIsNone(self.db.execute("SELECT 1 FROM github_watches").fetchone())
+
+    def test_lost_receipt_retry_honors_a_newer_unwatch(self):
+        root = self.lose_draft_receipt()
+        self.db.execute(
+            """INSERT INTO inbox(request,thread,actor,mode,body,received,finished)
+            SELECT 'unwatch','thread','human','watch_command','unwatch PR #44',started+1,1
+            FROM pending_drafts"""
+        )
+        self.submit(root)
+        self.assertTrue(github.draft_url(self.db, REQUEST))
+        self.assertIsNone(self.db.execute("SELECT 1 FROM github_watches").fetchone())
+
+    def test_draft_recovery_requires_the_original_installation_and_scope(self):
+        self.lose_draft_receipt()
+        self.db.execute("UPDATE inbox SET finished=1")
+        self.token.reset_mock()
+        for app, scope in (
+            (replace(self.app, installation="3"), "sample/*"),
+            (self.app, "other/*"),
+        ):
+            with self.assertRaisesRegex(GitHubError, "original GitHub App"):
+                repositories.recover_draft(self.db, REQUEST, app, scope)
+        self.token.assert_not_called()
+        self.assertIsNone(github.draft_url(self.db, REQUEST))
+
+    def test_manual_draft_recovery_is_read_only_on_github(self):
+        self.lose_draft_receipt()
+        self.db.execute("UPDATE inbox SET finished=1")
+        result = CliRunner().invoke(cli, ["recover-draft", REQUEST])
+        self.assertEqual(result.exit_code, 0, result.exception)
+        self.assertEqual(result.output.strip(), github.draft_url(self.db, REQUEST))
+        self.assertEqual(len(self.pulls), 1)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM github_watches").fetchone())
 
     def test_owner_feedback_builds_on_latest_draft_and_recovers_lost_push(self):
         branch = self.open_draft()

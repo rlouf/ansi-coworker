@@ -108,6 +108,10 @@ CREATE INDEX IF NOT EXISTS revisions_by_draft ON repo_revisions(draft,confirmed)
 CREATE TABLE IF NOT EXISTS repo_submissions (
     request TEXT PRIMARY KEY REFERENCES inbox, digest TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pending_drafts (
+    request TEXT PRIMARY KEY REFERENCES repo_changes, started REAL NOT NULL,
+    reviewer TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS outbox (
     id TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES inbox,
     kind TEXT NOT NULL, body TEXT NOT NULL, remote TEXT,

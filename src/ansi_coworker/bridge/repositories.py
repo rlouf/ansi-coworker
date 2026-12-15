@@ -9,13 +9,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 from uuid import uuid4
 
 from ..github_app import GitHubError, api, check
-from . import github, state
+from . import github, github_policy, state
 
 BLOCK = 192 * 1024
 MAX_EDIT = 24 * 1024 * 1024
@@ -242,32 +243,93 @@ def push(bare, token, repo, ref, expected, head):
     )
 
 
-def pull_request(token, repo, job, active):
-    """Recover a lost POST response without creating a second PR."""
+def find_draft(token, repo, job):
+    """Only an exact match can resolve a lost creation receipt."""
     owner = repo.split("/")[0]
     branch = job["branch"]
     endpoint = f"/repos/{repo}/pulls"
     query = urlencode({"head": f"{owner}:{branch}", "state": "all"})
     matches = api(token, endpoint + "?" + query)
     check(isinstance(matches, list) and len(matches) <= 1, "Ambiguous pull request.")
-    if matches:
-        pr = matches[0]
-    else:
-        active()
-        pr = api(
-            token,
-            endpoint,
-            {
-                "title": job["title"],
-                "body": job["description"],
-                "head": branch,
-                "base": job["base"],
-                "draft": True,
-            },
-        )
+    if not matches:
+        return None
+    return draft_number(matches[0], job)
+
+
+def draft_number(pr, job):
     verify_draft(pr, job)
     check(pr["head"]["sha"] == job["head"], "The draft changed. Check GitHub.")
     return pr["number"]
+
+
+def create_draft(db, token, repo, job, reviewer):
+    # A missing search result after an interrupted POST is inconclusive.
+    # Record the attempt before sending, even if the model never returns.
+    db.execute(
+        "INSERT INTO pending_drafts VALUES(?,?,?)",
+        (job["request"], time.time(), reviewer),
+    )
+    pr = api(
+        token,
+        f"/repos/{repo}/pulls",
+        {
+            "title": job["title"],
+            "body": job["description"],
+            "head": job["branch"],
+            "base": job["base"],
+            "draft": True,
+        },
+    )
+    return draft_number(pr, job)
+
+
+def receipt(db, request, repo, number, reviewer, *, actors=None):
+    """Record the receipt without undoing a later unwatch or access change."""
+    changed = db.execute(
+        "UPDATE repo_changes SET number=? WHERE request=? AND number IS NULL",
+        (number, request),
+    )
+    check(changed.rowcount, "This draft has already been resolved.")
+    if reviewer and reviewer != "0":
+        row = db.execute(
+            """SELECT i.actor,i.thread FROM pending_drafts p
+               JOIN work_items i USING(request) JOIN installation
+               WHERE p.request=? AND p.reviewer=? AND NOT i.stopped
+               AND access IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM inbox b WHERE b.thread=i.thread
+                   AND b.mode='watch_command' AND b.received>=p.started)""",
+            (request, reviewer),
+        ).fetchone()
+        if row and (actors is None or row["actor"] in actors):
+            github.change_watch(db, repo, number, row["thread"], row["actor"], "watch")
+    db.execute("DELETE FROM pending_drafts WHERE request=?", (request,))
+
+
+def recover_draft(db, request, app, scope, *, reviewer="", actors=()):
+    """Operator recovery after a failed turn. GitHub access is read-only."""
+    job = db.execute(
+        """SELECT c.*,g.repo,g.installation
+           FROM pending_drafts p JOIN repo_changes c USING(request)
+           JOIN repo_grants g USING(request) JOIN work_items i USING(request)
+           WHERE request=? AND i.finished=1 AND c.number IS NULL""",
+        (request,),
+    ).fetchone()
+    check(job, "Choose an unresolved draft from a finished turn.")
+    repo = job["repo"]
+    check(
+        app.installation == job["installation"] and github_policy.covers(scope, repo),
+        "Check the original GitHub App installation and repository.",
+    )
+    token = app.token(repo, review=True)
+    check(
+        identity(token, repo) == (job["repo_id"], job["base"]),
+        "The repository changed.",
+    )
+    number = find_draft(token, repo, job)
+    check(number, "No matching draft found. Check GitHub before retrying.")
+    with state.transaction(db):
+        receipt(db, request, repo, number, reviewer, actors=actors)
+    return github.draft_url(db, request)
 
 
 def verify_draft(pr, job):
@@ -319,7 +381,10 @@ def publish(db, app, request, repo, path, args, active):
             "SELECT * FROM repo_changes WHERE request=?", (request,)
         ).fetchone()
     active()
-    token = app.token(repo, write=True)
+    pending = db.execute(
+        "SELECT 1 FROM pending_drafts WHERE request=?", (request,)
+    ).fetchone()
+    token = app.token(repo, review=True) if pending else app.token(repo, write=True)
     check(
         identity(token, repo) == (job["repo_id"], job["base"]) == (repo_id, base)
         and parent == job["parent"],
@@ -331,16 +396,20 @@ def publish(db, app, request, repo, path, args, active):
     if existing:
         check(existing == f"{job['head']}\t{ref}", "The branch changed. Check GitHub.")
     else:
+        check(not pending, "The draft branch disappeared. Check GitHub.")
         active()
         push(bare, token, repo, ref, "", job["head"])
-    number = pull_request(token, repo, job, active)
-    with state.transaction(db):
-        row = active()
-        db.execute(
-            "UPDATE repo_changes SET number=? WHERE request=?", (number, request)
+    reviewer = os.getenv("ANSI_GITHUB_FEEDBACK_USER", "0")
+    number = find_draft(token, repo, job)
+    if not number:
+        check(
+            not pending, "Draft creation is unconfirmed. Check GitHub before retrying."
         )
-        if os.getenv("ANSI_GITHUB_FEEDBACK_USER", "0") != "0":
-            github.change_watch(db, repo, number, row["thread"], row["actor"], "watch")
+        active()
+        number = create_draft(db, token, repo, job, reviewer)
+    with state.transaction(db):
+        active()
+        receipt(db, request, repo, number, reviewer)
     return {"url": github.draft_url(db, request), "sha": job["head"]}
 
 
