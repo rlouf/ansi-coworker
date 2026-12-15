@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from test_setup import ROOT
 
-from ansi_coworker import bootstrap, host, managed, prerequisites, settings, wizard
+from ansi_coworker import bootstrap, host, managed, prerequisites, settings, ui
 from ansi_coworker.install import Installation
 
 
@@ -68,7 +68,7 @@ class MacSetup(unittest.TestCase):
             patch.object(sys, "platform", "darwin"),
             patch.object(host, "vfkit", return_value=None),
             patch("shutil.which", return_value="/opt/homebrew/bin/brew"),
-            patch.object(wizard, "confirm", side_effect=[False, True]),
+            patch.object(ui, "confirm", side_effect=[False, True]),
             patch.object(self.target, "binaries"),
             patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
         ):

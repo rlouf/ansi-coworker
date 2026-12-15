@@ -4,7 +4,7 @@ import asyncio
 import re
 from pathlib import Path
 
-from . import github_connection, manifest, routing, settings, ui, wizard
+from . import github_connection, manifest, routing, settings, ui
 from .bridge.github_policy import REPOSITORY
 from .github_app import App, GitHubError
 from .github_connection import Connection, check_receiver
@@ -29,10 +29,10 @@ def interview(existing, config):
         "Give Contents, Issues and Pull requests read-only access. Keep the token out of Linear."
     )
     same = existing and existing.repo.casefold() == repo.casefold()
-    if same and wizard.confirm("Reuse your saved read token?"):
+    if same and ui.confirm("Reuse your saved read token?"):
         token = existing.token
     else:
-        token = wizard.hidden(ui.prompt("GitHub read token (hidden) > ")).strip()
+        token = ui.hidden("GitHub read token (hidden)").strip()
     require(
         re.fullmatch(r"github_pat_[A-Za-z0-9_]+", token),
         "Use a fine-grained personal access token from GitHub.",
@@ -54,20 +54,18 @@ def feedback(existing, config, token=""):
             "The agent can push a follow-up commit to the same branch and report back in Linear. Pushes can trigger CI."
         )
     signing = ""
-    if wizard.confirm("Enable a signed GitHub webhook for these events?"):
+    if ui.confirm("Enable a signed GitHub webhook for these events?"):
         ui.note(
             "Use the same random secret in GitHub and here. It must be at least 20 characters and separate from your Linear credentials."
         )
         if (
             existing
             and existing.signing
-            and wizard.confirm("Reuse the saved webhook secret?")
+            and ui.confirm("Reuse the saved webhook secret?")
         ):
             signing = existing.signing
         else:
-            signing = wizard.hidden(
-                ui.prompt("GitHub webhook secret (hidden) > ")
-            ).strip()
+            signing = ui.hidden("GitHub webhook secret (hidden)").strip()
         require(
             signing.isprintable() and len(signing) >= 20,
             "Use a distinct GitHub webhook secret of at least 20 characters.",
@@ -170,7 +168,7 @@ def register_app(target, config):
         if hook:
             ui.value("GitHub will send signed events here", hook)
         require(
-            wizard.confirm("Register this App in your browser and save its key here?"),
+            ui.confirm("Register this App in your browser and save its key here?"),
             "Registration cancelled.",
         )
         code = asyncio.run(manifest.register(organization, hook, registration_link))
@@ -189,7 +187,7 @@ def register_app(target, config):
         if app := manifest.installation(target, reg):
             return app, reg.signing
         require(
-            wizard.confirm("No installation found. Check again?"),
+            ui.confirm("No installation found. Check again?"),
             "Registration saved. Resume with ./ansi-coworker setup --github.",
         )
 
@@ -204,7 +202,7 @@ def connect_app(target, existing, config, *, register=False):
     elif (
         existing
         and existing.app
-        and wizard.confirm("Reuse the saved App, installation and private key path?")
+        and ui.confirm("Reuse the saved App, installation and private key path?")
     ):
         ui.heading("Check the webhook on your existing app")
         ui.note(
@@ -338,7 +336,7 @@ def setup(target):
             return
         if choice == "2":
             change = operations.plan(current, operations.GitHub(None))
-            if wizard.confirm(
+            if ui.confirm(
                 "Remove saved GitHub credentials and restart active services?"
             ):
                 operations.apply(change, approved=True)
@@ -412,7 +410,7 @@ def setup(target):
         ui.note(
             "This keeps the tunnel running. Finish any pending turns before applying."
         )
-    if not wizard.confirm("Apply GitHub settings?"):
+    if not ui.confirm("Apply GitHub settings?"):
         ui.note("Cancelled. Existing settings are unchanged.")
         if choice == "1":
             ui.note(

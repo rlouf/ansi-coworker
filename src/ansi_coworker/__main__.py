@@ -48,10 +48,12 @@ def setup_options(fn):
 
 
 def run_wizard(command, options):
+    from . import control
+
     modes = ("github", "prepare_only") if command == "setup" else ("only",)
     exclusive(options, "check", "config", "discard_draft", *modes)
     try:
-        wizard.run(command, Path.cwd(), **options)
+        control.run(command, Path.cwd(), **options)
     except (KeyboardInterrupt, EOFError, click.Abort):
         click.echo("\nPaused. Run the same command to resume.")
         raise SystemExit(130) from None

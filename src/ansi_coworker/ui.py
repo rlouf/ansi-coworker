@@ -1,9 +1,11 @@
 """Scrollback-friendly terminal layout for the setup commands."""
 
+import getpass
 import os
 import shutil
 import sys
 import textwrap
+import warnings
 from contextlib import contextmanager
 
 import click
@@ -112,6 +114,23 @@ def prompt(label):
     with out.capture() as result:
         out.print(Text("  " + label, ACCENT), soft_wrap=True, end="")
     return result.get()
+
+
+def hidden(label):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt(label + " > "))
+        except getpass.GetPassWarning:
+            raise ValueError(
+                "Use a private terminal with hidden input or --config."
+            ) from None
+
+
+def confirm(label):
+    return click.confirm(
+        prompt(label + " [y/N] "), show_default=False, prompt_suffix=""
+    )
 
 
 def ask(label, *, default="", choices=None):

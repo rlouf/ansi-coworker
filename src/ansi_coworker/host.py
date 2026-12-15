@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -15,6 +16,55 @@ from .bootstrap import ANSI_VERSION
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def private_file(path, *, confirm_permissions=None):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    require(
+        not stat.S_ISLNK(info.st_mode),
+        f"{path} is a symbolic link. Use a private regular file with mode 0600.",
+    )
+    require(stat.S_ISREG(info.st_mode), f"{path} must be a regular file.")
+    require(
+        info.st_uid == os.getuid(),
+        f"{path} belongs to another user. Use a file owned by your account.",
+    )
+    require(
+        info.st_nlink == 1,
+        f"{path} has multiple hard links. Use a separate private file.",
+    )
+    mode = stat.S_IMODE(info.st_mode)
+    if mode == 0o600:
+        return
+    message = f"{path} has mode {mode:04o}."
+    if confirm_permissions is None or mode & 0o600 != 0o600:
+        raise ValueError(f"{message} Use 0600 (owner read/write only).")
+
+    # Pin the original file while the user decides. Never chmod a replacement
+    # or a file that acquired another link during the prompt.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        require(
+            confirm_permissions(
+                f"{message} Restrict it to 0600 (owner read/write only)?"
+            ),
+            "Permissions unchanged. Check ~/.ansi/models.toml and repeat setup.",
+        )
+        current = os.fstat(fd)
+        require(
+            os.path.samestat(info, current)
+            and os.path.samestat(current, path.lstat())
+            and current.st_uid == os.getuid()
+            and current.st_nlink == 1
+            and current.st_ctime_ns == info.st_ctime_ns,
+            "The model profile changed. Check ~/.ansi/models.toml and repeat setup.",
+        )
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
 
 
 def until(test, seconds, message):

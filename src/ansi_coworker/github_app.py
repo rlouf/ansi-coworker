@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .install import private_file
+from .host import private_file
 
 API = "https://api.github.com"
 APP_ID = "GITHUB_APP_ID"

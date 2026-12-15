@@ -14,6 +14,7 @@ from . import (
     routing,
     settings,
     ui,
+    verification,
     wizard,
 )
 from .bridge import linear, state
@@ -124,23 +125,7 @@ def waiting(initial):
 
 
 def delivery(db, marker, question, initial=None):
-    rows = db.execute(
-        """SELECT i.thread, i.actor, i.event, i.finished, i.attempt, i.activity, o.remote, o.sent,
-                  o.id, i.request FROM work_items i LEFT JOIN outbox o
-                  ON o.request=i.request AND o.kind='response'
-           WHERE i.mode='advice' AND NOT i.stopped AND instr(i.body,?) AND instr(i.body,?)
-             AND EXISTS (SELECT 1 FROM delivery_requests d WHERE d.request=i.request)
-             AND ((? IS NULL AND i.activity IS NULL) OR
-                  (i.thread=? AND i.actor=? AND i.activity IS NOT NULL))
-           ORDER BY i.sequence LIMIT 1""",
-        (
-            marker,
-            question,
-            initial and initial[0],
-            initial and initial[0],
-            initial and initial[1],
-        ),
-    ).fetchone()
+    rows = verification.delivery(db, marker, question, initial)
     if not rows:
         return waiting(initial), None
     if not rows["event"]:
@@ -185,9 +170,7 @@ def conversation(target, timeout=120):
     ui.note(
         "Keep this terminal open beside Linear. You’ll send two messages, with two minutes per step including the response."
     )
-    if not wizard.confirm(
-        "Check a live reply in a test issue now? This uses your model."
-    ):
+    if not ui.confirm("Check a live reply in a test issue now? This uses your model."):
         ui.note("Skipped. Run ./ansi-coworker setup whenever you want to test.")
         return
     initial = None
@@ -248,7 +231,7 @@ def setup(target):
                 "The receiver and ansi run in the background. Startup may use model credits."
             )
             require(
-                wizard.confirm("Start and connect the agent now?"),
+                ui.confirm("Start and connect the agent now?"),
                 "Files prepared. Repeat ./ansi-coworker setup to connect.",
             )
         connect(services, config)
@@ -262,7 +245,7 @@ def setup(target):
         ui.note(
             "Connect a GitHub App to work across repositories, or enable read-only access."
         )
-        if wizard.confirm("Connect GitHub now?"):
+        if ui.confirm("Connect GitHub now?"):
             github_setup.setup(target)
     ui.section("Your coworker is running")
     ui.note(

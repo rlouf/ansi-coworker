@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from click.testing import CliRunner
 
-from ansi_coworker import ui, wizard
+from ansi_coworker import control, ui, wizard
 from ansi_coworker.__main__ import cli
 
 
@@ -19,7 +19,7 @@ class Commands(unittest.TestCase):
         return result.output
 
     def test_setup_help_needs_no_host_or_credentials(self):
-        with patch.object(wizard, "run") as run:
+        with patch.object(control, "run") as run:
             self.assertIn("ansi-coworker setup", self.invoke("-h"))
             help_text = self.invoke("setup", "--help")
             self.assertIn("Ctrl-C", help_text)
@@ -47,7 +47,7 @@ class Commands(unittest.TestCase):
         self.assertIn("--config", self.invoke("setup", "--apply", status=2))
 
     def test_forward_typed_arguments_and_defaults(self):
-        with patch.object(wizard, "run") as run:
+        with patch.object(control, "run") as run:
             self.invoke("configure", "--config", "settings.toml", "--apply")
             command, root = run.call_args.args
             args = run.call_args.kwargs
@@ -70,10 +70,10 @@ class Commands(unittest.TestCase):
     def test_visible_prompts_retry_invalid_answers_and_default_to_no(self):
         def interview(*_, **kwargs):
             self.assertEqual(ui.ask("Number", default="1", choices=["1", "2"]), "1")
-            self.assertTrue(wizard.confirm("Continue?"))
-            self.assertFalse(wizard.confirm("Apply?"))
+            self.assertTrue(ui.confirm("Continue?"))
+            self.assertFalse(ui.confirm("Apply?"))
 
-        with patch.object(wizard, "run", side_effect=interview):
+        with patch.object(control, "run", side_effect=interview):
             output = self.invoke("setup", answers="9\n\nmaybe\ny\n\n")
         self.assertEqual(output.count("Number [1] > "), 2)
         self.assertEqual(output.count("Continue? [y/N] "), 2)
@@ -81,7 +81,7 @@ class Commands(unittest.TestCase):
 
     def test_eof_pauses_setup(self):
         with patch.object(
-            wizard, "run", side_effect=lambda *_, **kwargs: ui.ask("Name")
+            control, "run", side_effect=lambda *_, **kwargs: ui.ask("Name")
         ):
             self.assertIn("Paused", self.invoke("setup", answers="", status=130))
 

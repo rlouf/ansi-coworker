@@ -10,8 +10,7 @@ from . import github_host, host, settings
 from .bridge.github_policy import INSTALLATION, REPOSITORY
 from .bridge.linear import Config
 from .github_app import APP_ID, INSTALL_ID, KEY, OWNER, App, GitHubError, api
-from .host import require
-from .install import private_file
+from .host import private_file, require
 
 REPO = "ANSI_LINEAR_GITHUB_REPO"
 TOKEN = "GITHUB_PERSONAL_ACCESS_TOKEN"

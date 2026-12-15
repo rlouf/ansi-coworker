@@ -25,8 +25,8 @@ from . import (
 )
 from .bridge.linear import Config
 from .github_app import api
-from .host import require
-from .install import Check, HostCheck, Installation, Probe, private_file
+from .host import private_file, require
+from .install import Check, HostCheck, Installation, Probe
 from .provision import Model, ModelFiles, Tool
 from .verification import verify
 
