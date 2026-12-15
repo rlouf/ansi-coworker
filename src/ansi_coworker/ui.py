@@ -208,8 +208,8 @@ def countdown():
 
 def report(checks):
     passed = True
-    for name, success, detail in checks:
-        text = f"{name} — {detail}" if detail else name
-        (ok if success else warn)(text)
-        passed &= success
+    for check in checks:
+        text = f"{check.name} — {check.detail}" if check.detail else check.name
+        (ok if check.ok else warn)(text)
+        passed &= check.ok
     return passed

@@ -4,23 +4,28 @@ import asyncio
 import getpass
 import hashlib
 import json
-import os
-import re
-import shlex
-import sqlite3
 import sys
-import tempfile
-import tomllib
 import warnings
-from contextlib import contextmanager
-from pathlib import Path
-from uuid import UUID
 
 import click
 
-from . import bootstrap, host, ui
+from . import bootstrap, ui
 from .host import require
-from .install import Installation, private_file
+from .install import Installation
+from .settings import (
+    CALLBACK,
+    SECRETS,
+    existing,
+    key,
+    locked,
+    read_config,
+    render,
+    save,
+    unattended,
+    validate,
+)
+
+__all__ = ["existing", "render"]
 
 FIELDS = {
     "endpoint": "Public HTTPS origin",
@@ -47,12 +52,6 @@ HINTS = {
         "ansi uses it to verify events from Linear. Your input stays hidden."
     ),
 }
-SECRETS = ("client_secret", "webhook_secret")
-CALLBACK = "/oauth/callback"
-
-
-def key(field):
-    return "LINEAR_REDIRECT_URI" if field == "endpoint" else "LINEAR_" + field.upper()
 
 
 def describe(field, value):
@@ -61,143 +60,6 @@ def describe(field, value):
     if field == "endpoint":
         return value.removesuffix(CALLBACK)
     return ", ".join("…" + item[-6:] for item in value.split(","))
-
-
-def validate(field, value):
-    if field == "actor_ids" and isinstance(value, list):
-        require(
-            all(isinstance(v, str) for v in value),
-            "Use a list of human UUIDs for actor_ids.",
-        )
-        value = ",".join(value)
-    require(
-        isinstance(value, str) and value.strip() and value.isprintable(),
-        f"Supply a non-empty, single-line value for {field}.",
-    )
-    value = value.strip()
-    if field == "endpoint":
-        # A plain origin keeps credentials, paths and query strings out of previews.
-        value = value.removesuffix("/").lower()
-        label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-        require(
-            len(value) <= 261
-            and re.fullmatch(rf"https://(?:{label}\.)+{label}", value),
-            "Use a public HTTPS origin such as https://ansi.example.org without a path.",
-        )
-        return value + CALLBACK
-    if field == "client_id":
-        require(
-            value != "REPLACE_WITH_CLIENT_ID"
-            and re.fullmatch(r"[A-Za-z0-9._-]+", value),
-            "Copy the OAuth client ID from Linear.",
-        )
-    if field in ("team_id", "actor_ids"):
-        items = (
-            [v.strip().lower() for v in value.split(",")]
-            if field == "actor_ids"
-            else [value.lower()]
-        )
-        try:
-            if any(str(UUID(v)) != v for v in items):
-                raise ValueError
-        except ValueError:
-            source = "the team" if field == "team_id" else "each user’s profile"
-            raise ValueError(
-                f"Expected a UUID. Use Copy ID on {source} in Linear."
-            ) from None
-        return ",".join(dict.fromkeys(items))
-    return value
-
-
-def read_config(path):
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise ValueError(
-            "Cannot read setup TOML. Check the path and syntax in config/setup.toml.example."
-        ) from None
-    rotate = data.pop("rotate_secrets", False)
-    require(isinstance(rotate, bool), "Use true or false for rotate_secrets.")
-    require(
-        data.keys() <= FIELDS.keys() - set(SECRETS),
-        "Unknown setup setting. Follow config/setup.toml.example and keep secrets in the environment.",
-    )
-    require(data or rotate, "Supply at least one setup setting.")
-    return {key(f): validate(f, v) for f, v in data.items()}, rotate
-
-
-def existing(text):
-    """Read literal values without executing a shell or sourcing user code."""
-    values = {}
-    for line in text.splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        name, sep, raw = line.partition("=")
-        message = "Use one literal KEY=value per line in receiver.env. Preserve a private backup before editing."
-        require(
-            sep and re.fullmatch(r"[A-Z][A-Z0-9_]*", name) and name not in values,
-            message,
-        )
-        try:
-            words = shlex.split(raw)
-        except ValueError:
-            raise ValueError(message) from None
-        require(len(words) <= 1, message)
-        value = words[0] if words else ""
-        require(
-            raw == shlex.quote(value)
-            or raw == ""
-            or (raw in (f"'{value}'", f'"{value}"') and not re.search(r"[$`\\]", raw)),
-            message,
-        )
-        values[name] = value
-    return values
-
-
-def render(original, updates):
-    remaining = dict(updates)
-    lines = []
-    for line in original.splitlines():
-        name = line.partition("=")[0]
-        if name in remaining:
-            line = f"{name}={shlex.quote(remaining.pop(name))}"
-        lines.append(line)
-    lines.extend(f"{k}={shlex.quote(v)}" for k, v in remaining.items())
-    return "\n".join(lines) + "\n"
-
-
-def save(path, text):
-    """Never truncate a live env file or leave a partially written checkpoint."""
-    private_file(path)
-    fd, tmp = tempfile.mkstemp(dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            file.write(text)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(tmp, path)
-    finally:
-        Path(tmp).unlink(missing_ok=True)
-
-
-@contextmanager
-def locked(installation):
-    import fcntl
-
-    fd = None
-    previous = os.umask(0o077)
-    try:
-        installation.state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(installation.state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("Another setup is running. Finish it first.") from None
-        yield
-    finally:
-        os.umask(previous)
-        if fd is not None:
-            os.close(fd)
 
 
 def hidden(prompt):
@@ -367,54 +229,35 @@ def interview(installation, args, current, original, select_endpoint=None):
     return changes
 
 
-def unattended(current, config):
-    updates, rotate = config
-    for field in FIELDS.keys() - set(SECRETS):
-        require(
-            updates.get(key(field)) or current.get(key(field)),
-            f"Set {field} in the setup TOML file.",
-        )
-    for field in SECRETS:
-        name = key(field)
-        if rotate or not current.get(name):
-            require(
-                os.getenv(name), f"Supply {name} via the receiver's secret manager."
-            )
-            updates[name] = validate(field, os.environ[name])
-    return updates
-
-
-def review(installation, current, changes, *, guided=False, grant=None):
+def review(change, *, guided=False):
     ui.section("Review this installation", 3 if guided else None)
     ui.heading("On this computer")
-    for title, target, _ in installation.resources():
-        ui.resource(title, exists=target.exists())
+    target = change.before.target
+    for title, exists in change.before.resources:
+        ui.resource(title, exists=exists)
+    changes = dict(change.changes)
+    grant = change.action.grant
     if changes:
         ui.heading("Linear settings")
-        ui.rows(
-            [
-                (
-                    (
-                        {"team_id": "Team", "actor_ids": "Allowed people"}.get(f, label)
-                        if grant
-                        else label
-                    )
-                    + (" (change)" if current.get(key(f)) else ""),
-                    ", ".join(grant.names[item] for item in changes[key(f)].split(","))
-                    if grant and f in ("actor_ids", "team_id")
-                    else describe(f, changes[key(f)]),
+        rows = []
+        existing_values = change.before.values
+        for field, label in FIELDS.items():
+            name = key(field)
+            if name not in changes:
+                continue
+            if grant and field in ("actor_ids", "team_id"):
+                label = "Team" if field == "team_id" else "Allowed people"
+                value = ", ".join(
+                    grant.names[item] for item in changes[name].split(",")
                 )
-                for f, label in FIELDS.items()
-                if key(f) in changes
-            ]
-        )
+            else:
+                value = describe(field, changes[name])
+            rows.append(
+                (label + (" (change)" if existing_values.get(name) else ""), value)
+            )
+        ui.rows(rows)
     ui.heading("Private files")
-    ui.rows(
-        [
-            ("Settings", str(installation.receiver)),
-            ("Sessions", str(installation.journal)),
-        ]
-    )
+    ui.rows([("Settings", str(target.receiver)), ("Sessions", str(target.journal))])
     if grant:
         ui.note(
             "Applying saves the Linear grant and restricts access to these people. No agent starts until you approve startup."
@@ -424,17 +267,15 @@ def review(installation, current, changes, *, guided=False, grant=None):
     print()
 
 
-def configure(installation, args, config, select_endpoint=None):
-    from .bridge.linear import Config
+def configure(installation, args, config, select_endpoint=None, *, snapshot=None):
+    from . import operations
 
-    installation.paths()
-    original = (
-        installation.receiver.read_text() if installation.receiver.exists() else ""
-    )
-    current = existing(original)
+    snapshot = snapshot or operations.inspect(installation, model=False)
+    require(snapshot.checks[0].ok, snapshot.checks[0].detail)
+    current = snapshot.values
     ui.section("Linear settings", 2 if select_endpoint else None)
     if args.command == "configure":
-        require(original, "Run ansi-coworker setup first.")
+        require(snapshot.original, "Run ansi-coworker setup first.")
     if config is not None:
         ui.note("Reading the unattended configuration.")
         require(
@@ -443,55 +284,32 @@ def configure(installation, args, config, select_endpoint=None):
         )
         updates = unattended(current, config)
     else:
-        updates = interview(installation, args, current, original, select_endpoint)
+        updates = interview(
+            installation, args, current, snapshot.original, select_endpoint
+        )
         if args.command == "configure" and not updates:
             return
+
     grant = None
     if select_endpoint and not current and key("team_id") not in updates:
         from . import directory
 
         grant = asyncio.run(directory.discover(installation, updates))
-        updates[key("team_id")] = grant.team
-        updates[key("actor_ids")] = ",".join(
-            uid for uid in grant.names if uid != grant.team
-        )
-    changes = {k: v for k, v in updates.items() if current.get(k) != v}
-    if args.command == "setup":
-        require(
-            not any(
-                current.get(name)
-                for name in changes
-                if not (select_endpoint and name == key("endpoint"))
-            ),
-            "Settings already exist. Use ansi-coworker configure to change them.",
-        )
-    values = current | changes
+    mode = "reconnect" if select_endpoint else args.command
     try:
-        checked = Config.load(values)
-        require(
-            checked.secret != checked.signing,
-            "Use distinct client and webhook secrets.",
-        )
-        host.binding(installation.state, checked, values)
+        change = operations.plan(snapshot, operations.Linear(mode, updates, grant))
     except ValueError as exc:
         if config is None and installation.draft.exists():
             if args.command == "configure":
-                # The single proposed edit was invalid. Let the next run ask again.
                 installation.draft.unlink()
             else:
                 raise ValueError(
                     f"{exc}. Use --discard-draft to re-enter settings."
                 ) from None
         raise
-    except sqlite3.Error:
-        raise ValueError(
-            "Check the existing receiver database before changing settings."
-        ) from None
-    review(installation, current, changes, guided=bool(select_endpoint), grant=grant)
-    pending = any(not target.exists() for _, target, _ in installation.resources())
-    if not pending and not changes:
-        if config is None:
-            installation.draft.unlink(missing_ok=True)
+
+    review(change, guided=bool(select_endpoint))
+    if change.unchanged:
         ui.ok("Already configured. Nothing changed.")
     elif config is not None and not args.apply:
         ui.note("Preview only. Repeat with --apply to install.")
@@ -505,43 +323,28 @@ def configure(installation, args, config, select_endpoint=None):
             installation.draft.unlink(missing_ok=True)
             ui.note("Cancelled. Active settings are unchanged.")
             return
-        installation.prepare()
-        if changes:
-            require(
-                (
-                    installation.receiver.read_text()
-                    if installation.receiver.exists()
-                    else ""
-                )
-                == original,
-                "receiver.env changed. Review it before retrying.",
-            )
-
-            def write_settings():
-                save(installation.receiver, render(original, changes))
-
-            if grant:
-                grant.activate(installation, checked, write_settings)
-            else:
-                write_settings()
-        installation.draft.unlink(missing_ok=True)
+        operations.apply(change, approved=True)
         if not select_endpoint:
             ui.ok("Host prepared. Restart any running receiver to load changes.")
+    if config is None:
+        installation.draft.unlink(missing_ok=True)
     if select_endpoint:
-        return checked
+        return change.config
     ui.section("Connect Linear")
-    endpoints(checked.redirect)
+    endpoints(change.config.redirect)
     ui.note("Follow docs/setup.md to authorize the app and start the two processes.")
 
 
 def run(args, checkout):
+    from . import operations
+
     require(
         not args.apply or args.config is not None,
         "Use --apply together with --config FILE.",
     )
     config = read_config(args.config) if args.config is not None else None
     bootstrap.tools()  # Reject unsupported hosts before prompting for credentials.
-    installation = Installation(checkout)
+    installation = Installation(checkout, progress=ui.busy)
     if args.discard_draft:
         installation.paths()
         with locked(installation):
@@ -578,18 +381,15 @@ def run(args, checkout):
             )
         )
     ):
-        from . import control, managed
+        from . import control
 
         installation.paths(confirm_profile=confirm if guided else None)
-        connected = False
-        if (installation.state / "bridge.sqlite").exists():
-            with managed.database(installation) as db:
-                connected = managed.authorized(db)
-        if guided or connected:
-            ui.banner("Setup" if guided else "Settings")
-            with locked(installation):
-                control.dashboard(installation)
-            return
+        with locked(installation):
+            snapshot = operations.inspect(installation)
+            if guided or snapshot.authorized:
+                ui.banner("Setup" if guided else "Settings")
+                control.dashboard(snapshot)
+                return
     if guided:
         ui.banner(
             "Setup",
@@ -608,13 +408,15 @@ def run(args, checkout):
         ui.note("Setup saves unfinished Linear answers privately on this computer.")
         installation.paths(confirm_profile=confirm)
         prepare_tools(installation)
-    checks = tuple(installation.checks(model=not guided))
-    if args.check and installation.receiver.exists() and all(ok for _, ok, _ in checks):
+    snapshot = operations.inspect(installation, model=not guided)
+    if args.check and snapshot.config:
         from . import control
 
-        control.display(installation, control.inspect(installation, checks=checks))
+        control.display(snapshot)
+        if not all(c.ok for c in snapshot.checks):
+            raise SystemExit(1)
         return
-    if not ui.report(checks):
+    if not ui.report(snapshot.checks):
         ui.note("See docs/setup.md for fixes. Run make demo for the offline example.")
         if (
             config is None
@@ -630,7 +432,7 @@ def run(args, checkout):
     if args.check:
         return
     if config is not None and not args.apply:
-        configure(installation, args, config)
+        configure(installation, args, config, snapshot=snapshot)
         return
     require(
         config is not None or sys.stdin.isatty(),
@@ -642,4 +444,4 @@ def run(args, checkout):
 
             setup(installation, args)
         else:
-            configure(installation, args, config)
+            configure(installation, args, config, snapshot=snapshot)

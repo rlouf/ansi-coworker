@@ -21,11 +21,14 @@ from ansi_coworker import (
     control,
     directory,
     funnel,
+    github_connection,
     github_setup,
     managed,
     manifest,
+    operations,
     routing,
     ui,
+    verification,
     wizard,
 )
 from ansi_coworker.bridge import linear
@@ -260,12 +263,12 @@ class Connections(unittest.TestCase):
             patch.object(managed.Services, "runtime") as runtime,
             patch.object(wizard, "confirm", side_effect=[False, True]),
         ):
-            current = control.inspect(target)
-            self.assertIn("reload", current.plan())
-            self.assertNotIn("test", current.plan())
-            control.apply(target, current, "reload")
+            current = operations.inspect(target)
+            self.assertIn("reload", current.options())
+            self.assertNotIn("test", current.options())
+            control.perform(current, "reload")
             stop.assert_not_called()
-            control.apply(target, current, "reload")
+            control.perform(current, "reload")
             self.assertEqual(
                 [call.args[0] for call in stop.call_args_list], ["receiver", "runtime"]
             )
@@ -288,8 +291,8 @@ class Connections(unittest.TestCase):
         write.assert_not_called()
 
     def test_editor_requires_consent_and_updates_the_allowed_list(self):
-        config = self.first(True)
-        services = managed.Services(self.target)
+        self.first(True)
+        current = operations.inspect(self.target)
         before = self.target.receiver.read_bytes()
         with (
             patch.object(
@@ -299,9 +302,9 @@ class Connections(unittest.TestCase):
                 "click.termui.visible_prompt_func", side_effect=["2", "n", "1,2", "y"]
             ),
         ):
-            directory.permissions(services, config)
+            directory.permissions(current)
             self.assertEqual(before, self.target.receiver.read_bytes())
-            directory.permissions(services, config)
+            directory.permissions(current)
         self.assertEqual(managed.settings(self.target)[1].actors, {OWNER, OTHER})
 
     def test_signed_receipt_does_not_follow_another_route_or_secret(self):
@@ -370,14 +373,14 @@ class Connections(unittest.TestCase):
                 "verify",
                 return_value=({"login": "someone", "type": "User", "id": 19}, 3),
             ),
-            patch.object(github_setup.github_host, "prepare"),
-            patch.object(github_setup.Connection, "runtime", return_value={}),
-            patch.object(github_setup.host, "command", return_value={}),
+            patch.object(github_connection.github_host, "prepare"),
+            patch.object(github_connection.Connection, "runtime", return_value={}),
+            patch.object(github_connection.host, "command", return_value={}),
             patch("click.termui.visible_prompt_func", side_effect=["", "", "y"]),
         ):
             github_setup.setup(target)
         self.assertFalse(marker.exists())
-        saved = github_setup.load(target)
+        saved = github_connection.load(target)
         self.assertEqual(saved.repo, "someone/*")
         self.assertEqual(saved.signing, SIGN)
         self.assertEqual(saved.app, app)
@@ -385,37 +388,36 @@ class Connections(unittest.TestCase):
 
     def test_feedback_repair_checks_consent_and_never_posts_a_signing_secret(self):
         target = self.prepared()
-        config = managed.settings(target)[1]
         app = App("35", "237", "unused")
-        gh = github_setup.Connection("example/*", "", SIGN, app, "14")
-        current = SimpleNamespace(
-            config=config, github=gh, receiver=True, expired=False
-        )
+        gh = github_connection.Connection("example/*", "", SIGN, app, "14")
+        wizard.save(target.github, wizard.render("", gh.values()))
         with (
-            patch.object(App, "jwt", return_value="jwt"),
-            patch.object(control, "api", return_value={"url": "old"}) as api,
-            patch.object(wizard, "confirm", return_value=False),
-            self.assertRaises(ValueError),
-        ):
-            control.verify_feedback(target, current, repair=True)
-        self.assertEqual(api.call_count, 1)
-        with (
+            patch.object(managed.Services, "running", return_value=True),
+            patch.object(managed.Services, "settings_current", return_value=True),
             patch.object(App, "jwt", return_value="jwt"),
             patch.object(
-                control,
+                verification,
                 "api",
                 side_effect=[
+                    {"url": "old"},
                     {"url": "old"},
                     {"url": HOOK},
                     {"events": manifest.EVENTS},
                 ],
-            ) as api,
-            patch.object(wizard, "confirm", return_value=True),
+            ) as reads,
+            patch.object(operations, "api", return_value={"url": HOOK}) as writes,
+            patch.object(wizard, "confirm", side_effect=[False, True]),
             patch.object(routing, "github_ping", return_value=True),
         ):
-            control.verify_feedback(target, current, repair=True)
-            self.assertEqual(api.call_args_list[1].args[2], {"url": HOOK})
-            self.assertEqual(api.call_args_list[1].kwargs["method"], "PATCH")
+            current = operations.inspect(target)
+            control.feedback(current)
+            writes.assert_not_called()
+            self.assertEqual(reads.call_count, 1)
+            control.feedback(current)
+            writes.assert_called_once_with(
+                "jwt", "/app/hook/config", {"url": HOOK}, method="PATCH"
+            )
+            self.assertEqual(reads.call_count, 4)
 
     def test_funnel_recommendation_is_read_only(self):
         with (
@@ -431,15 +433,25 @@ class Connections(unittest.TestCase):
 
     def test_failed_grant_check_does_not_skip_github(self):
         t = self.prepared()
-        inspection = control.inspect(t)
+        inspection = operations.inspect(t)
         from dataclasses import replace
 
-        gh = github_setup.Connection("owner/repo", "token")
+        gh = github_connection.Connection("owner/repo", "token")
         with (
             patch.object(directory, "installed", side_effect=ValueError("reconnect")),
             patch.object(
-                github_setup, "verify_account", return_value=("u", "repo")
+                github_connection, "verify_account", return_value=("u", "repo")
             ) as verify,
         ):
-            self.assertFalse(control.verify(t, replace(inspection, github=gh)))
+            results = operations.verify(replace(inspection, github=gh))
+            self.assertIn(
+                "reconnect", [result.detail for result in results if not result.ok]
+            )
+            self.assertTrue(
+                next(
+                    result.ok
+                    for result in results
+                    if result.name == operations.Probe.GITHUB
+                )
+            )
             verify.assert_awaited_once()

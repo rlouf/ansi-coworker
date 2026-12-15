@@ -196,3 +196,13 @@ def verify_model(installation):
             if not wizard.confirm("Replace the model key and retry the request?"):
                 raise
             model(installation, replace=True)
+
+
+def prepare_rust():
+    if not shutil.which("cargo") and sys.platform == "darwin" and shutil.which("brew"):
+        if wizard.confirm("Install Rust with Homebrew for this build?"):
+            require(
+                subprocess.run(["brew", "install", "rust"], check=False).returncode
+                == 0,
+                "Install Rust 1.91 or later, then retry setup --github.",
+            )

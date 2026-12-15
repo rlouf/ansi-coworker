@@ -3,12 +3,11 @@
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
 
-from . import bootstrap, host, ui, wizard
+from . import bootstrap, host
 from .github_app import OWNER
 from .host import require
 from .install import LISTENER
@@ -48,20 +47,13 @@ def manifests(target, coding):
     return {**common, PLUGIN: plugins / PLUGIN}
 
 
-def build(root):
+def build(root, *, progress=lambda _: None):
     """Build only the two host binaries. Keep using the release's Linux guest."""
-    if not shutil.which("cargo") and sys.platform == "darwin" and shutil.which("brew"):
-        if wizard.confirm("Install Rust with Homebrew for this build?"):
-            require(
-                subprocess.run(["brew", "install", "rust"], check=False).returncode
-                == 0,
-                "Install Rust 1.91 or later, then retry setup --github.",
-            )
     require(
         shutil.which("cargo") and shutil.which("git"),
         "Install Git and Rust 1.91 or later, then retry ./ansi-coworker setup --github.",
     )
-    ui.busy(
+    progress(
         "Building ansi with MCP call hooks. The first build can take several minutes…"
     )
     env = {
@@ -132,7 +124,7 @@ def build(root):
                         break
                     except subprocess.TimeoutExpired:
                         elapsed = int(time.monotonic() - started)
-                        ui.busy(
+                        progress(
                             f"Building the GitHub runtime… {elapsed // 60}:{elapsed % 60:02} elapsed"
                         )
             except BaseException:
@@ -151,19 +143,11 @@ def prepare(target, *, coding=False):
     dest = home(target, coding)
     if dest.exists():
         return
-    ui.note(
-        "GitHub needs a private build of ansi with MCP call hooks and GitHub MCP Server 2.3.0."
-    )
-    ui.note("This uses Git and Rust 1.91+. Your usual ansi install stays in place.")
-    require(
-        wizard.confirm("Download and build these tools for Coworker?"),
-        "Skipped GitHub. Linear is unchanged.",
-    )
     with tempfile.TemporaryDirectory(dir=target.data) as tmp:
         root = Path(tmp) / "host"
         root.mkdir()
         bootstrap.unpack(SERVER, root / "bin")
-        build(root)
+        build(root, progress=target.progress)
         env = {
             "HOME": str(root),
             "PATH": str(root / "bin") + os.pathsep + os.environ["PATH"],
@@ -201,7 +185,7 @@ def prepare(target, *, coding=False):
         if coding:
             coding_workspace(target, root)
         root.rename(dest)
-    ui.ok("Installed GitHub MCP Server and verified both policy hooks")
+    target.progress("Installed GitHub MCP Server and verified both policy hooks")
 
 
 def runtime(target, env, connection):

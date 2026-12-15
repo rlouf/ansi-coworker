@@ -100,7 +100,8 @@ def unpack(tool, destination):
         source, digest, members = tools()[tool]
     if destination.exists() or destination.is_symlink():
         raise ValueError(f"Choose a fresh directory for {tool}.")
-    print(f"  Downloading {tool} from GitHub and checking SHA-256…", flush=True)
+    if __name__ == "__main__":
+        print(f"  Downloading {tool} from GitHub and checking SHA-256…", flush=True)
     try:
         with urllib.request.urlopen(
             "https://github.com/" + source, timeout=60

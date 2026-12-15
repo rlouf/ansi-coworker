@@ -94,9 +94,15 @@ def manage(command, *, workspace=False):
     from . import managed
     from .install import Installation
 
-    target = Installation(Path.cwd())
+    target = Installation(Path.cwd(), progress=ui.busy)
     if workspace:
         raise SystemExit(target.show_workspace_doctor())
+    if command == "doctor":
+        from . import control, operations
+
+        if not control.check(operations.inspect(target), probe_model=True):
+            raise SystemExit(1)
+        return
     managed.run(command, target)
 
 

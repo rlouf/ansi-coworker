@@ -15,7 +15,7 @@ from http.client import HTTPConnection, HTTPException
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
-from . import bootstrap, funnel, ui, wizard
+from . import bootstrap, funnel, settings
 from .host import require, until
 
 RENEW = (
@@ -23,7 +23,7 @@ RENEW = (
     "./ansi-coworker setup and update both URLs in Linear."
 )
 WEBHOOK = "/webhooks/linear"
-CALLBACK = wizard.CALLBACK
+CALLBACK = settings.CALLBACK
 DOMAIN = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
 
@@ -54,7 +54,7 @@ def tunnel(services):
     tool = bootstrap.install("cloudflared")
     config = target.state / "quick.yml"
     service = json.dumps("unix:" + str(target.state / "public.sock"))
-    wizard.save(
+    settings.save(
         config,
         f"""ingress:
   - path: ^/(oauth/callback|webhooks/linear|webhooks/github)$
@@ -110,7 +110,7 @@ def tunnel(services):
         "No temporary URL yet. Check Cloudflare connectivity or use a stable hostname.",
     )
     record = services.record("tunnel")
-    wizard.save(
+    settings.save(
         record, json.dumps({**json.loads(record.read_text()), "redirect": redirect})
     )
     return redirect
@@ -208,9 +208,9 @@ async def temporary_site(app, path):
 
 
 async def probe(target, redirect, active):
-    from . import github_setup
+    from . import github_connection
 
-    connection = github_setup.load(target) if active else None
+    connection = github_connection.load(target) if active else None
     origin = redirect.removesuffix(CALLBACK)
     token = None if active else secrets.token_hex(16)
     body = json.dumps({"probe": secrets.token_hex(16)}).encode()
@@ -285,14 +285,20 @@ def last_check(target, redirect, signing):
     return "Route needs verification"
 
 
+def record_check(target, redirect, signing):
+    settings.save(
+        target.state / "github-route.checked",
+        hmac.digest(signing.encode(), redirect.encode(), "sha256").hex(),
+    )
+
+
 def check_github(redirect, signing, *, target):
+    from . import ui
+
     receipt = target.state / "github-route.checked"
     try:
         if asyncio.run(github_ping(redirect, signing)):
-            wizard.save(
-                receipt,
-                hmac.digest(signing.encode(), redirect.encode(), "sha256").hex(),
-            )
+            record_check(target, redirect, signing)
             ui.ok("Signed GitHub webhook reached the receiver")
             return True
     except (ClientError, TimeoutError):
@@ -312,16 +318,18 @@ def check_github(redirect, signing, *, target):
 
 def verify(target, redirect, *, active=False):
     require(
-        wizard.validate("endpoint", redirect.removesuffix(CALLBACK)) == redirect,
+        settings.validate("endpoint", redirect.removesuffix(CALLBACK)) == redirect,
         "Check the HTTPS hostname in ./ansi-coworker configure.",
     )
     funnel.check(target, redirect)
-    ui.busy("Checking HTTPS, webhook signatures and private routes…")
+    target.progress("Checking HTTPS, webhook signatures and private routes…")
     asyncio.run(probe(target, redirect, active))
-    ui.ok("Both Linear routes verified")
+    target.progress("Both Linear routes verified")
 
 
 def choose(services, previous):
+    from . import ui, wizard
+
     active = services.running("receiver")
     redirect = previous
     if previous and expired(services, previous):
@@ -395,7 +403,7 @@ def choose(services, previous):
             ui.note(wizard.HINTS["endpoint"])
             while True:
                 try:
-                    redirect = wizard.validate(
+                    redirect = settings.validate(
                         "endpoint", wizard.read_answer("endpoint")
                     )
                     require(not temporary(redirect), "Choose a permanent hostname.")
@@ -409,7 +417,7 @@ def choose(services, previous):
             proxy = services.target.state / "Caddyfile"
             template = (services.target.checkout / "deploy/Caddyfile").read_text()
             hostname = redirect.removesuffix(CALLBACK).removeprefix("https://")
-            wizard.save(proxy, template.replace("ansi.example.org", hostname))
+            settings.save(proxy, template.replace("ansi.example.org", hostname))
             ui.value("Caddy template for your proxy", proxy)
             ui.note(
                 "Route only GET /oauth/callback and POST /webhooks/linear to 127.0.0.1:8787."

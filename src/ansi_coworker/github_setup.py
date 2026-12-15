@@ -2,146 +2,13 @@
 
 import asyncio
 import re
-from dataclasses import dataclass
 from pathlib import Path
 
-from aiohttp import ClientError, ClientSession, ClientTimeout
-
-from . import github_host, host, manifest, routing, ui, wizard
+from . import github_connection, manifest, routing, ui, wizard
 from .bridge.github_policy import INSTALLATION, REPOSITORY
-from .github_app import APP_ID, INSTALL_ID, KEY, OWNER, App, GitHubError, api
+from .github_app import App, GitHubError, api
+from .github_connection import Connection, check_receiver
 from .host import require
-from .install import private_file
-
-REPO = "ANSI_LINEAR_GITHUB_REPO"
-TOKEN = "GITHUB_PERSONAL_ACCESS_TOKEN"
-SIGNING = "GITHUB_WEBHOOK_SECRET"
-API = "https://api.github.com"
-
-
-@dataclass(frozen=True, repr=False)
-class Connection:
-    repo: str
-    token: str
-    signing: str = ""
-    app: App | None = None
-    reviewer: str = ""
-
-    def values(self):
-        if self.app:
-            return {
-                REPO: self.repo,
-                SIGNING: self.signing,
-                OWNER: self.reviewer,
-                **self.app.values(),
-            }
-        return {REPO: self.repo, TOKEN: self.token, SIGNING: self.signing}
-
-    def receiver(self):
-        if self.app:
-            return {
-                REPO: self.repo,
-                SIGNING: self.signing,
-                OWNER: self.reviewer,
-                INSTALL_ID: self.app.installation,
-            }
-        return self.values() if self.signing else {}
-
-    def runtime(self, target):
-        if self.app:
-            try:
-                self.app.validate(target.workspace)
-                self.app.validate(
-                    github_host.home(target, coding=True)
-                    / github_host.CODING_WORKSPACE
-                    / "live"
-                )
-            except GitHubError as error:
-                raise ValueError(str(error)) from None
-        return github_host.runtime(target, target.runtime_env(), self)
-
-
-def load(target):
-    private_file(target.github)
-    if not target.github.exists():
-        return None
-    data = wizard.existing(target.github.read_text())
-    if data.keys() == {REPO, OWNER, SIGNING, APP_ID, INSTALL_ID, KEY}:
-        require(
-            INSTALLATION.fullmatch(data[REPO])
-            and (not data[SIGNING] or data[OWNER].isdigit()),
-            "Check the GitHub App configuration.",
-        )
-        return Connection(data[REPO], "", data[SIGNING], App.load(data), data[OWNER])
-    require(
-        data.keys() == {REPO, TOKEN, SIGNING}
-        and REPOSITORY.fullmatch(data[REPO])
-        and data[TOKEN],
-        "Check the private github.env file and retry setup --github.",
-    )
-    return Connection(data[REPO], data[TOKEN], data[SIGNING])
-
-
-def check_receiver(values):
-    require(
-        not any(
-            values.get(k)
-            for k in (
-                REPO,
-                TOKEN,
-                SIGNING,
-                APP_ID,
-                INSTALL_ID,
-                KEY,
-                "ANSI_LINEAR_PUBLISH_TOKEN",
-            )
-        ),
-        "GitHub is managed in receiver.env. Keep using the manual setup in docs/linear.md.",
-    )
-
-
-async def verify_account(repo, token):
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-    }
-    async with ClientSession(timeout=ClientTimeout(total=12), headers=headers) as http:
-
-        async def get(path):
-            async with http.get(API + path, allow_redirects=False) as response:
-                if response.status == 401:
-                    raise ValueError(
-                        "GitHub rejected the token. Check its expiration and owner."
-                    )
-                require(
-                    response.status == 200,
-                    "Check the repository name, organization approval and token permissions on GitHub.",
-                )
-                return await response.json()
-
-        try:
-            account = await get("/user")
-            require(
-                isinstance(account, dict)
-                and account.get("type") == "User"
-                and type(account.get("id")) is int
-                and account["id"] > 0,
-                "Use a personal token for the GitHub account that will review PRs.",
-            )
-            info = await get(f"/repos/{repo}")
-            require(
-                isinstance(info, dict)
-                and info.get("full_name", "").casefold() == repo.casefold(),
-                "GitHub returned a different repository.",
-            )
-            # A token can see repository metadata even when it cannot read code.
-            for path in ("commits?per_page=1", "issues?per_page=1", "pulls?per_page=1"):
-                await get(f"/repos/{repo}/{path}")
-            return account["login"], info["full_name"]
-        except (ClientError, TimeoutError, KeyError, AttributeError):
-            raise ValueError(
-                "Could not verify access with GitHub. Check connectivity and retry."
-            ) from None
 
 
 def interview(existing, config):
@@ -174,7 +41,7 @@ def interview(existing, config):
         token not in (config.signing, config.secret),
         "Use separate GitHub and Linear credentials.",
     )
-    login, repo = asyncio.run(verify_account(repo, token))
+    login, repo = asyncio.run(github_connection.verify_account(repo, token))
     ui.ok(f"Verified @{login} can read {repo}")
     return Connection(repo, token, feedback(existing if same else None, config, token))
 
@@ -323,20 +190,6 @@ def connect_app(target, existing, config, *, register=False):
         raise ValueError(str(error)) from None
 
 
-def apply(services, connection):
-    """Restart only the two services that use GitHub. Preserve the tunnel URL."""
-    target = services.target
-    previous = load(target)
-    roles = ["runtime"]
-    if any(c and (c.signing or c.app) for c in (previous, connection)):
-        roles.insert(0, "receiver")
-    services.replace(
-        target.github,
-        wizard.render("", connection.values()) if connection else None,
-        roles,
-    )
-
-
 def instructions(connection, redirect):
     ui.heading("Try it in Linear")
     ui.note("Start a new comment and choose @ansi from the mention menu.")
@@ -383,20 +236,16 @@ def instructions(connection, redirect):
 
 
 def setup(target):
-    from . import managed
+    from . import operations, prerequisites
 
-    services = managed.Services(target)
     ui.section("Connect GitHub")
+    current = operations.inspect(target)
     require(
-        target.receiver.exists(), "Run ./ansi-coworker setup to connect Linear first."
+        current.config and current.authorized,
+        "Connect Linear with ./ansi-coworker setup first.",
     )
-    with managed.database(target) as db:
-        require(
-            managed.authorized(db), "Connect Linear with ./ansi-coworker setup first."
-        )
-    values, config = managed.settings(target)
-    check_receiver(values)
-    existing = load(target)
+    check_receiver(current.values)
+    config, existing = current.config, current.github
     if existing:
         ui.rows(
             [
@@ -410,15 +259,16 @@ def setup(target):
             "Number, or Enter to keep these settings", choices=["", "1", "2"]
         )
         if not choice:
-            if existing.signing and services.running("receiver"):
+            if existing.signing and current.receiver:
                 routing.check_github(config.redirect, existing.signing, target=target)
             instructions(existing, config.redirect)
             return
         if choice == "2":
+            change = operations.plan(current, operations.GitHub(None))
             if wizard.confirm(
                 "Remove saved GitHub credentials and restart active services?"
             ):
-                apply(services, None)
+                operations.apply(change, approved=True)
                 ui.ok(
                     "Disconnected GitHub. Uninstall the App or revoke the token and webhook on GitHub."
                 )
@@ -457,6 +307,9 @@ def setup(target):
         connection = interview(
             existing if existing and not existing.app else None, config
         )
+    change = operations.plan(
+        current, operations.GitHub(connection, registered=choice == "1")
+    )
     ui.heading("Review GitHub access")
     permissions = "Read only"
     if connection.app:
@@ -477,12 +330,15 @@ def setup(target):
             ("Private settings", str(target.github)),
         ]
     )
-    ui.note(
-        "The first build needs Git and Rust 1.91 or later and can take several minutes."
-    )
-    ui.note(
-        "This restarts active Coworker services and keeps the tunnel running. Finish pending turns first."
-    )
+    if change.create:
+        ui.note(
+            "Applying downloads GitHub MCP Server 2.3.0 and builds a private ansi runtime with MCP call hooks. This needs Git and Rust 1.91+ and can take several minutes."
+        )
+    if change.restart:
+        ui.value("Restart after active turns finish", ", ".join(change.restart))
+        ui.note(
+            "This keeps the tunnel running. Finish any pending turns before applying."
+        )
     if not wizard.confirm("Apply GitHub settings?"):
         ui.note("Cancelled. Existing settings are unchanged.")
         if choice == "1":
@@ -490,28 +346,12 @@ def setup(target):
                 "Your new GitHub App is registered. Repeat setup --github to finish connecting it."
             )
         return
-    github_host.prepare(target, coding=bool(connection.app))
-    env = connection.runtime(target)
-    plugins = [github_host.PLUGIN]
-    if connection.app:
-        plugins.append(github_host.WORK)
-    for plugin in plugins:
-        host.command(
-            "ansi",
-            "plugins",
-            "doctor",
-            plugin,
-            "--json",
-            env=env,
-            cwd=Path(env.get("ANSI_LINEAR_WORKSPACE", target.workspace)),
-            error=f"{plugin} check failed. Review docs/runtime.md.",
-        )
-    apply(services, connection)
-    if choice == "1":
-        manifest.pending(target).unlink(missing_ok=True)
+    if change.create:
+        prerequisites.prepare_rust()
+    operations.apply(change, approved=True)
     ui.ok("GitHub settings saved")
-    if not services.running("runtime"):
+    if not current.runtime:
         ui.note("Run ./ansi-coworker setup to start the agent.")
-    if connection.signing and services.running("receiver"):
+    if connection.signing and current.receiver:
         routing.check_github(config.redirect, connection.signing, target=target)
     instructions(connection, config.redirect)
