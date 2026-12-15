@@ -74,7 +74,7 @@ prepare-live:
 	$(PYTHON) examples/packing/prepare.py
 
 test-live: check-hooks prepare-live
-	uv run --locked --extra live --extra runtime python -m unittest discover -s tests/live -v
+	uv run --locked --extra live --extra runtime --group example python -m unittest discover -s tests/live -v
 
 .PHONY: test-github
 test-github: check-hooks prepare-live

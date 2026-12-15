@@ -50,13 +50,13 @@ def inspect(db, operation=None):
     return result
 
 
-def run(args):
+def run(operation=None, *, retry=False, confirm_absent=False):
     root = state.directory()
     if not (root / "bridge.sqlite").is_file():
         raise ValueError("no delivery store in ANSI_LINEAR_STATE_DIR")
     with closing(state.connect(root)) as db:
-        if args.retry or args.confirm_absent:
-            recover(db, args.id, confirm_absent=args.confirm_absent)
+        if retry or confirm_absent:
+            recover(db, operation, confirm_absent=confirm_absent)
             state.wake(root, "writer")
             state.wake(root, "listener")
-        print(json.dumps(inspect(db, args.id), indent=2))
+        print(json.dumps(inspect(db, operation), indent=2))

@@ -4,7 +4,6 @@ import math
 import secrets
 import time
 from contextlib import closing
-from types import SimpleNamespace
 
 from . import (
     endpoints,
@@ -13,6 +12,7 @@ from . import (
     operations,
     prerequisites,
     routing,
+    settings,
     ui,
     wizard,
 )
@@ -67,9 +67,7 @@ def connect(services, config):
             )
             if choice == "team":
                 services.stop("receiver")
-                wizard.configure(
-                    target, SimpleNamespace(command="configure", only="team_id"), None
-                )
+                wizard.configure(target, command="configure", only="team_id")
                 _, config = managed.settings(target)
                 current = operations.inspect(target)
                 operations.apply(
@@ -90,7 +88,8 @@ def connect(services, config):
             if connection.signing:
                 ui.value(
                     "GitHub webhook URL",
-                    config.redirect.removesuffix(wizard.CALLBACK) + "/webhooks/github",
+                    config.redirect.removesuffix(settings.CALLBACK)
+                    + "/webhooks/github",
                 )
                 github_setup.signed_route(current)
         elif config.github and routing.socket_path(target, config.redirect):
@@ -231,14 +230,15 @@ def conversation(target, timeout=120):
     ui.note("Check that the two answers were five and ten.")
 
 
-def setup(target, args):
+def setup(target):
     services = managed.Services(target)
     if not services.running("runtime"):
         prerequisites.verify_model(target)
-        target.check_workspace(target.doctor_root())
+        if not target.listener_update():
+            target.check_workspace(target.doctor_root())
     try:
         config = wizard.configure(
-            target, args, None, lambda old: endpoints.choose(services, old)
+            target, select_endpoint=lambda old: endpoints.choose(services, old)
         )
         if not config:
             services.rollback()

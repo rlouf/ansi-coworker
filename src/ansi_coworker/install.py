@@ -257,17 +257,27 @@ class Installation:
             not (self.workspace / "plugins" / LISTENER).exists(),
             "Remove the workspace copy of liaison-listener. Use the global plugin only.",
         )
-        if self.plugin.exists():
-            manifest = self.plugin / "plugin.yaml"
-            expected = (self.source / "plugin.yaml").read_bytes()
-            # The previous release used the same listener with a different executable.
-            previous = expected.replace(b'"ansi-coworker"', b'"ansi-linear"')
-            require(
-                manifest.is_file()
-                and not manifest.is_symlink()
-                and manifest.read_bytes() in (expected, previous),
-                "Review the existing liaison-listener. Its manifest differs from this checkout.",
-            )
+        if self.listener_update():
+            return "Run setup to update the liaison-listener command."
+
+    def listener_update(self):
+        """Only the untouched manifest shipped before the rename can be upgraded."""
+        if not self.plugin.exists():
+            return False
+        manifest = self.plugin / "plugin.yaml"
+        expected = (self.source / "plugin.yaml").read_bytes()
+        installed = (
+            manifest.read_bytes()
+            if manifest.is_file() and not manifest.is_symlink()
+            else None
+        )
+        if installed == expected:
+            return False
+        require(
+            installed == expected.replace(b'"ansi-coworker"', b'"ansi-linear"'),
+            "Review the existing liaison-listener. Its manifest differs from this checkout.",
+        )
+        return True
 
     def tools_path(self):
         path = os.environ["PATH"]
@@ -415,9 +425,18 @@ class Installation:
         )
         return stage / ".ansi/plugins" / LISTENER
 
-    def prepare(self):
+    def prepare(self, *, update_listener):
+        from .settings import save
+
         self.paths()
         self.inspect()
+        require(
+            self.listener_update() == update_listener,
+            "Listener changed. Review setup again.",
+        )
+        if update_listener:
+            self.progress("Updating the liaison-listener command…")
+            save(self.plugin / "plugin.yaml", (self.source / "plugin.yaml").read_text())
         for title, target, build in self.resources():
             if target.exists():
                 continue

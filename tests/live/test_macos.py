@@ -82,7 +82,7 @@ class MacSetup(unittest.TestCase):
     def test_cross_invocation_stop_uses_only_the_launch_socket(self):
         with (
             patch.object(managed, "sys", SimpleNamespace(platform="darwin")),
-            wizard.locked(self.target),
+            settings.locked(self.target),
         ):
             owner = managed.Services(self.target)
             later = managed.Services(self.target)
@@ -121,7 +121,7 @@ finally:
     def test_child_exit_releases_the_socket(self):
         with (
             patch.object(managed, "sys", SimpleNamespace(platform="darwin")),
-            wizard.locked(self.target),
+            settings.locked(self.target),
         ):
             owner = managed.Services(self.target)
             owner.launch("tunnel", [sys.executable, "-c", "pass"], {}, self.home)

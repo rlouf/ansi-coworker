@@ -49,6 +49,30 @@ Keep the checkout in place while the services
 are running. Use one receiver and one journal per installation. If you
 already use the [systemd deployment](deployment.md), manage it through that guide.
 
+## Refresh a workspace after upgrading
+
+New guided installations use the general-purpose liaison. The GitHub App
+creates a fresh `work-v3` coding workspace on its first start and leaves
+`work-v2` intact outside the new guest mount.
+
+The ordinary Linear workspace belongs to you. Setup preserves your local
+edits, including the agent instructions and event schemas. If your old
+workspace includes the packing-list agent and you want the new template,
+stop the services, move the entire `work` directory aside and choose
+**Repair** in setup. For the default paths, run
+
+```sh
+./ansi-coworker stop
+data="$HOME/.local/share/ansi-coworker"
+mv "$data/work" "$data/work-before-upgrade-$(date +%Y%m%d%H%M%S)"
+./ansi-coworker setup
+```
+
+Use `~/.local/share/ansi-linear` instead if that is where the original
+installation lives. Keep the backup outside the new `work/` mount. Review
+and reapply your custom instructions separately. The journal and Linear
+authorization live outside this directory.
+
 ## Upgrade from ansi-linear
 
 Keep the existing checkout and the same user account. Stop the previous
@@ -73,7 +97,13 @@ The wizard reuses the original `ansi-linear` directories under `~/.local/state`,
 same ansi journal. If both directory names exist under state or share,
 setup stops. Check which installation owns your active database and
 workspace before proceeding. Your Linear identity stays **@ansi**.
-Previously installed plugins can still call their original commands.
+The old `ansi-linear` executable and policy aliases are retired. Choose
+**Repair** in setup to review the listener command update. Setup only
+updates an unchanged listener manifest from the old release. Review
+custom manifests yourself and switch the executable to `ansi-coworker`.
+For manually installed readers, reinstall the appropriate
+[Linear and GitHub plugins](linear.md#connect-github) from this checkout
+and check their policy commands before restarting.
 
 For manual deployments, keep your existing `ANSI_LINEAR_*` environment
 variables and absolute paths. For systemd, follow the

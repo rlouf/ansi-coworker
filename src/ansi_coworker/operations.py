@@ -59,6 +59,7 @@ class Inspection:
     authorized: bool = False
     github: github_connection.Connection | None = None
     installed_hosts: tuple[Path, ...] = ()
+    update_listener: bool = False
     registration: bool = False
     receiver: bool = False
     runtime: bool = False
@@ -73,8 +74,10 @@ class Inspection:
 
     @property
     def ready(self):
-        return all(exists for _, exists in self.resources) and all(
-            c.ok for c in self.checks
+        return (
+            not self.update_listener
+            and all(exists for _, exists in self.resources)
+            and all(c.ok for c in self.checks)
         )
 
     @property
@@ -222,6 +225,8 @@ def inspect(target, *, model=True) -> Inspection:
             for coding in (False, True)
             if (root := github_host.home(target, coding)).exists()
         ),
+        update_listener=capabilities.get(HostCheck.WORKSPACE, False)
+        and read("Listener command", target.listener_update, False),
         registration=manifest.pending(target).exists(),
         receiver=receiver,
         runtime=runtime,
@@ -269,11 +274,14 @@ class Plan:
     config: Config | None = None
     create: tuple[str, ...] = ()
     restart: tuple[str, ...] = ()
+    update_listener: bool = False
     webhook: str = ""
 
     @property
     def unchanged(self):
-        return isinstance(self.action, Linear) and not (self.changes or self.create)
+        return isinstance(self.action, Linear) and not (
+            self.changes or self.create or self.update_listener
+        )
 
 
 def plan(current: Inspection, action: Request) -> Plan:
@@ -346,11 +354,17 @@ def plan(current: Inspection, action: Request) -> Plan:
         github_connection.receiver_env(values, current.github)
         host.check_binding(current.identity, config, values)
         reload = action.mode == "people"
+        if current.update_listener:
+            require(
+                not current.running,
+                "Run ./ansi-coworker stop before refreshing the listener.",
+            )
         return Plan(
             current,
             action,
             changes=tuple(changes.items()),
             config=config,
+            update_listener=current.update_listener and not reload,
             create=()
             if reload
             else tuple(name for name, exists in current.resources if not exists),
@@ -375,6 +389,10 @@ def plan(current: Inspection, action: Request) -> Plan:
             current, action, create=("GitHub host",) if build else (), restart=roles
         )
     if action in (Action.RECEIVER, Action.RELOAD, Action.RUNTIME):
+        require(
+            not current.update_listener,
+            "Run setup to update the liaison-listener command.",
+        )
         github_connection.receiver_env(current.values, current.github)
     if action is Action.RELOAD:
         require(
@@ -445,6 +463,7 @@ def _preflight(change, services, *, prepared=False):
             )
     if (
         change.restart
+        or change.update_listener
         or isinstance(change.action, (funnel.Route, routing.Proxy))
         or change.action in (Action.LOGIN, Action.TUNNEL)
         or (isinstance(change.action, Linear) and change.action.mode == "people")
@@ -466,7 +485,7 @@ def _apply_linear(change, services):
     target = services.target
     action = change.action
     if action.mode != "people":
-        target.prepare()
+        target.prepare(update_listener=change.update_listener)
     if not change.changes:
         return
     _preflight(change, services, prepared=True)

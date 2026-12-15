@@ -270,32 +270,32 @@ def revoke(root, db, config):
             ) from None
 
 
-async def configure_workflow(db, config, args):
+async def configure_workflow(db, config, **options):
     async with ClientSession(timeout=ClientTimeout(total=10)) as http:
-        await workflow.configure(Linear(db, config, http), args)
+        await workflow.configure(Linear(db, config, http), **options)
 
 
-def run(args):
+def run(command, *, verbose=False, port=8787, **options):
     root, config = state.directory(), Config.load()
     with closing(state.connect(root)) as db:
         row = db.execute("SELECT client,team FROM installation").fetchone()
         if row and tuple(row) != (config.client, config.team):
             raise ValueError("use a separate state directory for each app and team")
-        if args.command == "authorize":
+        if command == "authorize":
             print(authorize(db, config))
-        elif args.command == "workflow":
+        elif command == "workflow":
             with state.channel(root, "writer"):
                 try:
-                    asyncio.run(configure_workflow(db, config, args))
+                    asyncio.run(configure_workflow(db, config, **options))
                     state.wake(root, "listener")
                 except Failure:
                     raise ValueError(
                         "Check the installed app and its access to the configured team."
                     ) from None
-        elif args.command == "uninstall":
+        elif command == "uninstall":
             revoke(root, db, config)
         else:
-            if args.verbose:
+            if verbose:
                 logging.basicConfig(level=logging.WARNING)
                 logging.getLogger("ansi_coworker.bridge").setLevel(logging.INFO)
             # Each tunnel has a dedicated socket. Never forward to a different
@@ -307,7 +307,7 @@ def run(args):
             ):
                 raise ValueError("Invalid tunnel socket.")
             address = (
-                {"path": socket} if socket else {"host": "127.0.0.1", "port": args.port}
+                {"path": socket} if socket else {"host": "127.0.0.1", "port": port}
             )
             web.run_app(
                 application(

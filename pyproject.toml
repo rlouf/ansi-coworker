@@ -29,10 +29,6 @@ ansi-coworker = "ansi_coworker.__main__:main"
 ansi-coworker-read-policy = "ansi_coworker.bridge.linear_policy:main"
 ansi-coworker-github-policy = "ansi_coworker.bridge.github_policy:main"
 ansi-coworker-git = "ansi_coworker.bridge.git_tools:main"
-# Installed plugin manifests refer to these commands until they are refreshed.
-ansi-linear = "ansi_coworker.__main__:main"
-ansi-linear-read-policy = "ansi_coworker.bridge.linear_policy:main"
-ansi-linear-github-policy = "ansi_coworker.bridge.github_policy:main"
 
 [dependency-groups]
 example = ["coworker-packing"]

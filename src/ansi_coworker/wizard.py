@@ -4,25 +4,13 @@ import asyncio
 import getpass
 import sys
 import warnings
+from contextlib import nullcontext
 
 import click
 
 from . import bootstrap, directory, settings, ui
 from .host import require
 from .install import Installation
-from .settings import (
-    CALLBACK,
-    SECRETS,
-    existing,
-    key,
-    locked,
-    read_config,
-    render,
-    unattended,
-    validate,
-)
-
-__all__ = ["existing", "render"]
 
 FIELDS = {
     "endpoint": "Public HTTPS origin",
@@ -52,10 +40,10 @@ HINTS = {
 
 
 def describe(field, value):
-    if field in SECRETS:
+    if field in settings.SECRETS:
         return "hidden"
     if field == "endpoint":
-        return value.removesuffix(CALLBACK)
+        return value.removesuffix(settings.CALLBACK)
     return ", ".join("…" + item[-6:] for item in value.split(","))
 
 
@@ -71,7 +59,7 @@ def hidden(prompt):
 
 
 def read_answer(field):
-    if field in SECRETS:
+    if field in settings.SECRETS:
         return hidden(ui.prompt(FIELDS[field] + " > "))
     return ui.ask(FIELDS[field])
 
@@ -93,7 +81,9 @@ def choose():
 
 def endpoints(redirect):
     ui.value("Redirect URI", redirect)
-    ui.value("Webhook URL", redirect.removesuffix(CALLBACK) + "/webhooks/linear")
+    ui.value(
+        "Webhook URL", redirect.removesuffix(settings.CALLBACK) + "/webhooks/linear"
+    )
 
 
 def app_instructions(redirect):
@@ -115,29 +105,29 @@ def app_instructions(redirect):
     )
 
 
-def interview(installation, args, current, original, select_endpoint=None):
-    draft = settings.Draft(installation.draft, args.command, original)
+def interview(draft, current, *, only=None, select_endpoint=None):
+    command = draft.command
     changes = {}
-    if saved := draft.resume(current, getattr(args, "only", None)):
+    if saved := draft.resume(current, only):
         fields, changes = saved
         if not fields:
             return {}
         ui.ok(f"Resuming with {len(changes)} saved answers.")
-        if not select_endpoint and args.command == "setup" and not current:
+        if not select_endpoint and command == "setup" and not current:
             fields += [
                 field for field in ("team_id", "actor_ids") if field not in fields
             ]
-    elif args.command == "configure":
-        fields = [args.only] if args.only else choose()
+    elif command == "configure":
+        fields = [only] if only else choose()
     else:
-        fields = [field for field in FIELDS if not current.get(key(field))]
+        fields = [field for field in FIELDS if not current.get(settings.key(field))]
         if select_endpoint and not current:
             fields = [
                 field for field in fields if field not in ("team_id", "actor_ids")
             ]
 
     if select_endpoint:
-        name = key("endpoint")
+        name = settings.key("endpoint")
         previous = changes.get(name, current.get(name))
         redirect = select_endpoint(previous)
         if redirect != previous:
@@ -147,20 +137,20 @@ def interview(installation, args, current, original, select_endpoint=None):
             draft.checkpoint(fields, changes)
         elif "endpoint" not in fields:
             endpoints(redirect)
-    if args.command == "setup" and key("webhook_secret") in (current | changes):
+    if command == "setup" and settings.key("webhook_secret") in (current | changes):
         ui.ok("Using your saved webhook signing secret")
         ui.note(
             "If your tunnel URL changed, update both addresses on the same Linear app. Its signing secret still works."
         )
     if not fields:
         return {}
-    if args.command == "configure":
+    if command == "configure":
         field = fields[0]
         ui.note(
-            f"Current value is {describe(field, current.get(key(field), ''))}. Enter keeps it."
+            f"Current value is {describe(field, current.get(settings.key(field), ''))}. Enter keeps it."
         )
     for field in fields:
-        name = key(field)
+        name = settings.key(field)
         if name not in changes:
             print()
             ui.note(HINTS[field])
@@ -169,11 +159,11 @@ def interview(installation, args, current, original, select_endpoint=None):
             if not raw and current.get(name):
                 return {}
             try:
-                answer = validate(field, raw)
-                if field in SECRETS:
-                    other = next(f for f in SECRETS if f != field)
+                answer = settings.validate(field, raw)
+                if field in settings.SECRETS:
+                    other = next(f for f in settings.SECRETS if f != field)
                     require(
-                        answer != (current | changes).get(key(other)),
+                        answer != (current | changes).get(settings.key(other)),
                         "Use distinct client and webhook secrets.",
                     )
                 changes[name] = answer
@@ -191,7 +181,10 @@ def review(change, *, guided=False):
     ui.heading("On this computer")
     target = change.before.target
     for title, exists in change.before.resources:
-        ui.resource(title, exists=exists)
+        if change.update_listener and title == "Trusted liaison-listener":
+            ui.note("Update the liaison-listener command to ansi-coworker.")
+        else:
+            ui.resource(title, exists=exists)
     changes = dict(change.changes)
     grant = change.action.grant
     if changes:
@@ -199,7 +192,7 @@ def review(change, *, guided=False):
         rows = []
         existing_values = change.before.values
         for field, label in FIELDS.items():
-            name = key(field)
+            name = settings.key(field)
             if name not in changes:
                 continue
             if grant and field in ("actor_ids", "team_id"):
@@ -285,15 +278,24 @@ def permissions(current):
         ui.ok("Linear access updated.")
 
 
-def configure(installation, args, config, select_endpoint=None, *, snapshot=None):
+def configure(
+    installation,
+    *,
+    command="setup",
+    config=None,
+    select_endpoint=None,
+    snapshot=None,
+    only=None,
+    apply=False,
+):
     from . import operations
 
     snapshot = snapshot or operations.inspect(installation, model=False)
     require(snapshot.storage.ok, snapshot.storage.detail)
     current = snapshot.values
-    draft = settings.Draft(installation.draft, args.command, snapshot.original)
+    draft = settings.Draft(installation.draft, command, snapshot.original)
     ui.section("Linear settings", 2 if select_endpoint else None)
-    if args.command == "configure":
+    if command == "configure":
         require(snapshot.original, "Run ansi-coworker setup first.")
     if config is not None:
         ui.note("Reading the unattended configuration.")
@@ -301,27 +303,25 @@ def configure(installation, args, config, select_endpoint=None, *, snapshot=None
             not installation.draft.exists(),
             "Resume the saved interview first or use --discard-draft.",
         )
-        updates = unattended(current, config)
+        updates = settings.unattended(current, config)
     else:
-        updates = interview(
-            installation, args, current, snapshot.original, select_endpoint
-        )
-        if args.command == "configure" and not updates:
+        updates = interview(draft, current, only=only, select_endpoint=select_endpoint)
+        if command == "configure" and not updates:
             return
 
     grant = None
-    if select_endpoint and not current and key("team_id") not in updates:
+    if select_endpoint and not current and settings.key("team_id") not in updates:
         grant = asyncio.run(
             directory.discover(
                 installation, updates, show_link=linear_link, select=select_members
             )
         )
-    mode = "reconnect" if select_endpoint else args.command
+    mode = "reconnect" if select_endpoint else command
     try:
         change = operations.plan(snapshot, operations.Linear(mode, updates, grant))
     except ValueError as exc:
         if config is None and installation.draft.exists():
-            if args.command == "configure":
+            if command == "configure":
                 draft.clear()
             else:
                 raise ValueError(
@@ -332,7 +332,7 @@ def configure(installation, args, config, select_endpoint=None, *, snapshot=None
     review(change, guided=bool(select_endpoint))
     if change.unchanged:
         ui.ok("Already configured. Nothing changed.")
-    elif config is not None and not args.apply:
+    elif config is not None and not apply:
         ui.note("Preview only. Repeat with --apply to install.")
         return
     else:
@@ -356,36 +356,47 @@ def configure(installation, args, config, select_endpoint=None, *, snapshot=None
     ui.note("Follow docs/setup.md to authorize the app and start the two processes.")
 
 
-def run(args, checkout):
+def run(
+    command,
+    checkout,
+    *,
+    config=None,
+    apply=False,
+    check=False,
+    discard_draft=False,
+    prepare_only=False,
+    github=False,
+    only=None,
+):
     from . import operations
 
     require(
-        not args.apply or args.config is not None,
+        not apply or config is not None,
         "Use --apply together with --config FILE.",
     )
-    config = read_config(args.config) if args.config is not None else None
+    config = settings.read_config(config) if config is not None else None
     bootstrap.tools()  # Reject unsupported hosts before prompting for credentials.
     installation = Installation(checkout, progress=ui.busy)
-    if args.discard_draft:
+    if discard_draft:
         installation.paths()
-        with locked(installation):
-            settings.Draft(installation.draft, args.command, "").clear()
+        with settings.locked(installation):
+            settings.discard(installation.draft)
         print("Discarded unfinished answers. Active settings are unchanged.")
         return
     guided = (
-        args.command == "setup"
+        command == "setup"
         and config is None
-        and not args.check
-        and not args.prepare_only
+        and not check
+        and not prepare_only
         and sys.stdin.isatty()
     )
-    if guided and args.github:
+    if guided and github:
         from .github_setup import setup as connect_github
 
         ui.banner("GitHub")
         installation.paths()
         installation.binaries()
-        with locked(installation):
+        with settings.locked(installation):
             connect_github(installation)
         return
     if (
@@ -394,10 +405,10 @@ def run(args, checkout):
         and (
             guided
             or (
-                args.command == "configure"
+                command == "configure"
                 and config is None
-                and not args.check
-                and not args.only
+                and not check
+                and not only
                 and sys.stdin.isatty()
             )
         )
@@ -405,7 +416,7 @@ def run(args, checkout):
         from . import control
 
         installation.paths(confirm_profile=confirm if guided else None)
-        with locked(installation):
+        with settings.locked(installation):
             snapshot = operations.inspect(installation)
             if guided or snapshot.authorized:
                 ui.banner("Setup" if guided else "Settings")
@@ -418,7 +429,7 @@ def run(args, checkout):
             "Ctrl-C pauses setup. Run ./ansi-coworker setup again to resume.",
         )
     else:
-        ui.banner("Setup" if args.command == "setup" else "Settings")
+        ui.banner("Setup" if command == "setup" else "Settings")
     ui.section("Host and model" if guided else "Check this host", 1 if guided else None)
     if guided:
         from .prerequisites import prepare_tools
@@ -430,29 +441,34 @@ def run(args, checkout):
         installation.paths(confirm_profile=confirm)
         prepare_tools(installation)
     snapshot = operations.inspect(installation, model=not guided)
-    if args.check and snapshot.config:
+    if check and snapshot.config:
         from . import control
 
         control.display(snapshot)
-        if not all(c.ok for c in snapshot.checks):
+        if snapshot.update_listener or not all(c.ok for c in snapshot.checks):
             raise SystemExit(1)
         return
     if not ui.report(snapshot.checks):
         ui.note("See docs/setup.md for fixes. Run make demo for the offline example.")
         raise SystemExit(1)
-    if args.check:
-        return
-    if config is not None and not args.apply:
-        configure(installation, args, config, snapshot=snapshot)
+    if check:
         return
     require(
         config is not None or sys.stdin.isatty(),
         "Use a terminal or supply --config FILE for unattended setup.",
     )
-    with locked(installation):
+    # A TOML preview leaves no lock or directories on a fresh machine.
+    preview = config is not None and not apply
+    with nullcontext() if preview else settings.locked(installation):
         if guided:
             from .guided import setup
 
-            setup(installation, args)
-        else:
-            configure(installation, args, config, snapshot=snapshot)
+            return setup(installation)
+        configure(
+            installation,
+            command=command,
+            config=config,
+            snapshot=snapshot,
+            only=only,
+            apply=apply,
+        )

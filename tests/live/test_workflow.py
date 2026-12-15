@@ -3,7 +3,6 @@
 import asyncio
 import io
 from contextlib import redirect_stdout
-from types import SimpleNamespace
 
 from aiohttp import web
 from fixture import Example, event, reply
@@ -62,22 +61,12 @@ class Board:
             "in_progress": "Building",
             "in_review": "Ready to check",
             "needs_input": "Blocked",
-            "work_log": False,
-            "create_subissues": False,
-            "sample_project": None,
-            "sample_repo": None,
-            "sample_base": None,
-            "draft_pr": False,
-            "ci_check": None,
-            "ci_app_id": None,
             "apply": True,
             "disable": False,
         }
         output = io.StringIO()
         with redirect_stdout(output):
-            await server.configure_workflow(
-                self.db, self.config, SimpleNamespace(**(args | overrides))
-            )
+            await server.configure_workflow(self.db, self.config, **(args | overrides))
         return output.getvalue()
 
     async def graphql(self, request):

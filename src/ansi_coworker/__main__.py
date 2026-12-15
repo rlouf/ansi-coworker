@@ -4,7 +4,6 @@ import asyncio
 import os
 import sqlite3
 from pathlib import Path
-from types import SimpleNamespace
 
 import click
 
@@ -52,7 +51,7 @@ def run_wizard(command, options):
     modes = ("github", "prepare_only") if command == "setup" else ("only",)
     exclusive(options, "check", "config", "discard_draft", *modes)
     try:
-        wizard.run(SimpleNamespace(command=command, **options), Path.cwd())
+        wizard.run(command, Path.cwd(), **options)
     except (KeyboardInterrupt, EOFError, click.Abort):
         click.echo("\nPaused. Run the same command to resume.")
         raise SystemExit(130) from None
@@ -146,7 +145,7 @@ def doctor(workspace, only):
 def receiver(command, **options):
     from .bridge.server import run
 
-    run(SimpleNamespace(command=command, **options))
+    run(command, **options)
 
 
 @cli.command()
@@ -178,11 +177,11 @@ def health(delivery):
     """Check the listener, local journal and pending work."""
     from .bridge.health import run
 
-    run(SimpleNamespace(delivery=delivery))
+    run(delivery)
 
 
 @cli.command()
-@click.argument("id", required=False)
+@click.argument("operation", required=False, metavar="[ID]")
 @click.option(
     "--retry",
     is_flag=True,
@@ -198,7 +197,7 @@ def deliveries(**options):
     exclusive(options, "retry", "confirm_absent")
     from .bridge.recovery import run
 
-    run(SimpleNamespace(**options))
+    run(**options)
 
 
 if specialist:
@@ -240,6 +239,7 @@ else:
 def workflow(**options):
     """Preview or enable delegated Linear status updates."""
     exclusive(options, "dry_run", "apply", "disable", required=True)
+    options.pop("dry_run")  # Preview is the default when neither write flag is set.
     receiver("workflow", **options)
 
 

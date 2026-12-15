@@ -196,6 +196,10 @@ def unattended(current, config):
     return updates
 
 
+def discard(path):
+    path.unlink(missing_ok=True)
+
+
 class Draft:
     """Resumable answers are separate from the receiver's approved settings."""
 
@@ -252,4 +256,4 @@ class Draft:
         )
 
     def clear(self):
-        self.path.unlink(missing_ok=True)
+        discard(self.path)

@@ -49,25 +49,26 @@ class Commands(unittest.TestCase):
     def test_forward_typed_arguments_and_defaults(self):
         with patch.object(wizard, "run") as run:
             self.invoke("configure", "--config", "settings.toml", "--apply")
-            args, root = run.call_args.args
+            command, root = run.call_args.args
+            args = run.call_args.kwargs
             self.assertEqual(root, Path.cwd())
-            self.assertEqual(args.command, "configure")
-            self.assertEqual(args.config, Path("settings.toml"))
-            self.assertTrue(args.apply)
+            self.assertEqual(command, "configure")
+            self.assertEqual(args["config"], Path("settings.toml"))
+            self.assertTrue(args["apply"])
         with patch("ansi_coworker.bridge.server.run") as run:
             self.invoke("serve", "--port", "0")
-            self.assertEqual(run.call_args.args[0].port, 0)
+            self.assertEqual(run.call_args.kwargs["port"], 0)
             self.invoke("workflow", "--dry-run", "--ci-app-id", "123")
-            args = run.call_args.args[0]
+            args = run.call_args.kwargs
             self.assertEqual(
-                (args.in_progress, args.in_review), ("In Progress", "In Review")
+                (args["in_progress"], args["in_review"]), ("In Progress", "In Review")
             )
-            self.assertEqual(args.ci_app_id, 123)
-            self.assertTrue(args.dry_run)
-            self.assertFalse(args.apply)
+            self.assertEqual(args["ci_app_id"], 123)
+            self.assertEqual(run.call_args.args, ("workflow",))
+            self.assertFalse(args["apply"])
 
     def test_visible_prompts_retry_invalid_answers_and_default_to_no(self):
-        def interview(*_):
+        def interview(*_, **kwargs):
             self.assertEqual(ui.ask("Number", default="1", choices=["1", "2"]), "1")
             self.assertTrue(wizard.confirm("Continue?"))
             self.assertFalse(wizard.confirm("Apply?"))
@@ -79,7 +80,9 @@ class Commands(unittest.TestCase):
         self.assertNotIn("\033", output)
 
     def test_eof_pauses_setup(self):
-        with patch.object(wizard, "run", side_effect=lambda *_: ui.ask("Name")):
+        with patch.object(
+            wizard, "run", side_effect=lambda *_, **kwargs: ui.ask("Name")
+        ):
             self.assertIn("Paused", self.invoke("setup", answers="", status=130))
 
     def test_no_visible_fallback_when_secret_input_is_unavailable(self):
