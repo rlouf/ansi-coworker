@@ -123,10 +123,16 @@ def waiting(initial):
     )
 
 
-def delivery(db, marker, question, initial=None):
+def delivery(db, marker, question, initial=None, *, since=None):
     rows = verification.delivery(db, marker, question, initial)
     if not rows:
+        if since is not None and (problem := managed.rejected_session(db, since)):
+            return problem, None
         return waiting(initial), None
+    if rows["ack_held"]:
+        return "Linear acknowledgment held. Check ./ansi-coworker status.", None
+    if rows["ack_tries"] and not rows["ack_receipt"]:
+        return "Webhook received, retrying the acknowledgment to Linear", None
     if not rows["event"]:
         return "Webhook received, waiting for the listener", None
     if not rows["attempt"] or not rows["finished"]:
@@ -187,6 +193,7 @@ def conversation(target, timeout=120):
                     "Include the code in brackets. Send the comment, then come back here for the second message."
                 )
             print()
+            started = time.time()
             ui.value(
                 "Paste this entire line and send"
                 if initial
@@ -197,7 +204,9 @@ def conversation(target, timeout=120):
             deadline = time.monotonic() + timeout
             with ui.countdown() as update:
                 while True:
-                    stage, receipt = delivery(db, marker, question, initial)
+                    stage, receipt = delivery(
+                        db, marker, question, initial, since=started
+                    )
                     left = deadline - time.monotonic()
                     if receipt or left <= 0:
                         break

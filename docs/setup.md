@@ -264,15 +264,6 @@ endpoint and update both URLs in Linear.
    - **Reply to ansi** in that same thread with the second question and its
      new code. Check the answers yourself. Expect five, then ten.
 
-The wizard checks local records for a signed delivery, a completed turn
-and a response receipt. It never polls Linear. If it still waits after
-you post, check that the app has the **current** webhook URL and **Agent
-session events** enabled. If Linear reports HTTP 401, check the signing
-secret and the host clock. For HTTP 403, check the app’s team access and
-the allowed user IDs. After a timeout, run `./ansi-coworker status`, then
-choose **Test a conversation in Linear** in `./ansi-coworker setup` for fresh
-codes. Leave a working tunnel running.
-
 The wizard reads the team directory during setup and when you edit access.
 It stores the verified IDs in `receiver.env` and display names in the private
 `linear-names.json` file. An older installation can show ID suffixes until
@@ -281,6 +272,35 @@ you update access. For `--prepare-only` or unattended configuration, use
 after starting the receiver as in the [manual guide](quickstart.md#connect-a-test-team).
 
 For board changes and project creation, see [adapt the agent](adapt.md).
+
+### If Linear creates a session but ansi never answers
+
+GitHub is optional. Linear expects an initial activity within ten seconds
+of a new session. The HTTPS check tests the public route. The conversation
+test checks local records for a signed delivery, a completed turn and a
+response receipt. It never polls Linear.
+
+* If the wizard keeps waiting for a comment, check the **current** webhook
+  URL and **Agent session events** on the OAuth app. Select the agent from
+  the mention menu in a **new top-level comment** on an open issue in the
+  selected team. If Linear reports HTTP 401, check the signing secret and
+  the host clock.
+* If the receiver rejects a signed session, the wizard and
+  `./ansi-coworker status` show the HTTP status and a local hint. For HTTP
+  403, check the app’s identity, team access and allowed user IDs. The
+  receiver keeps only the last rejection time, status and fixed hint.
+  The next accepted request clears it. Unverified requests cannot set it.
+* If the acknowledgment is pending or held, check `./ansi-coworker status`
+  and [inspect the delivery queue](linear.md#find-a-blocked-reply).
+
+After a timeout, choose **Test a conversation in Linear** in
+`./ansi-coworker setup` for fresh codes. Leave a working tunnel running.
+
+After updating an existing checkout, run `./ansi-coworker setup`, choose
+**Reload saved settings and keep the tunnel**, then **Test a conversation
+in Linear**. Reload restarts active services, so let any current work finish
+first. The receiver looks up and caches the application ID for the saved
+OAuth client. You can keep the same grant, tunnel and webhook URL.
 
 ## Connect GitHub
 

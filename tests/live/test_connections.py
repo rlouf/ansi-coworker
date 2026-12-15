@@ -277,6 +277,18 @@ class Connections(unittest.TestCase):
             receiver.assert_called_once()
             runtime.assert_called_once()
 
+    def test_reload_after_update_keeps_the_tunnel_with_unchanged_settings(self):
+        self.first(True)
+        with (
+            patch.object(managed.Services, "running", return_value=True),
+            patch.object(managed.Services, "settings_current", return_value=True),
+        ):
+            current = operations.inspect(self.target)
+        self.assertFalse(current.stale)
+        self.assertIn("reload", current.options())
+        change = operations.plan(current, operations.Action.RELOAD)
+        self.assertEqual(change.restart, ("receiver", "runtime"))
+
     def test_grant_cannot_replace_an_existing_installation(self):
         config = self.first(True)
         grant = directory.Grant(

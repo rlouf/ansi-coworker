@@ -60,6 +60,21 @@ def authorized(db):
     ).fetchone()
 
 
+def rejected_session(db, since=0):
+    # The dashboard can read an older installation before its first restart.
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rejected_session'"
+    ).fetchone():
+        return None
+    row = db.execute(
+        "SELECT status,problem FROM rejected_session WHERE received>=?", (since,)
+    ).fetchone()
+    if row:
+        return (
+            f"Signed Linear session rejected (HTTP {row['status']}). {row['problem']}"
+        )
+
+
 @contextmanager
 def authorization(db, config):
     """Expire the one-time browser link even if the operator cancels."""
@@ -236,6 +251,8 @@ class Services:
 
     def receiver(self):
         target = self.target
+        values, config = settings(target)
+        path = routing.socket_path(target, config.redirect)
         if self.running("receiver"):
             require(
                 self.settings_current(),
@@ -246,10 +263,9 @@ class Services:
                 not health.running(target.state, "writer"),
                 "A separate receiver owns this store. Stop it before using guided setup.",
             )
-            values, config = settings(target)
             env = local_env(target)
             env.update(receiver_env(values, github_connection(target)))
-            if path := routing.socket_path(target, config.redirect):
+            if path:
                 env["ANSI_LINEAR_TUNNEL_SOCKET"] = str(path)
             self.launch(
                 "receiver",
@@ -263,7 +279,13 @@ class Services:
                 self.running("receiver"),
                 "Receiver exited. Check port 8787 and the app settings, then rerun setup.",
             )
-            return health.running(target.state, "writer")
+            if not health.running(target.state, "writer"):
+                return False
+            # The writer lock precedes provider setup. Wait for the HTTP
+            # listener before testing the public route through the tunnel.
+            with socket.socket(socket.AF_UNIX if path else socket.AF_INET) as probe:
+                probe.settimeout(0.5)
+                return probe.connect_ex(str(path) if path else ("127.0.0.1", 8787)) == 0
 
         until(ready, 20, "Receiver startup timed out. Check ./ansi-coworker status.")
         target.progress("Receiver running")
@@ -315,6 +337,7 @@ def status(target):
     _, config = settings(target)
     with database(target) as db:
         info = asyncio.run(health.snapshot(db, target.state))
+        info["rejected_session"] = rejected_session(db)
         info["last_request"] = db.execute("SELECT max(received) FROM inbox").fetchone()[
             0
         ]

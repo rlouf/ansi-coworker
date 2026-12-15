@@ -21,6 +21,13 @@ CREATE TABLE IF NOT EXISTS installation (
     org TEXT NOT NULL, team TEXT NOT NULL, app TEXT NOT NULL,
     access TEXT, refresh TEXT, expires REAL
 );
+CREATE TABLE IF NOT EXISTS linear_application (
+    client TEXT PRIMARY KEY, application TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rejected_session (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    received REAL NOT NULL, status INTEGER NOT NULL, problem TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS deliveries (delivery TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS threads (
     thread TEXT PRIMARY KEY, issue TEXT NOT NULL,

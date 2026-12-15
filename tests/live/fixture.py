@@ -21,6 +21,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from ansi_coworker.bridge import linear, server, state
 
 QUESTION = "What does packlist print with no arguments?"
+APPLICATION_ID = "c745bfd9-c974-4f90-b61c-c8c16c96ebe3"
 FOLLOWUP = "Does that include a newline?"
 PROJECT_REQUEST = "Create a Linear project for a JSON export."
 PROJECT = {"name": "Packing list export", "summary": "Add an opt-in JSON format."}
@@ -155,6 +156,15 @@ class Example(unittest.IsolatedAsyncioTestCase):
             request.headers["Authorization"], "Bearer " + self.tokens[-1][0]
         )
         data = await request.json()
+        if data["query"] == linear.APPLICATION:
+            self.assertEqual(data["variables"], {"client": "client"})
+            return web.json_response(
+                {
+                    "data": {
+                        "applicationInfo": {"id": APPLICATION_ID, "clientId": "client"}
+                    }
+                }
+            )
         if data["query"].startswith("query Installation"):
             self.assertEqual(data["variables"], {"team": "team"})
             return web.json_response(

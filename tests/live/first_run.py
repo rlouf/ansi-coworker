@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from fixture import event
+from fixture import APPLICATION_ID, event
 from host_proxy import proxy
 from test_runtime import WORKSPACE, RuntimeExample
 
@@ -87,6 +87,18 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
                         "data": {
                             "viewer": {"id": "app", "organization": {"id": "org"}},
                             "team": {"id": self.team},
+                        }
+                    }
+                )
+            if data["query"].startswith("query WebhookApplication"):
+                self.assertEqual(data["variables"], {"client": "client"})
+                return web.json_response(
+                    {
+                        "data": {
+                            "applicationInfo": {
+                                "id": APPLICATION_ID,
+                                "clientId": "client",
+                            }
                         }
                     }
                 )
@@ -308,6 +320,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             self.assertRegex(marker, re.compile(r"^[0-9a-f]{10}\]$"))
             message = question + " [" + marker
             payload = event(prompt="followup" if followup else None)
+            payload["oauthClientId"] = APPLICATION_ID
             payload["agentSession"]["creatorId"] = self.actor
             payload["agentSession"]["issue"]["teamId"] = self.team
             if followup:

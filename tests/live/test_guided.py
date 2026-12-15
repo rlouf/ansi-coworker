@@ -634,9 +634,15 @@ print((Path.home()/name).read_text(), file=sys.stderr if name == 'help' else sys
             db.execute("INSERT INTO deliveries VALUES('delivery')")
             db.execute("INSERT INTO delivery_requests VALUES('delivery','first')")
             self.assertIn("Webhook received", result()[0])
+            state.enqueue(db, "first", "thought", "Checking")
+            db.execute("UPDATE outbox SET tries=1")
+            self.assertIn("retrying the acknowledgment", result()[0])
+            db.execute("UPDATE outbox SET held=1")
+            self.assertIn("acknowledgment held", result()[0])
+            db.execute("UPDATE outbox SET held=0,remote=id,sent=1")
             db.execute("UPDATE inbox SET event='evt',attempt='attempt',finished=1")
             db.execute(
-                "INSERT INTO outbox(id,request,kind,body,due,position) VALUES ('id','first','response','text',0,1)"
+                "INSERT INTO outbox(id,request,kind,body,due,position) VALUES ('id','first','response','text',0,2)"
             )
             self.assertIsNone(result()[1])
             db.execute("UPDATE outbox SET sent=3,remote=id")

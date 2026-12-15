@@ -295,6 +295,8 @@ def status(target):
             )
         )
     ui.rows(rows)
+    if info["rejected_session"]:
+        ui.warn(info["rejected_session"])
     if info["alerts"]:
         ui.warn(", ".join(info["alerts"]))
     if info["expired"] or info["alerts"]:

@@ -12,6 +12,7 @@ from pathlib import Path
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from fixture import (
+    APPLICATION_ID,
     FOLLOWUP,
     OVERVIEW,
     PROJECT,
@@ -278,7 +279,8 @@ class RuntimeTest(RuntimeExample):
             self.assertIsNone(self.db.execute(NEXT).fetchone())
 
     async def test_real_listener_restart_followup_and_destination(self):
-        await self.deliver(event())
+        self.assertIsNone(self.config.github)
+        await self.deliver(dict(event(), oauthClientId=APPLICATION_ID))
         await self.activity("thought")
         async with self.runtime():
             body, _, _ = await self.activity("response")
@@ -286,7 +288,7 @@ class RuntimeTest(RuntimeExample):
         first = self.db.execute("SELECT event FROM inbox").fetchone()[0]
         # Simulate the gap after a successful publish but before saving its ID.
         self.db.execute("UPDATE inbox SET event=NULL")
-        await self.deliver(event(prompt="answer"))
+        await self.deliver(dict(event(prompt="answer"), oauthClientId=APPLICATION_ID))
         async with self.runtime():
             body, _, _ = await self.activity("response")
             self.assertIn("no newline", body)

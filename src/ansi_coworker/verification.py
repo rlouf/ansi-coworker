@@ -144,8 +144,10 @@ def delivery(db, marker, question, initial):
     """Match only signed, active webhook deliveries from the original conversation."""
     return db.execute(
         """SELECT i.thread, i.actor, i.event, i.finished, i.attempt, i.activity, o.remote, o.sent,
-                  o.id, i.request FROM work_items i LEFT JOIN outbox o
+                  o.id, i.request, a.held AS ack_held, a.tries AS ack_tries,
+                  a.remote AS ack_receipt FROM work_items i LEFT JOIN outbox o
                   ON o.request=i.request AND o.kind='response'
+           LEFT JOIN outbox a ON a.request=i.request AND a.kind='thought'
            WHERE i.mode='advice' AND NOT i.stopped AND instr(i.body,?) AND instr(i.body,?)
              AND EXISTS (SELECT 1 FROM delivery_requests d WHERE d.request=i.request)
              AND ((? IS NULL AND i.activity IS NULL) OR

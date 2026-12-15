@@ -13,6 +13,14 @@ from . import github, inbox, projects, specialist, workflow
 from .state import enqueue, transaction
 
 
+class SessionDenied(web.HTTPForbidden):
+    """Keep the local diagnostic out of the public HTTP response."""
+
+    def __init__(self, problem):
+        super().__init__()
+        self.problem = problem
+
+
 def signed_json(raw, signature, secret, prefix=""):
     expected = prefix + hmac.digest(secret.encode(), raw, hashlib.sha256).hex()
     if not hmac.compare_digest(expected.encode(), signature.encode()):
@@ -146,23 +154,34 @@ def accept(db, config, delivery, event):
     with transaction(db):
         app = db.execute("SELECT * FROM installation").fetchone()
         if not app or event.get("organizationId") != app["org"]:
-            raise web.HTTPForbidden()
+            raise SessionDenied("Check the authorized Linear workspace.")
         kind, action = event.get("type"), event.get("action")
         if not app["access"] and kind not in ("OAuthApp", "PermissionChange"):
-            raise web.HTTPForbidden()
+            raise SessionDenied("Authorize the Linear app again.")
         if kind == "Issue":
             issue_control(db, app, event)
             return
         if kind not in ("OAuthApp", "PermissionChange", "AgentSessionEvent"):
             return
-        if event.get("oauthClientId") != app["client"]:
-            raise web.HTTPForbidden()
+        # OAuth uses the public client ID. A webhook can name the app by its
+        # record UUID. Only Linear's authenticated applicationInfo can bind it.
+        client = event.get("oauthClientId")
+        if not isinstance(client, str) or (
+            client != app["client"]
+            and not db.execute(
+                "SELECT 1 FROM linear_application WHERE client=? AND application=?",
+                (app["client"], client),
+            ).fetchone()
+        ):
+            raise SessionDenied(
+                "Check the Linear OAuth app and restart the receiver to verify its ID."
+            )
         if kind == "OAuthApp":
             if action == "revoked" and new_control(db, event):
                 inbox.disable(db)
             return
         if event.get("appUserId") != app["app"]:
-            raise web.HTTPForbidden()
+            raise SessionDenied("Check the installed Linear app user.")
         if kind == "PermissionChange":
             removed = event.get("removedTeamIds")
             if (
@@ -180,6 +199,7 @@ def accept(db, config, delivery, event):
             return
         if key := record(db, config, app, event):
             db.execute("INSERT INTO delivery_requests VALUES(?,?)", (delivery, key))
+            db.execute("DELETE FROM rejected_session")
 
 
 def record(db, config, app, event):
@@ -193,7 +213,7 @@ def record(db, config, app, event):
         or session.get("issueId") != issue_id
         or issue.get("teamId") != app["team"]
     ):
-        raise web.HTTPForbidden()
+        raise SessionDenied("Check the app, workspace and selected team.")
     created = event["action"] == "created"
     if created:
         actor = session.get("creatorId")
@@ -218,7 +238,7 @@ def record(db, config, app, event):
     if actor == app["app"]:
         return
     if not isinstance(actor, str) or actor not in config.actors:
-        raise web.HTTPForbidden()
+        raise SessionDenied("Check who is allowed to use ansi on this team.")
     db.execute(
         "INSERT OR IGNORE INTO threads(thread,issue) VALUES(?,?)", (thread, issue_id)
     )

@@ -27,6 +27,9 @@ IDENTITY = """query Installation($team: String!) {
     viewer { id organization { id } }
     team(id: $team) { id }
 }"""
+APPLICATION = """query WebhookApplication($client: String!) {
+    applicationInfo(clientId: $client) { id clientId }
+}"""
 SOURCE = """query GitSource($thread: String!) {
   agentSession(id: $thread) {
     id creator { id } issue { id team { id } }
@@ -336,6 +339,35 @@ class Linear:
         if not org or not app or team != team_id:
             raise Failure()
         return org, app, team
+
+    async def bind_application(self):
+        """Resolve Linear's application UUID once, outside the webhook handler."""
+        client = self.config.client
+        if not self.db.execute(
+            """SELECT 1 FROM installation WHERE client=? AND access IS NOT NULL
+               AND client NOT IN (SELECT client FROM linear_application)""",
+            (client,),
+        ).fetchone():
+            return
+        try:
+            data = await self.graphql(await self.access(), APPLICATION, client=client)
+        except Failure:
+            # Keep accepting exact client-ID matches during a provider outage.
+            LOG.warning("Could not verify the Linear application ID. Restart to retry.")
+            return
+        app = data.get("applicationInfo")
+        if (
+            not isinstance(app, dict)
+            or app.get("clientId") != client
+            or not isinstance(app.get("id"), str)
+            or not app["id"]
+        ):
+            LOG.warning("Linear returned an inconsistent application identity.")
+            return
+        self.db.execute(
+            "INSERT OR REPLACE INTO linear_application VALUES(?,?)",
+            (client, app["id"]),
+        )
 
     async def install(self, state, code):
         async with self.lock:

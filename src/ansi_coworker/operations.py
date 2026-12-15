@@ -118,6 +118,7 @@ class Inspection:
             and not self.stale
         ):
             tasks.append("test")
+            tasks.append("reload")
         if self.authorized and self.config:
             tasks.append("people")
             tasks.append("github")
@@ -396,7 +397,8 @@ def plan(current: Inspection, action: Request) -> Plan:
         github_connection.receiver_env(current.values, current.github)
     if action is Action.RELOAD:
         require(
-            current.receiver and current.stale, "The receiver settings are current."
+            current.receiver and "reload" in current.options(),
+            "Check the receiver and public endpoint before reloading.",
         )
         return Plan(current, action, restart=current.running)
     if action is Action.UPDATE_HOOK:

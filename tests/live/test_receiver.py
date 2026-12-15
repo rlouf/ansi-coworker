@@ -7,8 +7,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import ClientSession
 from evidence import measurements, milliseconds
-from fixture import Example, event
+from fixture import APPLICATION_ID, Example, event
 
+from ansi_coworker import guided, managed
 from ansi_coworker.bridge import (
     inbox,
     linear,
@@ -21,6 +22,94 @@ from ansi_coworker.bridge import (
 
 
 class ReceiverTest(Example):
+    async def test_only_signed_rejections_produce_a_private_setup_hint(self):
+        private = "private actor and message"
+        rejected = dict(event(), promptContext=private)
+        rejected["agentSession"]["creatorId"] = private
+        await self.deliver(rejected, tamper=True, expected=401)
+        self.assertIsNone(managed.rejected_session(self.db))
+        await self.deliver(rejected, expected=403)
+        hint, receipt = guided.delivery(self.db, "marker", "question", since=0)
+        self.assertIsNone(receipt)
+        self.assertIn("HTTP 403", hint)
+        self.assertIn("allowed", hint)
+        self.assertNotIn(
+            private,
+            str(tuple(self.db.execute("SELECT * FROM rejected_session").fetchone())),
+        )
+        self.assertIsNone(managed.rejected_session(self.db, time.time() + 1))
+        self.assertFalse(self.db.execute("SELECT 1 FROM inbox").fetchone())
+        await self.deliver(event())
+        self.assertIsNone(managed.rejected_session(self.db))
+
+    async def test_signed_application_uuid_starts_without_github_and_survives_restart(
+        self,
+    ):
+        self.assertIsNone(self.config.github)
+        start = dict(event(), oauthClientId=APPLICATION_ID)
+        await self.deliver(start)
+        await self.activity("thought")
+        await self.client.close()
+        with patch.object(
+            linear.Linear, "graphql", side_effect=AssertionError
+        ) as lookup:
+            await self.start_receiver()
+            await self.deliver(start)
+            await self.deliver(
+                dict(event(prompt="answer"), oauthClientId=APPLICATION_ID)
+            )
+            lookup.assert_not_awaited()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM inbox").fetchone()[0], 2)
+        stop = dict(event(prompt="stop"), oauthClientId=APPLICATION_ID)
+        stop["agentActivity"]["signal"] = "stop"
+        await self.deliver(stop)
+        self.assertTrue(self.db.execute("SELECT stopped FROM threads").fetchone()[0])
+
+    async def test_existing_grant_resolves_verified_application_on_receiver_start(self):
+        await self.client.close()
+        self.db.execute("DELETE FROM linear_application")
+        await self.start_receiver()
+        await self.deliver(dict(event(), oauthClientId=APPLICATION_ID))
+        await self.activity("thought")
+        await self.deliver(
+            dict(
+                event(), type="OAuthApp", action="revoked", oauthClientId=APPLICATION_ID
+            )
+        )
+        await self.deliver(event("later"), expected=403)
+
+    async def test_wrong_application_lookup_cannot_authorize_another_id(self):
+        await self.client.close()
+        self.db.execute("DELETE FROM linear_application")
+        with patch.object(
+            linear.Linear,
+            "graphql",
+            return_value={
+                "applicationInfo": {"id": APPLICATION_ID, "clientId": "other"}
+            },
+        ):
+            await self.start_receiver()
+        await self.deliver(dict(event(), oauthClientId=APPLICATION_ID), expected=403)
+        self.assertIn("OAuth app", managed.rejected_session(self.db))
+        await self.deliver(event())
+        await self.activity("thought")
+
+    async def test_unavailable_application_lookup_retries_on_restart(self):
+        await self.client.close()
+        self.db.execute("DELETE FROM linear_application")
+        with patch.object(linear.Linear, "graphql", side_effect=linear.Failure()):
+            await self.start_receiver()
+            await self.deliver(
+                dict(event(), oauthClientId=APPLICATION_ID), expected=403
+            )
+        await self.deliver(event())
+        await self.activity("thought")
+        await self.client.close()
+        await self.start_receiver()
+        await self.deliver(dict(event("next"), oauthClientId=APPLICATION_ID))
+        await self.activity("thought", "next")
+
     async def test_publish_recovery_reuses_one_reservation(self):
         await self.deliver(event())
         await self.activity("thought")

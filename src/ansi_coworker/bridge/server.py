@@ -14,7 +14,7 @@ from aiohttp import ClientSession, ClientTimeout, web
 
 from . import checkpoints, github, inbox, projects, specialist, state, workflow
 from .linear import SOURCE, Config, Failure, Linear, Uncertain, authorize
-from .webhooks import accept, identifier, signed_json, verify
+from .webhooks import SessionDenied, accept, identifier, signed_json, verify
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +190,7 @@ def application(root, db, config, *, linear_only=False):
                     github.reconcile(db, config)
                 state.wake(root, "listener")
                 linear = Linear(db, config, http, root=root)
+                await linear.bind_application()
                 writer = asyncio.create_task(dispatch(linear, sock, root))
                 try:
                     yield
@@ -207,6 +208,7 @@ def application(root, db, config, *, linear_only=False):
             raise web.HTTPBadRequest(
                 text="Installation failed. Start a new authorization."
             ) from None
+        await linear.bind_application()
         state.wake(root, "writer")
         state.wake(root, "listener")
         return web.Response(
@@ -219,7 +221,22 @@ def application(root, db, config, *, linear_only=False):
             raise web.HTTPUnsupportedMediaType()
         raw = await request.read()
         event = verify(raw, request.headers.get("Linear-Signature", ""), config.signing)
-        accept(db, config, request.headers.get("Linear-Delivery"), event)
+        try:
+            accept(db, config, request.headers.get("Linear-Delivery"), event)
+        except web.HTTPClientError as error:
+            # Only a verified delivery can update diagnostics. Never keep
+            # rejected payloads, actor IDs, headers or provider error text.
+            if event.get("type") == "AgentSessionEvent":
+                problem = "Check the session payload and delivery headers."
+                if isinstance(error, SessionDenied):
+                    problem = error.problem
+                elif error.status == 413:
+                    problem = "Try a shorter message on a new issue."
+                db.execute(
+                    "INSERT OR REPLACE INTO rejected_session VALUES(1,?,?,?)",
+                    (time.time(), error.status, problem),
+                )
+            raise
         state.wake(root, "writer")
         state.wake(root, "listener")
         return web.Response()
