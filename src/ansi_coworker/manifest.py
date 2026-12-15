@@ -58,21 +58,19 @@ button:hover {{background:#ffd096}}
 </style>
 <main><code>ansi-coworker / GitHub</code>
 <h1>Register a private GitHub App</h1>
-<p>Review these permissions for <strong>{account}</strong> on GitHub.
-You’ll choose repositories when you install the app.</p>
+<p>Review these permissions for <strong>{account}</strong> on GitHub.</p>
 <ul><li>Read and write repository contents and pull requests</li>
 <li>Read issues</li><li>{feedback}</li></ul>
-<p>After approval, return to the terminal to finish setup.</p>
+<p>After approval, GitHub will ask where to install the app.
+Choose repositories, then return to the terminal.</p>
 <form action="https://github.com{owner}/settings/apps/new?state={nonce}" method="post">
 <input type="hidden" name="manifest" value="{data}">
 <button type="submit">Continue to GitHub</button></form></main></html>"""
 
 
-def registration_app(host, ticket, nonce, organization, hook, result):
-    page = form(organization, "http://" + host + "/callback", nonce, hook)
-
+def registration_app(host, ticket, nonce, page, approval, destination):
     async def start(request):
-        if request.host != host or result.done():
+        if request.host != host or approval.done():
             raise web.HTTPNotFound()
         return web.Response(
             text=page,
@@ -85,17 +83,22 @@ def registration_app(host, ticket, nonce, organization, hook, result):
         codes = query.getall("code", [])
         if (
             request.host != host
-            or result.done()
+            or approval.done()
             or query.getall("state", []) != [nonce]
             or len(codes) != 1
             or not re.fullmatch(r"[a-zA-Z0-9_-]{1,256}", codes[0])
         ):
             return web.Response(status=400, headers=HEADERS)
-        result.set_result(codes[0])
-        return web.Response(
-            text="Return to the terminal to install the App and choose repositories.",
-            headers=HEADERS,
-        )
+        # Claim the code before waiting. Closing the tab must not cancel setup.
+        approval.set_result(codes[0])
+        url = await asyncio.shield(destination)
+        if url is None:
+            return web.Response(
+                status=502,
+                text="Setup could not finish registration. Check the terminal for details.",
+                headers=HEADERS,
+            )
+        return web.Response(status=303, headers={**HEADERS, "Location": url})
 
     app = web.Application()
     app.router.add_get("/" + ticket, start, allow_head=False)
@@ -103,15 +106,18 @@ def registration_app(host, ticket, nonce, organization, hook, result):
     return app
 
 
-async def register(organization, hook, show_link):
+async def register(target, config, organization, hook, show_link):
     ticket, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    result = asyncio.get_running_loop().create_future()
+    loop = asyncio.get_running_loop()
+    approval = loop.create_future()
+    destination = loop.create_future()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         host = f"127.0.0.1:{port}"
+        page = form(organization, f"http://{host}/callback", nonce, hook)
         runner = web.AppRunner(
-            registration_app(host, ticket, nonce, organization, hook, result),
+            registration_app(host, ticket, nonce, page, approval, destination),
             access_log=None,
         )
         await runner.setup()
@@ -119,12 +125,17 @@ async def register(organization, hook, show_link):
             await web.SockSite(runner, sock).start()
             show_link(f"http://{host}/{ticket}", port)
             try:
-                return await asyncio.wait_for(result, 600)
+                code = await asyncio.wait_for(approval, 600)
             except TimeoutError:
                 raise ValueError(
                     "Registration timed out. Repeat setup --github."
                 ) from None
+            reg = await asyncio.to_thread(exchange, target, config, code, hook)
+            destination.set_result(reg.install_url)
+            return reg
         finally:
+            if not destination.done():
+                destination.set_result(None)
             await runner.cleanup()
 
 
@@ -134,6 +145,10 @@ class Registration:
     slug: str
     hook: str
     signing: str
+
+    @property
+    def install_url(self):
+        return f"https://github.com/apps/{self.slug}/installations/new"
 
     def key(self, target):
         return target.state / f"github-app-{self.app_id}.pem"

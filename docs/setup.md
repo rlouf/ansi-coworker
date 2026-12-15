@@ -326,15 +326,16 @@ the issue. Creating branches and PRs can trigger GitHub Actions.
    and open the private link in your browser within ten minutes.
    If you’re using SSH, first paste the command from setup into a second
    terminal on the computer with your browser. Enter your usual SSH alias
-   or `user@host` when prompted. Leave the command running until GitHub
-   returns you to setup, then press Ctrl+C in the second terminal.
+   or `user@host` when prompted. Leave the command running until the GitHub
+   installation page loads, then press Ctrl+C in the second terminal.
 3. Choose **Continue to GitHub**. Review the prefilled private app and
    approve creation. GitHub generates the App key and webhook secret. The
    wizard exchanges the one-use code and stores the key as
    `github-app-<id>.pem` in your private state directory. Keep this file.
-4. Follow the installation link, choose **All repositories** or **Only
-   select repositories** in GitHub and return to the terminal. Press
-   Enter to discover the installation. Verify the owner and repository
+4. The same browser tab opens GitHub’s installation page. If it doesn’t,
+   open the installation link printed in the terminal. Choose **All
+   repositories** or **Only select repositories**, then click **Install**.
+   Return to the wizard and press Enter. Verify the owner and repository
    count. The account owner can give PR feedback by default. For an
    organization, choose one trusted GitHub username.
 5. Apply the connection. When the receiver is running, the wizard tests
@@ -342,8 +343,10 @@ the issue. Creating branches and PRs can trigger GitHub Actions.
    request. Check a real delivery on your next linked draft.
 
 Creating the App in GitHub is separate from activating it locally. If
-you pause after the key is saved, choose registration again to resume with
-`github-app.pending`. Declining activation keeps the registration and key.
+you pause after the key is saved, run `./ansi-coworker setup --github`
+and choose **Resume GitHub App installation**. The wizard reads
+`github-app.pending` and prints the installation link again. Declining
+activation keeps the registration and key.
 To abandon it, delete the unused App in GitHub before removing its private
 key and pending registration from local state.
 

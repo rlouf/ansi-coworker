@@ -5,11 +5,14 @@ import html
 import io
 import json
 import re
+import tempfile
 import time
 import unittest
 from contextlib import closing, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import test_setup
 from aiohttp import ClientSession, UnixConnector
@@ -32,11 +35,18 @@ from ansi_coworker import (
     wizard,
 )
 from ansi_coworker.bridge import linear, state
-from ansi_coworker.github_app import App
+from ansi_coworker.github_app import App, GitHubError
 
 REDIRECT = ORIGIN + settings.CALLBACK
 HOOK = ORIGIN + "/webhooks/github"
 SIGN = "fixture webhook secret value"
+APP_RESPONSE = {
+    "id": 35,
+    "slug": "test-agent",
+    "pem": "-----BEGIN PRIVATE KEY-----\nfixture",
+    "webhook_secret": SIGN,
+}
+INSTALL_URL = "https://github.com/apps/test-agent/installations/new"
 END = {"hasNextPage": False, "endCursor": None}
 USER = {
     "id": OWNER,
@@ -71,9 +81,6 @@ class Browser(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.get(url + "?state=good&code=x")).status, 400)
 
     async def test_private_link_pkce_and_socket_are_temporary(self):
-        import tempfile
-        from pathlib import Path
-
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "callback.sock"
             config = directory.Credentials("client", SECRET, REDIRECT)
@@ -131,14 +138,21 @@ class Browser(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(linear.Failure):
             await directory.directory(api, "access", TEAM)
 
-    async def test_github_browser_form_is_private_and_never_contains_keys(self):
+    async def test_github_saves_registration_before_redirecting_to_install(self):
         link = asyncio.get_running_loop().create_future()
+        target = SimpleNamespace(
+            state=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        )
+        config = SimpleNamespace(secret=SECRET, signing=SIGNING)
         with (
             patch.object(ui, "private_link", side_effect=link.set_result),
+            patch.object(manifest, "api", return_value=APP_RESPONSE) as post,
             redirect_stdout(io.StringIO()) as output,
         ):
             task = asyncio.create_task(
-                manifest.register("example", HOOK, github_setup.registration_link)
+                manifest.register(
+                    target, config, "example", HOOK, github_setup.registration_link
+                )
             )
             url = await asyncio.wait_for(link, 2)
             port = urlsplit(url).port
@@ -169,21 +183,61 @@ class Browser(unittest.IsolatedAsyncioTestCase):
                 for params in (
                     {"state": "bad", "code": "a"},
                     {"state": nonce, "code": "../../"},
+                    {"state": nonce, "code": ["a", "b"]},
                 ):
-                    self.assertEqual(
-                        (await client.get(callback, params=params)).status, 400
-                    )
+                    async with client.get(
+                        callback, params=params, allow_redirects=False
+                    ) as response:
+                        self.assertEqual(response.status, 400)
                     self.assertFalse(task.done())
-                self.assertEqual(
-                    (
-                        await client.get(
-                            callback, params={"state": nonce, "code": "xyz"}
-                        )
-                    ).status,
-                    200,
-                )
-            self.assertEqual(await asyncio.wait_for(task, 2), "xyz")
+                    post.assert_not_called()
+                async with client.get(
+                    callback,
+                    params={"state": nonce, "code": "xyz"},
+                    allow_redirects=False,
+                ) as response:
+                    self.assertEqual(response.status, 303)
+                    self.assertEqual(response.headers["Location"], INSTALL_URL)
+                    self.assertEqual(response.headers["Referrer-Policy"], "no-referrer")
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    self.assertEqual(await response.read(), b"")
+                    saved = manifest.resume(target, config)
+                    self.assertEqual(saved.key(target).read_text(), APP_RESPONSE["pem"])
+            self.assertEqual(await asyncio.wait_for(task, 2), saved)
+            post.assert_called_once_with(None, "/app-manifests/xyz/conversions", {})
             self.assertNotIn(nonce, output.getvalue())
+            self.assertNotIn(SIGN, output.getvalue())
+
+    async def test_failed_registration_keeps_provider_errors_out_of_the_browser(self):
+        link = asyncio.get_running_loop().create_future()
+        with (
+            patch.object(
+                manifest.secrets, "token_urlsafe", side_effect=["ticket", "nonce"]
+            ),
+            patch.object(manifest, "api", side_effect=GitHubError("private error")),
+        ):
+            task = asyncio.create_task(
+                manifest.register(
+                    None, None, "", "", lambda url, port: link.set_result(url)
+                )
+            )
+            callback = urljoin(await asyncio.wait_for(link, 2), "/callback")
+            async with (
+                ClientSession() as client,
+                client.get(
+                    callback,
+                    params={"state": "nonce", "code": "xyz"},
+                    allow_redirects=False,
+                ) as response,
+            ):
+                self.assertEqual(response.status, 502)
+                self.assertNotIn("Location", response.headers)
+                body = await response.text()
+                self.assertIn("terminal", body)
+                self.assertNotIn("private error", body)
+                self.assertNotIn("xyz", body)
+            with self.assertRaisesRegex(GitHubError, "private error"):
+                await asyncio.wait_for(task, 2)
 
 
 class Connections(unittest.TestCase):
@@ -367,27 +421,24 @@ class Connections(unittest.TestCase):
     def test_manifest_recovers_after_registration_without_another_key(self):
         target = self.prepared()
         config = managed.settings(target)[1]
-        response = {
-            "id": 35,
-            "slug": "test-agent",
-            "pem": "-----BEGIN PRIVATE KEY-----\nfixture",
-            "webhook_secret": SIGN,
-        }
+
+        async def approve(target, config, organization, hook, show_link):
+            return manifest.exchange(target, config, "one-use-code", hook)
+
         with (
-            patch.object(manifest, "api", return_value=response) as post,
-            patch.object(manifest, "register", return_value="one-use-code"),
+            patch.object(manifest, "api", side_effect=[APP_RESPONSE, []]),
+            patch.object(manifest, "register", side_effect=approve) as register,
             patch.object(manifest, "app_jwt", return_value="jwt"),
             patch(
                 "click.termui.visible_prompt_func", side_effect=["", "", "y", "", "n"]
             ),
         ):
-            post.side_effect = [response, []]
             with self.assertRaisesRegex(ValueError, "Resume"):
                 github_setup.register_app(target, config)
-            self.assertEqual(
-                post.call_args_list[0].args[1],
-                "/app-manifests/one-use-code/conversions",
+            register.assert_awaited_once_with(
+                target, config, "", HOOK, github_setup.registration_link
             )
+            self.assertIn(INSTALL_URL, self.output.getvalue())
         marker = manifest.pending(target)
         self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
         with (
@@ -398,6 +449,7 @@ class Connections(unittest.TestCase):
         ):
             app, sign = github_setup.register_app(target, config)
         self.assertEqual(app.installation, "237")
+        self.assertEqual(self.output.getvalue().count(INSTALL_URL), 2)
         self.assertEqual(sign, SIGN)
         self.assertEqual(
             (target.state / "github-app-35.pem").stat().st_mode & 0o777, 0o600
@@ -417,6 +469,7 @@ class Connections(unittest.TestCase):
             patch("click.termui.visible_prompt_func", side_effect=["", "", "y"]),
         ):
             github_setup.setup(target)
+        self.assertIn("Resume GitHub App installation", self.output.getvalue())
         self.assertFalse(marker.exists())
         saved = github_connection.load(target)
         self.assertEqual(saved.repo, "someone/*")

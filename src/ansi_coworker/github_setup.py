@@ -136,7 +136,9 @@ def registration_link(url, port):
         "(printf 'SSH alias or user@host > ' && IFS= read -r dest && "
         f'ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:{port}:127.0.0.1:{port} -- "$dest")',
     )
-    ui.note("After login, leave that terminal open. Press Ctrl+C there after approval.")
+    ui.note(
+        "Keep that terminal open until the installation page loads, then press Ctrl+C there."
+    )
     ui.space()
     ui.note("Open this private link and approve the app on GitHub within ten minutes.")
     ui.private_link(url)
@@ -147,6 +149,7 @@ def register_app(target, config):
     reg = manifest.resume(target, config)
     if reg:
         ui.ok(f"Resuming GitHub App {reg.slug}")
+        label = "Open this link to install the app and choose repositories"
     else:
         ui.heading("Register a private GitHub App")
         ui.note(
@@ -177,17 +180,17 @@ def register_app(target, config):
             ui.confirm("Register this App in your browser and save its key here?"),
             "Registration cancelled.",
         )
-        code = asyncio.run(manifest.register(organization, hook, registration_link))
-        reg = manifest.exchange(target, config, code, hook)
+        reg = asyncio.run(
+            manifest.register(target, config, organization, hook, registration_link)
+        )
+        ui.ok("App registered. Continue in your browser to choose repositories.")
+        label = "If the installation page didn’t open, use this link"
     if reg.hook and reg.hook != origin + "/webhooks/github":
         ui.value(
             "Update the GitHub App webhook before continuing",
             origin + "/webhooks/github",
         )
-    ui.value(
-        "Install the app on GitHub and select repositories",
-        f"https://github.com/apps/{reg.slug}/installations/new",
-    )
+    ui.value(label, reg.install_url)
     while True:
         ui.ask("Press Enter after installation")
         if app := manifest.installation(target, reg):
@@ -358,7 +361,9 @@ def setup(target):
         "Number",
         [
             (
-                "Register a GitHub App in your browser",
+                "Resume GitHub App installation"
+                if current.registration
+                else "Register a GitHub App in your browser",
                 "Clone, edit and open draft PRs in installed repositories",
                 "Choose the App for coding. You decide which repositories it can access. Enable PR feedback to have ansi revise drafts from your comments.",
             ),
