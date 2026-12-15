@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -159,9 +160,33 @@ def upload(path, offset, data):
     return {"received": offset + len(chunk)}
 
 
-def commit(path, parent, digest, title, description):
+def submission(db, request, path, digest, head):
+    """A retry must present the exact bytes that produced the reserved commit."""
     raw = (path / "submission").read_bytes()
     check(hashlib.sha256(raw).hexdigest() == digest, "Incomplete submission. Retry.")
+    if head:
+        saved = db.execute(
+            "SELECT digest FROM repo_submissions WHERE request=?", (request,)
+        ).fetchone()
+        # A pre-upgrade reservation cannot prove which upload was accepted.
+        check(
+            saved, "No saved upload digest. Check GitHub before starting a new request."
+        )
+        check(
+            saved["digest"] == digest,
+            "The upload changed. Retry with the original files or start a new request.",
+        )
+    return raw
+
+
+@contextmanager
+def reserve(db, request, digest):
+    with state.transaction(db):
+        db.execute("INSERT INTO repo_submissions VALUES(?,?)", (request, digest))
+        yield
+
+
+def commit(path, parent, raw, title, description):
     changes = json.loads(raw)
     check(isinstance(changes, list) and changes, "Select the files to publish.")
     bare = path / "objects.git"
@@ -202,6 +227,18 @@ def commit(path, parent, digest, title, description):
         "-p",
         parent,
         data=f"{title}\n\n{description}\n".encode(),
+    )
+
+
+def push(bare, token, repo, ref, expected, head):
+    """An empty expectation allows creation only. A revision requires its exact parent."""
+    git(
+        bare,
+        "push",
+        f"--force-with-lease={ref}:{expected}",
+        remote(repo),
+        f"{head}:{ref}",
+        token=token,
     )
 
 
@@ -265,17 +302,19 @@ def publish(db, app, request, repo, path, args, active):
     job = db.execute(
         "SELECT * FROM repo_changes WHERE request=?", (request,)
     ).fetchone()
+    raw = submission(db, request, path, args["digest"], job and job["head"])
     if job and job["number"]:
-        return {"url": github.draft_url(db, request)}
+        return {"url": github.draft_url(db, request), "sha": job["head"]}
     repo_id, base, parent = json.loads((path / "metadata").read_text())
     if not job:
-        head = commit(path, parent, args["digest"], title, description)
+        head = commit(path, parent, raw, title, description)
         branch = "ansi/" + uuid4().hex
         # Freeze the exact bytes and destination before crossing the network.
-        db.execute(
-            "INSERT INTO repo_changes VALUES(?,?,?,?,?,?,?,?,NULL)",
-            (request, repo_id, base, parent, branch, head, title, description),
-        )
+        with reserve(db, request, args["digest"]):
+            db.execute(
+                "INSERT INTO repo_changes VALUES(?,?,?,?,?,?,?,?,NULL)",
+                (request, repo_id, base, parent, branch, head, title, description),
+            )
         job = db.execute(
             "SELECT * FROM repo_changes WHERE request=?", (request,)
         ).fetchone()
@@ -293,15 +332,7 @@ def publish(db, app, request, repo, path, args, active):
         check(existing == f"{job['head']}\t{ref}", "The branch changed. Check GitHub.")
     else:
         active()
-        # The empty expected value enforces creation only, even if a ref races us.
-        git(
-            bare,
-            "push",
-            "--force-with-lease=" + ref + ":",
-            remote(repo),
-            f"{job['head']}:{ref}",
-            token=token,
-        )
+        push(bare, token, repo, ref, "", job["head"])
     number = pull_request(token, repo, job, active)
     with state.transaction(db):
         row = active()
@@ -329,6 +360,7 @@ def revise(db, app, repo, path, args, active, revision):
     """Append one direct child to our draft. Never create or retarget a PR here."""
     request = revision["request"]
     url = github.draft_url(db, revision["draft"])
+    raw = submission(db, request, path, args["digest"], revision["head"])
     if revision["confirmed"]:
         return {"url": url, "sha": revision["head"]}
     repo_id, branch, parent = json.loads((path / "metadata").read_text())
@@ -337,7 +369,7 @@ def revise(db, app, repo, path, args, active, revision):
         == (revision["repo_id"], revision["branch"], revision["expected"]),
         "The draft changed since checkout. Check GitHub.",
     )
-    head = revision["head"] or commit(path, parent, args["digest"], *message(args))
+    head = revision["head"] or commit(path, parent, raw, *message(args))
     token = app.token(repo, write=True)
     current = draft_head(token, repo, revision, *identity(token, repo))
     check(
@@ -346,10 +378,11 @@ def revise(db, app, repo, path, args, active, revision):
     )
     if not revision["head"]:
         # A retry must reuse this exact commit, including after a lost push reply.
-        db.execute(
-            "UPDATE repo_revisions SET parent=?,head=? WHERE request=?",
-            (parent, head, request),
-        )
+        with reserve(db, request, args["digest"]):
+            db.execute(
+                "UPDATE repo_revisions SET parent=?,head=? WHERE request=?",
+                (parent, head, request),
+            )
     if current != head:
         bare = path / "objects.git"
         ref = "refs/heads/" + branch
@@ -361,14 +394,7 @@ def revise(db, app, repo, path, args, active, revision):
         try:
             # Compare the exact ref again on the server. Even deleting the
             # branch after the API check must not let us recreate it.
-            git(
-                bare,
-                "push",
-                f"--force-with-lease={ref}:{parent}",
-                remote(repo),
-                f"{head}:{ref}",
-                token=token,
-            )
+            push(bare, token, repo, ref, parent, head)
         except (GitHubError, subprocess.TimeoutExpired):
             if (
                 git(bare, "ls-remote", "--refs", remote(repo), ref, token=token)

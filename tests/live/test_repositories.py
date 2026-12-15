@@ -256,6 +256,53 @@ class RepositoryTest(unittest.TestCase):
             request, TARGET, root, "Revise", "Tested", ["hello.py"]
         )
 
+    def check_replay(self, path, publish):
+        original = path.read_bytes()
+        with (
+            patch.object(repositories, "push", side_effect=GitHubError("offline")),
+            self.assertRaisesRegex(GitHubError, "offline"),
+        ):
+            publish()
+        # Each tool call opens a new connection. Check both an interrupted
+        # reservation and an already confirmed receipt.
+        for stage in ("reserved", "confirmed"):
+            with self.subTest(stage=stage):
+                path.write_text("print('different upload')\n")
+                self.token.reset_mock()
+                with self.assertRaisesRegex(GitHubError, "upload changed"):
+                    publish()
+                self.token.assert_not_called()
+                path.write_bytes(original)
+                publish()
+                self.assertEqual(len(self.pulls), 1)
+                branch = self.pulls[0]["head"]["ref"]
+                self.assertEqual(
+                    command(self.remotes[TARGET], "show", branch + ":hello.py"),
+                    original.decode().strip(),
+                )
+
+    def test_draft_replay_checks_original_upload(self):
+        root = self.checkout()
+        path = root / "hello.py"
+        path.write_text("print('first upload')\n")
+        self.check_replay(path, lambda: self.submit(root))
+
+    def test_revision_replay_checks_original_upload(self):
+        self.open_draft()
+        request = self.review()
+        self.check_replay(
+            self.home / "guest" / request / "hello.py", self.edit(request)
+        )
+
+    def test_legacy_receipt_cannot_be_rebound_to_an_upload(self):
+        self.open_draft()
+        self.db.execute("DELETE FROM repo_submissions")
+        self.token.reset_mock()
+        with self.assertRaisesRegex(GitHubError, "No saved upload digest"):
+            self.submit(self.home / "guest" / TARGET)
+        self.token.assert_not_called()
+        self.assertTrue(github.draft_url(self.db, REQUEST))
+
     def test_owner_feedback_builds_on_latest_draft_and_recovers_lost_push(self):
         branch = self.open_draft()
         remote = self.remotes[TARGET]

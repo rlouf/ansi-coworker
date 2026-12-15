@@ -329,6 +329,11 @@ branch to still point to the last commit ansi published. A concurrent push
 blocks the update. A personal token or a watch on an unrelated PR grants
 no write access.
 
+The first submission reserves one exact upload for that request. After a
+network interruption, retry with the same files in the same order. For a
+different change, start a new request. For a reservation made before upload
+digests were recorded, check GitHub for the existing branch or draft first.
+
 Unwatching cancels outstanding feedback for that PR. Linear Stop or issue
 closure ends all watches in the affected thread. A reply already sent or
 a push already in flight cannot be recalled. To disable the integration, remove the GitHub
