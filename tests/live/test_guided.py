@@ -30,6 +30,7 @@ from ansi_coworker import (
     control,
     endpoints,
     funnel,
+    github_setup,
     guided,
     managed,
     operations,
@@ -753,6 +754,41 @@ class Terminal(unittest.TestCase):
                 else:
                     self.assertEqual(output.count("Waiting"), 1)
                     self.assertNotIn("\033", output)
+
+    def test_github_ssh_command_pastes_as_one_line_on_a_narrow_terminal(self):
+        url = "http://127.0.0.1:41234/private-ticket"
+        with (
+            patch.dict(os.environ, COLUMNS="38", TERM="xterm-256color", NO_COLOR=""),
+            redirect_stdout(io.StringIO()) as stream,
+            patch.object(stream, "isatty", return_value=True),
+            patch.object(ui, "private_link") as private,
+        ):
+            github_setup.registration_link(url, 41234)
+        private.assert_called_once_with(url)
+        output = unstyle(stream.getvalue())
+        self.assertNotIn("private-ticket", output)
+        (command,) = [line for line in output.splitlines() if "ssh -N" in line]
+        # Capture the pasted command's arguments without contacting a server.
+        result = subprocess.run(
+            ["/bin/sh", "-c", 'ssh() { printf "\\n%s" "$@"; }\n' + command],
+            input="my-alias\n",
+            text=True,
+            capture_output=True,
+            check=True,
+            env={"PATH": ""},
+        )
+        self.assertEqual(
+            result.stdout.splitlines()[1:],
+            [
+                "-N",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-L",
+                "127.0.0.1:41234:127.0.0.1:41234",
+                "--",
+                "my-alias",
+            ],
+        )
 
     def test_copyable_urls_on_a_narrow_terminal(self):
         with (

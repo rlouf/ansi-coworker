@@ -323,9 +323,11 @@ the issue. Creating branches and PRs can trigger GitHub Actions.
    own account or type your organization login. Leave PR feedback on to
    receive comments, inline comments and submitted reviews on linked PRs.
 2. Review the permissions and the webhook address. Approve registration
-   and open the private link on the setup computer. Over SSH, first forward
-   the port printed in the terminal using the displayed `-L` option.
-   The link expires in ten minutes.
+   and open the private link in your browser within ten minutes.
+   If you’re using SSH, first paste the command from setup into a second
+   terminal on the computer with your browser. Enter your usual SSH alias
+   or `user@host` when prompted. Leave the command running until GitHub
+   returns you to setup, then press Ctrl+C in the second terminal.
 3. Choose **Continue to GitHub**. Review the prefilled private app and
    approve creation. GitHub generates the App key and webhook secret. The
    wizard exchanges the one-use code and stores the key as

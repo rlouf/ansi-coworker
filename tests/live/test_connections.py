@@ -141,6 +141,9 @@ class Browser(unittest.IsolatedAsyncioTestCase):
                 manifest.register("example", HOOK, github_setup.registration_link)
             )
             url = await asyncio.wait_for(link, 2)
+            port = urlsplit(url).port
+            self.assertIn(f"-L 127.0.0.1:{port}:127.0.0.1:{port}", output.getvalue())
+            self.assertNotIn(urlsplit(url).path, output.getvalue())
             async with ClientSession() as client:
                 async with client.get(
                     url, headers={"Host": "remote.example"}

@@ -129,10 +129,16 @@ def read_app(config):
 
 
 def registration_link(url, port):
-    ui.note(
-        "Open the private link on this computer and approve the app on GitHub. It expires in ten minutes."
+    # Only the client knows the SSH alias, which may include a jump host.
+    ui.space()
+    ui.value(
+        "Using SSH? Paste this in a second terminal on your local computer",
+        "(printf 'SSH alias or user@host > ' && IFS= read -r dest && "
+        f'ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:{port}:127.0.0.1:{port} -- "$dest")',
     )
-    ui.note(f"Over SSH, forward port {port} first with -L {port}:127.0.0.1:{port}.")
+    ui.note("After login, leave that terminal open. Press Ctrl+C there after approval.")
+    ui.space()
+    ui.note("Open this private link and approve the app on GitHub within ten minutes.")
     ui.private_link(url)
 
 
