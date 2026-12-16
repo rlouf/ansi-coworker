@@ -11,7 +11,8 @@ from .operations import Probe, Tool
 def prepare_tools(installation):
     current = operations.inspect(installation, model=False)
     prompts = {
-        Tool.QEMU: f"Install {QEMU_PACKAGES.get(os.uname().machine)} with sudo apt-get for the microVM?",
+        Tool.QEMU: f"Install {' '.join(QEMU_PACKAGES.get(os.uname().machine, ()))} with sudo apt-get for the microVM?",
+        Tool.IPXE: "Install ipxe-qemu with sudo apt-get for the missing efi-virtio.rom?",
         Tool.KVM: "Give this account access to /dev/kvm with sudo usermod -aG kvm?",
         Tool.SESSION: "Continue setup in the kvm group for this session?",
         Tool.VFKIT: "Install vfkit with Homebrew for ansi's microVM?",

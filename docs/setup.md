@@ -59,7 +59,7 @@ at logout. Choose this mode to try a temporary Cloudflare Quick Tunnel.
 On a DGX Spark, sign in over SSH as a regular user. Check that `uname -m`
 prints `aarch64` and `test -c /dev/kvm && echo "KVM present"` succeeds.
 Use the Linux installer above. It selects the native archive. Setup offers
-`qemu-system-arm` on ARM64 or `qemu-system-x86` on x86-64. If you just
+`qemu-system-arm` and `ipxe-qemu` on ARM64 or `qemu-system-x86` on x86-64. If you just
 joined the kvm group, reboot to refresh the systemd user manager's groups.
 
 Choose **2 · Always on** to start at boot and restart after a crash. Use
@@ -240,6 +240,25 @@ variables and absolute paths. For systemd, follow the
 host tools, asking for app secrets or making model requests. If the machine cannot run a guest,
 try `make demo` in a checkout. The
 offline example uses Make and Python 3.11+.
+
+### If QEMU cannot find efi-virtio.rom
+
+On ARM64 Ubuntu, a minimal QEMU install can omit the firmware for the
+network device that prepares the first guest image. Run `ansi-coworker setup`
+and accept the `ipxe-qemu` repair. If you already connected Linear, choose
+**Repair host or service configuration**. You can also fix an earlier
+installation with the following commands.
+
+```sh
+sudo apt-get update
+sudo apt-get install ipxe-qemu
+ansi-coworker start
+ansi-coworker doctor --only services --only https
+```
+
+Keep your Linear app, credentials and Funnel address. If first startup
+failed before the services were enabled, run `ansi-coworker setup` and
+choose **Startup** to enable **Always on**.
 
 ### If ansi doctor fails during setup
 

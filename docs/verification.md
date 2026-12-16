@@ -36,7 +36,7 @@ non-loopback Python socket connections.
 Keep the release's `ansi`, `ansi-runtime` and `ansi-shell-guest` together
 on `PATH`. For [guest setup](https://github.com/rlouf/ansi/blob/v0.11.0/crates/shell/LINUX.md),
 run as a regular user with access to `/dev/kvm`. Install `qemu-system-x86`
-on x86-64 or `qemu-system-arm` on arm64. The temporary profile downloads
+on x86-64 or `qemu-system-arm` and `ipxe-qemu` on ARM64. The temporary profile downloads
 the [matching boot bundle](runtime.md#linux-guest-boot) and OCI image.
 It uses the release kernel and initramfs unchanged. An explicit VM run fails if the host lacks KVM.
 All these profiles use synthetic provider data and scripted model replies.
@@ -62,7 +62,9 @@ Successful profiles write JSON to `.state/test-results/`. The
 [regression workflow](../.github/workflows/regression.yml) runs the offline
 and checksum-pinned release suites on pull requests and main. It runs the
 guest test when the hosted runner has working KVM and QEMU, and records
-a notice otherwise. Enable **drafts** in a manual workflow run for the
+a notice otherwise. ARM64 runners also initialize the image builder's
+network device on a paused QEMU machine to check its firmware without KVM.
+Enable **drafts** in a manual workflow run for the
 optional publishing profile. No app, model or publishing secrets are provided.
 Only the named JSON reports are archived for 14 days. Raw journals,
 databases, model inputs, webhook bodies and signed URLs stay out of the reports.

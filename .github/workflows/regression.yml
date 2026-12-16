@@ -147,13 +147,20 @@ jobs:
           "$RUNNER_TEMP/actionlint" .github/workflows/*.yml config/packing-ci.yml
       - run: make test-runtime
         if: matrix.profile == 'release'
-      - name: Prepare KVM for the hosted runner and its service accounts
+      - name: Check the ARM64 image builder network device and prepare KVM
         if: runner.environment == 'github-hosted'
         run: |
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+            sudo apt-get install -y --no-install-recommends qemu-system-arm ipxe-qemu
+            .venv/bin/python -I -c 'from ansi_coworker import host; assert host.has_network_rom("aarch64", "qemu-system-aarch64")'
+            # A paused machine loads the NIC option ROM even on runners without KVM.
+            printf 'quit\n' | timeout 15 qemu-system-aarch64 -machine virt -accel tcg \
+              -cpu cortex-a57 -m 256 -S -nodefaults -display none -monitor stdio \
+              -nic user,model=virtio-net-pci,restrict=on
+          elif [ -c /dev/kvm ]; then
+            sudo apt-get install -y --no-install-recommends qemu-system-x86
+          fi
           if [ -c /dev/kvm ]; then
-            package=qemu-system-x86
-            if [[ "$RUNNER_ARCH" == ARM64 ]]; then package=qemu-system-arm; fi
-            sudo apt-get install -y --no-install-recommends "$package"
             # udev can reset a one-time ACL after boot. The already-running
             # user manager keeps its original groups. The host service uses kvm.
             sudo usermod -aG kvm "$(id -un)"

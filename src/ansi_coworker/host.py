@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from contextlib import closing
+from pathlib import Path
 
 from .bootstrap import ANSI_VERSION
 
@@ -142,7 +143,30 @@ def vfkit():
     return shutil.which("vfkit") or shutil.which("/opt/homebrew/bin/vfkit")
 
 
-QEMU_PACKAGES = {"x86_64": "qemu-system-x86", "aarch64": "qemu-system-arm"}
+QEMU_PACKAGES = {
+    "x86_64": ("qemu-system-x86",),
+    # Ubuntu only recommends the option ROM used by the image builder's NIC.
+    "aarch64": ("qemu-system-arm", "ipxe-qemu"),
+}
+
+
+def has_network_rom(machine, qemu):
+    if machine != "aarch64":
+        return True
+    # Ask the selected QEMU where it looks, without booting a VM or using the network.
+    paths = command(
+        qemu,
+        "-L",
+        "help",
+        raw=True,
+        env={},
+        error="Cannot inspect the QEMU firmware directories. Check qemu-system-aarch64 -L help.",
+    )
+    for path in paths.splitlines():
+        rom = Path(os.fsdecode(path)) / "efi-virtio.rom"
+        if rom.is_absolute() and rom.is_file() and os.access(rom, os.R_OK):
+            return True
+    return False
 
 
 def virtualization():
@@ -177,7 +201,12 @@ def virtualization():
         os.path.exists("/dev/kvm"),
         "Missing /dev/kvm. Enable hardware or nested virtualization.",
     )
-    require(shutil.which(f"qemu-system-{machine}"), f"install {QEMU_PACKAGES[machine]}")
+    qemu = shutil.which(f"qemu-system-{machine}")
+    require(qemu, f"Install {' '.join(QEMU_PACKAGES[machine])} for the microVM.")
+    require(
+        has_network_rom(machine, qemu),
+        "QEMU cannot find efi-virtio.rom for first boot. On Ubuntu run sudo apt-get install ipxe-qemu.",
+    )
     try:
         with open("/dev/kvm", "rb+", buffering=0) as device:
             require(fcntl.ioctl(device, 0xAE00) == 12, "unsupported KVM API version")

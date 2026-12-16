@@ -33,6 +33,7 @@ CODEX_LOGIN = (
 
 class Tool(Enum):
     QEMU = "qemu"
+    IPXE = "ipxe-qemu"
     KVM = "kvm"
     SESSION = "sg"
     VFKIT = "vfkit"
@@ -55,12 +56,12 @@ def available_tools(*, ansi_ready):
         machine = os.uname().machine
         if machine not in host.QEMU_PACKAGES or not device.is_char_device():
             return
-        if (
-            not shutil.which(f"qemu-system-{machine}")
-            and shutil.which("sudo")
-            and shutil.which("apt-get")
-        ):
-            yield Tool.QEMU
+        if shutil.which("sudo") and shutil.which("apt-get"):
+            qemu = shutil.which(f"qemu-system-{machine}")
+            if not qemu:
+                yield Tool.QEMU
+            elif not host.has_network_rom(machine, qemu):
+                yield Tool.IPXE
         if not os.access(device, os.R_OK | os.W_OK):
             import grp
             import pwd
@@ -90,14 +91,15 @@ def install_tool(tool):
             tool.value,
             error=f"Check Homebrew, then retry 'brew install {tool.value}'.",
         )
-    elif tool is Tool.QEMU:
+    elif tool in (Tool.QEMU, Tool.IPXE):
+        packages = (
+            host.QEMU_PACKAGES[os.uname().machine]
+            if tool is Tool.QEMU
+            else (tool.value,)
+        )
         for args in (
             ["update"],
-            [
-                "install",
-                "--no-install-recommends",
-                host.QEMU_PACKAGES[os.uname().machine],
-            ],
+            ["install", "--no-install-recommends", *packages],
         ):
             run(
                 "sudo",

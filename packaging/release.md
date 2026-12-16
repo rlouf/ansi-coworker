@@ -9,6 +9,11 @@ can't open the link, type `?` at the client ID prompt to print the full URL.
 If Linear reports an invalid redirect URI, [check the two URLs](https://github.com/rlouf/ansi-coworker/blob/v0.2.2/docs/setup.md#if-linear-reports-an-invalid-redirect-uri)
 on the existing OAuth app before authorizing again.
 
+On ARM64 Ubuntu, setup installs `ipxe-qemu` with QEMU and checks for
+`efi-virtio.rom` before first boot. For a minimal QEMU installation that
+already failed to start, run `sudo apt-get install ipxe-qemu` followed by
+`ansi-coworker start`. Your Linear app and settings stay in place.
+
 ### Upgrading
 
 Let active work finish and run `ansi-coworker stop`. Keep the bridge database and

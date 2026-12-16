@@ -69,7 +69,55 @@ class LinuxHost(unittest.TestCase):
                     [provision.Tool.QEMU],
                 )
                 provision.install_tool(provision.Tool.QEMU)
-                self.assertEqual(run.call_args.args[0][-1], package)
+                extra = ["ipxe-qemu"] if arch == "aarch64" else []
+                self.assertEqual(
+                    run.call_args.args[0],
+                    [
+                        "sudo",
+                        "apt-get",
+                        "install",
+                        "--no-install-recommends",
+                        package,
+                        *extra,
+                    ],
+                )
+
+    def test_existing_arm_qemu_can_repair_just_the_missing_network_rom(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch("os.uname", return_value=SimpleNamespace(machine="aarch64")),
+            patch("os.path.exists", return_value=True),
+            patch.object(Path, "is_char_device", return_value=True),
+            patch("os.access", return_value=True),
+            patch("shutil.which", side_effect=lambda name: "/usr/bin/" + name),
+            patch.object(
+                host, "command", return_value=os.fsencode(f"/missing\n{root}")
+            ) as probe,
+            patch(
+                "subprocess.run", return_value=subprocess.CompletedProcess([], 0)
+            ) as run,
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "efi-virtio.rom.*apt-get install ipxe-qemu"
+            ):
+                host.virtualization()
+            self.assertEqual(
+                probe.call_args.args, ("/usr/bin/qemu-system-aarch64", "-L", "help")
+            )
+            self.assertEqual(
+                list(provision.available_tools(ansi_ready=True)), [provision.Tool.IPXE]
+            )
+            run.assert_not_called()
+            provision.install_tool(provision.Tool.IPXE)
+            self.assertEqual(
+                run.call_args.args[0],
+                ["sudo", "apt-get", "install", "--no-install-recommends", "ipxe-qemu"],
+            )
+            (Path(root) / "efi-virtio.rom").write_bytes(b"fixture")
+            self.assertEqual(list(provision.available_tools(ansi_ready=True)), [])
+            self.assertTrue(
+                host.has_network_rom("aarch64", "/usr/bin/qemu-system-aarch64")
+            )
 
     def test_reject_other_architectures_and_missing_kvm(self):
         with patch("os.uname") as uname, patch("os.path.exists", return_value=False):
