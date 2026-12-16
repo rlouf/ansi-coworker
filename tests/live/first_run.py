@@ -21,6 +21,7 @@ from uuid import uuid4
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+from click import unstyle
 from fixture import APPLICATION_ID, event
 from host_proxy import proxy
 from installed import build, install, tool_env
@@ -434,10 +435,8 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             ("OAuth client ID > ", "?"),
         ):
             await expect(prompt, answer)
-        form = await expect("OAuth client ID > ", "client")
-        (url,) = [
-            line.strip() for line in form.decode().splitlines() if "?manifest=" in line
-        ]
+        form = unstyle((await expect("OAuth client ID > ", "client")).decode())
+        (url,) = [line.strip() for line in form.splitlines() if "?manifest=" in line]
         app = json.loads(parse_qs(urlsplit(url).query)["manifest"][0])
         self.assertEqual(
             app["webhook"]["url"], "https://ansi.example.org/webhooks/linear"
