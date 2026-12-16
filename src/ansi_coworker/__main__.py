@@ -108,6 +108,15 @@ def manage(command):
     control.service(command, Installation(progress=ui.busy))
 
 
+@cli.command("_service", hidden=True)
+@click.argument("role", type=click.Choice(["receiver", "runtime"]))
+def service_worker(role):
+    from . import managed
+    from .install import Installation
+
+    managed.serve_unit(Installation(), role)
+
+
 @cli.command()
 def start():
     """Start the configured receiver and runtime."""

@@ -12,7 +12,9 @@ The CLI is `ansi-coworker`. The systemd units, service account, journal
 namespace and deployment directories keep the `ansi-linear` name so an
 upgrade continues to use the same credentials, workspace and pending work.
 
-Use a dedicated **Ubuntu 24.04 x86-64** machine with systemd, working KVM,
+For per-user boot startup on an existing machine, see [Always on](setup.md#linux-startup).
+
+Use a dedicated **Ubuntu 24.04 ARM64 or x86-64** machine with systemd, working KVM,
 outbound HTTPS, synchronized time, persistent encrypted local disk and a
 stable public DNS name. Allow inbound TCP 443 to Caddy and restrict SSH to
 administrators. Keep all other application ports closed, including 8787.
@@ -54,7 +56,9 @@ and [the install script](../deploy/install-host) before running them.
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y --no-install-recommends git make ca-certificates python3 qemu-system-x86 util-linux
+qemu=qemu-system-x86
+if [ "$(uname -m)" = aarch64 ]; then qemu=qemu-system-arm; fi
+sudo apt-get install -y --no-install-recommends git make ca-certificates python3 "$qemu" util-linux
 test -c /dev/kvm
 timedatectl show -p NTPSynchronized
 uv --version

@@ -1,18 +1,17 @@
-Coworker now recovers saved replies after an interrupted notification.
-It checks the local queues every five seconds while idle, without polling
-Linear or GitHub. `ansi-coworker status` flags stalled work and mismatched
-journals. Late events can no longer reopen a finished turn.
+Linux ARM64 is now a native release target alongside Linux x86-64 and Apple Silicon.
+On a DGX Spark or another ARM64 Linux host with KVM, use the same installer as on x86-64.
 
-### Upgrading from v0.1.0
+On Linux with systemd, choose **Always on** at the first prompt for boot startup,
+crash recovery and operation after SSH logout. Use Tailscale Funnel or a stable HTTPS
+hostname. Setup enables login lingering for your account. **On demand** stays
+the default and supports temporary Cloudflare tunnels.
 
-Let active work finish, run `ansi-coworker stop` and back up the bridge
-state and ansi journal together. The first start migrates the store in place.
-To roll back, restore the pre-upgrade pair with v0.1.0.
-If you see `journal_mismatch`, [restore the matching pair](https://github.com/rlouf/ansi-coworker/blob/v0.1.1/docs/linear.md#inspect-and-recover)
-before restarting. Never reset the cursor.
+### Upgrading
 
-Follow the [upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.1.1/docs/setup.md#switch-launchers-or-upgrade).
-Stopping a temporary Cloudflare tunnel expires its URL.
+Let active work finish and run `ansi-coworker stop`. Keep the bridge database and
+ansi journal together. Follow the [upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.0/docs/setup.md#switch-launchers-or-upgrade).
+On an existing Linux installation, choose **Startup** in the setup dashboard
+to opt in. Stopping a temporary Cloudflare tunnel expires its URL.
 
 ### Apple Silicon macOS
 
@@ -21,14 +20,14 @@ brew install rlouf/tap/ansi-coworker
 ansi-coworker
 ```
 
-### x86-64 Ubuntu with KVM
+### ARM64 or x86-64 Ubuntu with KVM
 
 ```sh
 curl -fsSL https://github.com/rlouf/ansi-coworker/releases/latest/download/install.sh | sh
 ```
 
-Both archives include Python and the ansi 0.11.0 CLI, runtime and guest helper.
+All three archives include Python and the ansi 0.11.0 CLI, runtime and guest helper.
 For a manual install, verify the archive with its `.sha256` file, extract it
 and run `bin/ansi-coworker` inside the extracted folder. Keep the folder together.
 
-See the [setup and upgrade guide](https://github.com/rlouf/ansi-coworker/blob/main/docs/setup.md).
+See the [setup and upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.0/docs/setup.md).

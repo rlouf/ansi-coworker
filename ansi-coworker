@@ -13,7 +13,7 @@ if [ ! -f "$HOME/.local/state/ansi-coworker/receiver.env" ] &&
         exit 1
     fi
     if [ "$*" = "setup" ] && [ "$(uname -s)" = Linux ] && [ ! -c /dev/kvm ]; then
-        echo "Missing /dev/kvm. Use x86-64 Ubuntu with hardware or nested virtualization enabled, or run make demo offline." >&2
+        echo "Missing /dev/kvm. Use x86-64 or ARM64 Ubuntu with hardware or nested virtualization enabled, or run make demo offline." >&2
         echo "To resume, run cd ~/ansi-coworker && ./ansi-coworker setup" >&2
         exit 1
     fi

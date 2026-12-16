@@ -1,10 +1,11 @@
 #!/bin/sh
 # From an unprivileged, reviewed checkout. Build in place so venv paths stay valid.
 set -eu
-[ "$(id -u)" != 0 ] && [ "$(uname -sm)" = "Linux x86_64" ] || {
-    echo 'Build as a non-root user on x86-64 Linux.' >&2
-    exit 1
-}
+[ "$(id -u)" != 0 ] || { echo 'Build as a non-root user.' >&2; exit 1; }
+case "$(uname -sm)" in
+    "Linux x86_64"|"Linux aarch64") ;;
+    *) echo 'Build on x86-64 or ARM64 Linux.' >&2; exit 1 ;;
+esac
 rev=$(git rev-parse --verify HEAD)
 release=/opt/ansi-linear/releases/$rev
 [ -d "$release" ] && [ -z "$(ls -A "$release")" ] || {

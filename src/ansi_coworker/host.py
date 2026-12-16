@@ -142,6 +142,9 @@ def vfkit():
     return shutil.which("vfkit") or shutil.which("/opt/homebrew/bin/vfkit")
 
 
+QEMU_PACKAGES = {"x86_64": "qemu-system-x86", "aarch64": "qemu-system-arm"}
+
+
 def virtualization():
     import fcntl
 
@@ -165,15 +168,16 @@ def virtualization():
             message,
         )
         return
+    machine = os.uname().machine
     require(
-        sys.platform == "linux" and os.uname().machine == "x86_64",
-        "requires x86-64 Linux",
+        sys.platform == "linux" and machine in QEMU_PACKAGES,
+        "requires x86-64 or ARM64 Linux",
     )
     require(
         os.path.exists("/dev/kvm"),
         "Missing /dev/kvm. Enable hardware or nested virtualization.",
     )
-    require(shutil.which("qemu-system-x86_64"), "install qemu-system-x86")
+    require(shutil.which(f"qemu-system-{machine}"), f"install {QEMU_PACKAGES[machine]}")
     try:
         with open("/dev/kvm", "rb+", buffering=0) as device:
             require(fcntl.ioctl(device, 0xAE00) == 12, "unsupported KVM API version")

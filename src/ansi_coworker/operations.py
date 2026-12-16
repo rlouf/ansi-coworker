@@ -23,6 +23,7 @@ from . import (
     provision,
     routing,
     settings,
+    systemd,
 )
 from .bootstrap import COMMAND
 from .bridge.linear import Config
@@ -361,6 +362,11 @@ def plan(current: Inspection, action: Request) -> Plan:
             )
         values = existing | changes
         config = Config.load(values)
+        require(
+            not routing.temporary(config.redirect)
+            or not systemd.installed(current.target),
+            "Turn off Always on in setup before choosing a Quick Tunnel.",
+        )
         github_connection.receiver_env(values, current.github)
         host.check_binding(current.identity, config, values)
         reload = action.mode == "people"

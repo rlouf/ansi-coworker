@@ -15,7 +15,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import funnel, host, mac_service, routing
+from . import funnel, host, mac_service, routing, systemd
 from .bootstrap import COMMAND
 from .bridge import health, journal, linear, state
 from .bridge.linear import Config
@@ -90,10 +90,47 @@ class Child:
     instance: str
 
 
+def receiver_command(target, values, path):
+    env = local_env(target)
+    env.update(receiver_env(values, github_connection(target)))
+    if path:
+        env["ANSI_LINEAR_TUNNEL_SOCKET"] = str(path)
+    return [sys.executable, "-I", "-m", "ansi_coworker", "serve"], env, target.bundle
+
+
+def runtime_command(target):
+    connection = github_connection(target)
+    env = connection.runtime(target) if connection else target.runtime_env()
+    return ["ansi", "runtime", "serve"], env, Path(env["ANSI_LINEAR_WORKSPACE"])
+
+
+def serve_unit(target, role):
+    """Rebuild the same private environment on every boot and crash recovery."""
+    target.paths()
+    require(systemd.installed(target), "Enable Always on in setup first.")
+    values, config = settings(target)
+    require(not routing.temporary(config.redirect), "Always on needs a stable address.")
+    if role == "receiver":
+        args, env, cwd = receiver_command(
+            target, values, routing.socket_path(target, config.redirect)
+        )
+    else:
+        with database(target) as db:
+            require(authorized(db), "Authorize Linear first.")
+        host.virtualization()
+        host.model(False, target.ansi)
+        args, env, cwd = runtime_command(target)
+    os.chdir(cwd)
+    marker = secrets.token_hex(16)
+    Services(target).remember(role, os.getpid(), marker)
+    os.execvpe(args[0], args, {**env, "ANSI_LINEAR_INSTANCE": marker})
+
+
 class Services:
     def __init__(self, target):
         self.target = target
         self.children = {}
+        self.units = set()
 
     def record(self, role):
         return self.target.state / (role + ".process")
@@ -150,10 +187,18 @@ class Services:
                 os.close(fd)
 
     def running(self, role):
+        if role in systemd.ROLES and systemd.installed(self.target):
+            return systemd.running(role)
         with self.owned(role) as fd:
             return fd is not None
 
     def stop(self, role):
+        if role in systemd.ROLES and systemd.installed(self.target):
+            systemd.ctl("stop", systemd.unit(role))
+            self.units.discard(role)
+            self.record(role).unlink(missing_ok=True)
+            self.target.progress(f"Stopped {role}.")
+            return
         with self.owned(role) as fd:
             timeout = f"Timed out stopping {role}. Check {COMMAND} status."
             if isinstance(fd, socket.socket):
@@ -180,8 +225,20 @@ class Services:
         if child := self.children.pop(role, None):
             child.process.wait(timeout=3)
 
+    def remember(self, role, pid, marker):
+        data = {"pid": pid, "instance": marker}
+        if role == "receiver":
+            data["config"] = hashlib.sha256(
+                self.target.receiver.read_bytes()
+            ).hexdigest()
+        save(self.record(role), json.dumps(data))
+
     def launch(self, role, args, env, cwd):
         require(not self.running(role), f"{role} already running.")
+        if role in systemd.ROLES and systemd.installed(self.target):
+            self.units.add(role)
+            systemd.ctl("start", systemd.unit(role))
+            return
         marker = secrets.token_hex(16)
         options = {
             "cwd": cwd,
@@ -197,12 +254,7 @@ class Services:
         else:
             process = subprocess.Popen(args, **options)
         try:
-            data = {"pid": process.pid, "instance": marker}
-            if role == "receiver":
-                data["config"] = hashlib.sha256(
-                    self.target.receiver.read_bytes()
-                ).hexdigest()
-            save(self.record(role), json.dumps(data))
+            self.remember(role, process.pid, marker)
             self.children[role] = Child(process, marker)
         except BaseException:
             process.terminate()
@@ -210,6 +262,9 @@ class Services:
             raise
 
     def rollback(self):
+        for role in reversed(systemd.ROLES):
+            if role in self.units:
+                self.stop(role)
         for role in reversed(tuple(self.children)):
             self.stop(role)
 
@@ -262,16 +317,7 @@ class Services:
                 not health.running(target.state, "writer"),
                 "A separate receiver owns this store. Stop it before using guided setup.",
             )
-            env = local_env(target)
-            env.update(receiver_env(values, github_connection(target)))
-            if path:
-                env["ANSI_LINEAR_TUNNEL_SOCKET"] = str(path)
-            self.launch(
-                "receiver",
-                [sys.executable, "-I", "-m", "ansi_coworker", "serve"],
-                env,
-                target.bundle,
-            )
+            self.launch("receiver", *receiver_command(target, values, path))
 
         def ready():
             require(
@@ -301,14 +347,7 @@ class Services:
                 target.progress(
                     "Starting the runtime and listener. The first VM boot can take a few minutes…"
                 )
-                connection = github_connection(target)
-                env = connection.runtime(target) if connection else target.runtime_env()
-                self.launch(
-                    "runtime",
-                    ["ansi", "runtime", "serve"],
-                    env,
-                    Path(env["ANSI_LINEAR_WORKSPACE"]),
-                )
+                self.launch("runtime", *runtime_command(target))
 
             def ready():
                 require(
@@ -383,5 +422,6 @@ def uninstall(target):
             "The shell selects a different Linear app or team. Check the receiver environment.",
         )
         stop_all(Services(target))
+        systemd.remove(target)
         with closing(state.connect(root)) as db:
             revoke(root, db, config)

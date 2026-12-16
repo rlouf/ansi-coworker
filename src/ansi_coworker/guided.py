@@ -3,7 +3,7 @@
 import math
 import secrets
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 
 from . import (
     endpoints,
@@ -13,6 +13,7 @@ from . import (
     prerequisites,
     routing,
     settings,
+    systemd,
     ui,
     verification,
     wizard,
@@ -286,19 +287,70 @@ def test_reply(target):
     return result
 
 
-def setup(target):
+def startup(target):
+    if systemd.installed(target):
+        return True
+    if not systemd.available():
+        return False
+    ui.heading("When should your coworker run?")
+    while True:
+        choice = ui.menu(
+            "Startup",
+            [
+                (
+                    "On demand",
+                    "Start now and run in the background. Start again after reboot.",
+                    "Use this for a trial or a temporary Cloudflare tunnel.",
+                ),
+                (
+                    "Always on",
+                    "Start at boot and recover from crashes with systemd. Requires a stable URL.",
+                    "For a server, use Tailscale Funnel or your own HTTPS hostname. Login lingering keeps your user services running after logout.",
+                ),
+            ],
+            default="1",
+        )
+        if choice == "1":
+            return False
+        try:
+            systemd.check()
+        except ValueError as exc:
+            ui.warn(str(exc))
+            continue
+        return True
+
+
+def explain_startup():
+    ui.note(
+        "Setup will install two systemd user services and enable login lingering. This keeps your user services running after you log out."
+    )
+
+
+def setup(target, *, always_on=False):
     services = managed.Services(target)
+    existing = systemd.installed(target)
+    always_on = always_on or existing
     if not services.running("runtime"):
         prerequisites.verify_model(target)
         if not target.listener_update():
             target.check_workspace(target.doctor_root())
     try:
         config = wizard.configure(
-            target, select_endpoint=lambda old: endpoints.choose(services, old)
+            target,
+            select_endpoint=lambda old: endpoints.choose(
+                services, old, persistent=always_on
+            ),
         )
         if not config:
             services.rollback()
             return
+        installing = always_on and not existing
+        if installing:
+            require(
+                not any(services.running(role) for role in systemd.ROLES),
+                f"Run {COMMAND} stop before enabling Always on.",
+            )
+            explain_startup()
         if not (services.running("receiver") and services.running("runtime")):
             ui.note(
                 "The receiver and ansi run in the background. Startup may use model credits."
@@ -311,11 +363,12 @@ def setup(target):
                 ui.confirm("Start and connect the agent now?"),
                 f"Files prepared. Repeat {COMMAND} setup to connect.",
             )
-        connect(services, config)
+        with systemd.install(target, config.redirect) if installing else nullcontext():
+            connect(services, config)
     except BaseException:
         services.rollback()
         raise
-    ui.ok("Agent running")
+    ui.ok("Agent running · Always on" if always_on else "Agent running")
     delivery_result = test_reply(target)
     if not target.github.exists() and not config.github:
         ui.section("GitHub · optional")
@@ -349,6 +402,8 @@ def setup(target):
         ui.warn(
             f"Stopping this tunnel expires its URLs. Run {COMMAND} setup again and update both Linear URLs and any GitHub webhook."
         )
+    elif always_on:
+        ui.note("Your agent starts at boot. To turn this off, choose Startup in setup.")
     else:
         ui.note(f"After a restart, run {COMMAND} start to reconnect.")
     ui.note(f"Manage GitHub later with {COMMAND} setup --github.")

@@ -26,7 +26,7 @@ brew install rlouf/tap/ansi-coworker
 ansi-coworker
 ```
 
-**x86-64 Ubuntu 24.04 with KVM**
+**Ubuntu 24.04 with KVM on ARM64 or x86-64**
 
 ```sh
 curl -fsSL https://github.com/rlouf/ansi-coworker/releases/latest/download/install.sh | sh
@@ -37,13 +37,18 @@ The [installer](install.sh) verifies the archive, links
 For existing installations, [stop and upgrade](docs/setup.md#switch-launchers-or-upgrade)
 using the same account.
 
+On a Linux server such as a DGX Spark, choose [**Always on**](docs/setup.md#linux-startup)
+at the first prompt. Coworker starts at boot, stays up after SSH disconnects
+and recovers from crashes. Use Tailscale Funnel or a stable HTTPS hostname.
+Press Enter for **On demand**, the default for trying Coworker.
+
 1. **Check the host and choose a model.** The wizard checks virtualization and asks
    before installing missing tools. Keep your existing ansi model or
    configure OpenAI or Anthropic. The optional model check may incur a charge.
 2. **Choose how Linear reaches ansi.** Select [Tailscale Funnel](docs/setup.md#tailscale-funnel)
    for a stable public `ts.net` URL without buying a domain. Setup recommends
    Funnel when it detects a usable installation and asks before publishing.
-   You can also try a temporary Cloudflare tunnel without
+   In On demand mode you can also try a temporary Cloudflare tunnel without
    an account or bring your own HTTPS hostname. On a Mac, Funnel requires
    open-source `tailscaled` for Unix socket forwarding.
 3. **Connect Linear.** Create a [Linear agent app](docs/setup.md#connect-linear)
@@ -145,7 +150,7 @@ Tailscale keeps Funnel configured when the agent stops. You can restart
 with the same URL. Stopping a temporary Cloudflare tunnel expires its URL.
 Run `ansi-coworker setup` to get a new one and update both URLs in Linear. See the
 [setup guide](docs/setup.md) for unattended configuration and the
-[systemd deployment](docs/deployment.md) for automatic startup after a reboot.
+[systemd deployment](docs/deployment.md) for a dedicated service account and host hardening.
 
 ## Try it offline
 

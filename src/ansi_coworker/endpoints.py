@@ -53,10 +53,16 @@ def setup_funnel(target):
     return operations.apply(change, approved=True)
 
 
-def choose(services, previous):
+def choose(services, previous, *, persistent=False):
     active = services.running("receiver")
     redirect = previous
-    if previous and routing.expired(services, previous):
+    if previous and persistent and routing.temporary(previous):
+        require(not active, "Stop the temporary tunnel before changing the endpoint.")
+        ui.warn(
+            "Always on needs a stable address. Update both URLs in your Linear app."
+        )
+        redirect = None
+    elif previous and routing.expired(services, previous):
         require(not active, routing.RENEW)
         ui.warn(
             "Your temporary URL expired. Update BOTH URLs in your Linear app after this step."
@@ -73,31 +79,38 @@ def choose(services, previous):
     while not redirect:
         ui.heading("How should Linear reach this computer?")
         recommended = funnel.available(services.target)
-        if recommended:
+        if persistent:
+            ui.note(
+                "Always on needs a stable address. Quick Tunnels change URL on restart."
+            )
+        elif recommended:
             ui.ok("Tailscale detected. Use Funnel for a stable public address.")
         else:
             ui.note(
                 "Linear needs a public HTTPS address. For a quick trial with test data, choose 2. Use 3 if you already have a domain and proxy."
             )
+        options = [
+            (
+                "Tailscale Funnel",
+                "Stable URL with a Tailscale account",
+                "For everyday use, choose Funnel if your tailnet allows it. On macOS it needs the open-source tailscaled daemon.",
+            ),
+            (
+                "Cloudflare Quick Tunnel",
+                "Temporary URL for testing, no account needed",
+                "For a quick trial, use test data. Cloudflare sees traffic and the URL changes when the tunnel restarts.",
+            ),
+            (
+                "My own HTTPS hostname",
+                "Use your domain and reverse proxy",
+                "Choose your own hostname if you control DNS and a reverse proxy. Setup provides a Caddy template.",
+            ),
+        ]
+        if persistent:
+            options.pop(1)
         choice = ui.menu(
             "Public endpoint",
-            [
-                (
-                    "Tailscale Funnel",
-                    "Stable URL with a Tailscale account",
-                    "For everyday use, choose Funnel if your tailnet allows it. On macOS it needs the open-source tailscaled daemon.",
-                ),
-                (
-                    "Cloudflare Quick Tunnel",
-                    "Temporary URL for testing, no account needed",
-                    "For a quick trial, use test data. Cloudflare sees traffic and the URL changes when the tunnel restarts.",
-                ),
-                (
-                    "My own HTTPS hostname",
-                    "Use your domain and reverse proxy",
-                    "Choose your own hostname if you control DNS and a reverse proxy. Setup provides a Caddy template.",
-                ),
-            ],
+            options,
             default="1" if recommended else None,
         )
         if choice == "1":
@@ -108,7 +121,7 @@ def choose(services, previous):
                 ui.note(
                     "Fix Tailscale and retry, choose a different endpoint or press Ctrl-C to pause."
                 )
-        elif choice == "2":
+        elif choice == "2" and not persistent:
             ui.heading("Cloudflare Quick Tunnel")
             ui.warn(
                 "Pausing setup or stopping the tunnel expires the address. Update both Linear URLs after a restart."
@@ -130,12 +143,16 @@ def choose(services, previous):
             ui.busy("Starting Cloudflare Quick Tunnel…")
             redirect = operations.apply(change, approved=True, services=services)
             ui.ok("Cloudflare assigned a temporary address")
-        elif choice == "3":
+        else:
             ui.note(wizard.HINTS["endpoint"])
             while True:
                 try:
                     redirect = settings.validate(
                         "endpoint", wizard.read_answer("endpoint")
+                    )
+                    require(
+                        not persistent or not routing.temporary(redirect),
+                        "Use a stable hostname for Always on.",
                     )
                     change = operations.plan(
                         operations.inspect(services.target, model=False),

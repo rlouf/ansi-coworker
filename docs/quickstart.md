@@ -11,7 +11,7 @@ to a disposable Linear team. Neither path publishes to GitHub.
 ## Install the local tools
 
 Start at the root of a fresh [ansi-coworker checkout](../README.md#try-it-offline).
-Use a regular user on x86-64 Linux, Python 3.11+, Git, Make,
+Use a regular user on ARM64 or x86-64 Linux, Python 3.11+, Git, Make,
 [uv](https://docs.astral.sh/uv/getting-started/installation/) and the
 [ansi v0.11.0 release](https://github.com/rlouf/ansi/releases/tag/v0.11.0).
 The patch checks need Debian-style libraries, `/usr/bin/python3`,

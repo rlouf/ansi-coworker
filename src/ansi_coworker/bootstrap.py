@@ -57,6 +57,28 @@ LINUX = {
         (),
     ),
 }
+LINUX_ARM64 = {
+    "github-mcp-server": (
+        "github/github-mcp-server/releases/download/v2.3.0/github-mcp-server_Linux_arm64.tar.gz",
+        "6f79d97406ab6ac5a19f418f25ad5eca2a739f8d651d3b59595cbb90c0b8b648",
+        ("github-mcp-server",),
+    ),
+    "uv": (
+        "astral-sh/uv/releases/download/0.13.9/uv-aarch64-unknown-linux-gnu.tar.gz",
+        "0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d",
+        ("uv-aarch64-unknown-linux-gnu/uv",),
+    ),
+    "ansi": (
+        f"{RELEASE}/ansi-{ANSI_VERSION}-aarch64-unknown-linux-gnu.tar.gz",
+        "f7f7e7b7ad3774418a3ee59644b51f5f53fd862c6ba5baeb690f3f0669e55679",
+        ("ansi", "ansi-runtime", "ansi-shell-guest"),
+    ),
+    "cloudflared": (
+        "cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-arm64",
+        "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373",
+        (),
+    ),
+}
 MACOS = {
     "github-mcp-server": (
         "github/github-mcp-server/releases/download/v2.3.0/github-mcp-server_Darwin_arm64.tar.gz",
@@ -90,10 +112,13 @@ def tools():
                 "Intel Macs and Rosetta are unsupported. Run make demo offline."
             )
         return MACOS
-    if sys.platform == "linux" and machine == "x86_64":
-        return LINUX
+    if sys.platform == "linux":
+        if machine == "aarch64":
+            return LINUX_ARM64
+        if machine == "x86_64":
+            return LINUX
     raise ValueError(
-        "Use Apple Silicon macOS or x86-64 Linux, or run make demo offline."
+        "Use Apple Silicon macOS or Linux on x86-64 or ARM64, or run make demo offline."
     )
 
 

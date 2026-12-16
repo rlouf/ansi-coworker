@@ -11,14 +11,14 @@ account. SSH works. You can approve Linear in a browser on another computer.
   Keep the Mac awake to receive webhooks. The [sample patch worker](quickstart.md)
   and systemd services require Linux. You can test conversations and delegation
   on the Mac.
-* **Linux** — Use x86-64 Ubuntu 24.04 with QEMU and working KVM. Check that
+* **Linux** — Use ARM64 or x86-64 Ubuntu 24.04 with QEMU and working KVM. Check that
   the host exposes `/dev/kvm` before renting a VM. Some providers disable
   nested virtualization.
 
 ## Install and start the wizard
 
 Use a private terminal. For a remote command, allocate a terminal with
-`ssh -t`. Both packages include Python, all runtime dependencies and a
+`ssh -t`. All three packages include Python, all runtime dependencies and a
 private copy of ansi 0.11.0 with its matching runtime and guest helper.
 Your shell's existing `ansi` command stays independent.
 
@@ -31,7 +31,7 @@ brew install rlouf/tap/ansi-coworker
 ansi-coworker
 ```
 
-**x86-64 Ubuntu** — Run the [installer](../install.sh) with curl and tar.
+**ARM64 or x86-64 Ubuntu** — Run the [installer](../install.sh) with curl and tar.
 
 ```sh
 curl -fsSL https://github.com/rlouf/ansi-coworker/releases/latest/download/install.sh | sh
@@ -49,11 +49,56 @@ archive and its matching `.sha256` file. Verify it with `shasum -a 256 -c FILE.s
 and extract it. Run `bin/ansi-coworker` inside the extracted folder.
 Keep the folder together while services use it.
 
+## Linux startup
+
+On a systemd host the first question is **Startup**. Press Enter for
+**On demand**. The agent runs in the background once connected. Run
+`ansi-coworker start` after reboot. Some hosts also stop these processes
+at logout. Choose this mode to try a temporary Cloudflare Quick Tunnel.
+
+On a DGX Spark, sign in over SSH as a regular user. Check that `uname -m`
+prints `aarch64` and `test -c /dev/kvm && echo "KVM present"` succeeds.
+Use the Linux installer above. It selects the native archive. Setup offers
+`qemu-system-arm` on ARM64 or `qemu-system-x86` on x86-64. If you just
+joined the kvm group, reboot to refresh the systemd user manager's groups.
+
+Choose **2 · Always on** to start at boot and restart after a crash. Use
+[Tailscale Funnel](#tailscale-funnel) or a stable HTTPS proxy that also
+starts at boot. Quick Tunnel URLs change on restart. Save model credentials
+through setup so they are available without your SSH shell. Once Linear
+is connected and the listener is ready, setup enables two systemd user
+services. It enables login lingering for your account so **all** your user
+services can run while you are logged out. If local policy requires an
+administrator, run `sudo loginctl enable-linger "$USER"` and retry.
+
+For an existing installation, run `ansi-coworker setup` and choose
+**Startup**. Let active work finish first. To switch from a Quick Tunnel,
+stop it, change the public endpoint and update both URLs in Linear first.
+To check the services after reconnecting over SSH, run
+
+```sh
+ansi-coworker status
+ansi-coworker doctor --only services --only https
+systemctl --user status ansi-coworker@receiver ansi-coworker@runtime
+```
+
+`ansi-coworker stop` stops both services until you run `start` or reboot.
+To turn off boot startup, choose **Startup** again. This stops both services
+and removes `~/.config/systemd/user/ansi-coworker@.service`. Run
+`ansi-coworker start` to continue on demand. Uninstall also removes the
+units. Both actions leave login lingering alone because other services may
+use it. If none do, you can run `loginctl disable-linger`.
+
+The installer keeps the command path stable across upgrades. If you move
+an extracted archive or switch launchers, turn off Always on first and
+enable it again from the new launcher. The [machine-wide deployment](deployment.md)
+uses its own service account and private data. Use one deployment per host.
+
 ## Use the installed command
 
 In a terminal, `ansi-coworker` starts the wizard, resumes a paused interview
 or opens the existing dashboard. Press Ctrl-C to pause. Type `?` at the
-provider, public endpoint or GitHub access menu for advice.
+startup, provider, public endpoint or GitHub access menu for advice.
 Use `NO_COLOR=1 ansi-coworker` for plain output. With redirected input or
 output the bare command prints help. `ansi-coworker setup --help` lists setup
 options. Relative paths such as `--config ./setup.toml` start in your current
@@ -561,10 +606,8 @@ Run commands as the user who ran setup.
 | `ansi-coworker setup` | Resume setup or see the current installation. Choose a repair, start or stop services, test a conversation or check connections without a model request. Update **both** URLs in Linear when the hostname changes. |
 | `ansi-coworker configure` | Choose **Change who can use ansi** to replace the allowed list by name and reload active services on approval. Use `--only actor_ids` for manual UUID entry. Restart after manual changes. |
 
-The background processes are independent of the terminal. Reboot or
-a host policy that kills user processes at logout can stop them.
-For automatic restart and supervised operation choose the
-[systemd deployment](deployment.md) with permanent HTTPS.
+For unattended operation on Linux, select [Always on](#linux-startup)
+in setup or use the [machine-wide deployment](deployment.md) with permanent HTTPS.
 
 ### Check one connection
 

@@ -18,7 +18,7 @@ from .host import private_file, require
 
 
 class Tool(Enum):
-    QEMU = "qemu-system-x86"
+    QEMU = "qemu"
     KVM = "kvm"
     SESSION = "sg"
     VFKIT = "vfkit"
@@ -38,10 +38,11 @@ def available_tools(*, ansi_ready):
             yield Tool.VFKIT
     else:
         device = Path("/dev/kvm")
-        if os.uname().machine != "x86_64" or not device.is_char_device():
+        machine = os.uname().machine
+        if machine not in host.QEMU_PACKAGES or not device.is_char_device():
             return
         if (
-            not shutil.which("qemu-system-x86_64")
+            not shutil.which(f"qemu-system-{machine}")
             and shutil.which("sudo")
             and shutil.which("apt-get")
         ):
@@ -78,7 +79,11 @@ def install_tool(tool):
     elif tool is Tool.QEMU:
         for args in (
             ["update"],
-            ["install", "--no-install-recommends", "qemu-system-x86"],
+            [
+                "install",
+                "--no-install-recommends",
+                host.QEMU_PACKAGES[os.uname().machine],
+            ],
         ):
             run(
                 "sudo",

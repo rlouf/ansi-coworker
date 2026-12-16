@@ -274,7 +274,8 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             check.assert_awaited_once()
 
     def test_interrupted_setup_closes_its_tunnel(self):
-        def cancel(services, previous):
+        def cancel(services, previous, *, persistent):
+            self.assertFalse(persistent)
             services.launch("tunnel", ["sleep", "100"], {}, self.home)
             raise KeyboardInterrupt
 

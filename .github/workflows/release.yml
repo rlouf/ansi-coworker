@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -65,7 +65,7 @@ jobs:
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           version=${GITHUB_REF_NAME#v}
           grep -Fx "    version=$version" install.sh
-          for target in aarch64-apple-darwin x86_64-unknown-linux-gnu; do
+          for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
             (cd dist && sha256sum -c "ansi-coworker-$version-$target.tar.gz.sha256")
           done
           shasum -a 256 install.sh > dist/install.sh.sha256

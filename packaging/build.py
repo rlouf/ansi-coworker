@@ -20,6 +20,10 @@ TARGETS = {
         "x86_64-unknown-linux-gnu",
         "6a9e62dad033790aef722dbd370e0ce76ce17b73627ba3ae679f537049350b39",
     ),
+    ("linux", "aarch64"): (
+        "aarch64-unknown-linux-gnu",
+        "b6a41defec4975d94b4ff1950236e7383e5c02ba40ea48c9ec33c66087a35aab",
+    ),
     ("darwin", "arm64"): (
         "aarch64-apple-darwin",
         "2f11b8aa3726bdbd87dd9eb76568412faddf4f47e26913fa45d6a2e424972acd",

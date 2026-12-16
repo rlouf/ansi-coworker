@@ -416,6 +416,8 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
                 await process.stdin.drain()
             return output
 
+        if Path("/run/systemd/system").is_dir():
+            await expect("Startup [1] > ", "")
         await expect("Provider [1/2] > ", "2")
         await expect("Model ID [gpt-4.1] > ", "scripted")
         await expect("OPENAI_API_KEY (hidden) > ", self.model)

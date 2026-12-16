@@ -171,6 +171,6 @@ then retire the isolated data and backups. `make reset` only resets the demo.
 ## Publication
 
 The [release workflow](../.github/workflows/release.yml) builds and tests
-both archives from the version tag before publishing them with the installer
+the native Linux ARM64, Linux x86-64 and Apple Silicon archives from the version tag before publishing them with the installer
 and SHA-256 checksums. The [Homebrew tap](https://github.com/rlouf/homebrew-tap)
 tests the Apple Silicon formula before updating it.

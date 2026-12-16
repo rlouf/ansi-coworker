@@ -46,6 +46,7 @@ class Setup(unittest.TestCase):
             )
         )
         self.target = Installation()
+        self.enterContext(patch("ansi_coworker.systemd.available", return_value=False))
         self.file = self.home / "install.toml"
         self.file.write_text(PUBLIC)
         self.args = ["--config", str(self.file)]

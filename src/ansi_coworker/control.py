@@ -15,6 +15,7 @@ from . import (
     prerequisites,
     routing,
     settings,
+    systemd,
     ui,
     wizard,
 )
@@ -77,6 +78,7 @@ def run(
             "Have Linear admin access and a test issue ready. GitHub is optional.",
             f"Ctrl-C pauses setup. Run {COMMAND} setup again to resume.",
         )
+        always_on = guided.startup(installation)
         ui.section("Host and model", 1)
         ui.note(
             "ansi runs tools in an isolated Linux microVM. Keep this computer awake to receive requests."
@@ -114,7 +116,7 @@ def run(
     preview = config is not None and not apply
     with nullcontext() if preview else settings.locked(installation):
         if guided_setup:
-            return guided.setup(installation)
+            return guided.setup(installation, always_on=always_on)
         wizard.configure(
             installation,
             command=command,
@@ -150,6 +152,8 @@ def display(current):
         ui.warn(
             "The running receiver still uses older settings. Reload to apply changes."
         )
+    if systemd.installed(current.target):
+        ui.note("Always on · systemd starts the agent at boot.")
     ui.rows(
         [
             (
@@ -208,10 +212,48 @@ def connect_github(target):
     github_setup.setup(target)
 
 
+def change_startup(current):
+    target = current.target
+    if systemd.installed(target):
+        if ui.confirm("Turn off Always on and stop both services?"):
+            systemd.remove(target)
+            ui.note(
+                f"Login lingering is unchanged. Run {COMMAND} start to run on demand."
+            )
+        return
+    require(
+        current.ready and current.authorized and current.config,
+        "Finish connecting Linear before enabling Always on.",
+    )
+    require(
+        not routing.temporary(current.config.redirect),
+        "Stop the Quick Tunnel and change the endpoint to Funnel or your own HTTPS hostname first.",
+    )
+    if not guided.startup(target):
+        return
+    guided.explain_startup()
+    if not ui.confirm("Restart the agent with Always on? This can use model credits."):
+        return
+    services = managed.Services(target)
+    try:
+        for role in current.running:
+            services.stop(role)
+        with systemd.install(target, current.config.redirect):
+            guided.connect(services, current.config)
+    except BaseException:
+        services.rollback()
+        for role in current.running:
+            getattr(services, role)()
+        raise
+    ui.ok("Always on enabled. Your agent starts at boot.")
+
+
 def perform(current, action):
     target = current.target
     services = managed.Services(target)
-    if action == "test":
+    if action == "startup":
+        change_startup(current)
+    elif action == "test":
         guided.test_reply(target)
     elif action == "verify":
         check(current)
@@ -256,6 +298,7 @@ def perform(current, action):
 
 
 LABELS = {
+    "startup": "Startup · change when the agent runs",
     "renew": "Renew the tunnel and update callback URLs",
     "authorize": "Authorize Linear",
     "repair": "Repair host or service configuration",
@@ -284,6 +327,8 @@ def dashboard(current):
         )
         ui.heading("What would you like to do?")
         actions = {str(n): key for n, key in enumerate(current.options(), 1)}
+        if systemd.installed(target) or (current.authorized and systemd.available()):
+            actions[str(len(actions) + 1)] = "startup"
         for number, action in actions.items():
             ui.choice(number, labels[action])
         selected = ui.ask("Number, or Enter to exit", choices=["", *actions])
@@ -301,6 +346,8 @@ def dashboard(current):
 def status(target):
     info = managed.status(target)
     rows = []
+    if systemd.installed(target):
+        rows.append(("Startup", "Always on · systemd"))
     if connection := github_connection.load(target):
         events = "PR feedback off"
         if connection.signing:
@@ -368,6 +415,10 @@ def service(command, target):
         if command == "stop":
             # Stop remains usable even with a damaged settings file.
             managed.stop_all(services)
+            if systemd.installed(target):
+                ui.note(
+                    f"Always on will restart at boot. Choose Startup in {COMMAND} setup to turn it off."
+                )
             ui.note("Credentials, workspace and journal retained.")
             return
         current = operations.inspect(target)

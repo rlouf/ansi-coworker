@@ -4,14 +4,14 @@ import os
 import re
 
 from . import bootstrap, operations, ui
-from .host import require
+from .host import QEMU_PACKAGES, require
 from .operations import Probe, Tool
 
 
 def prepare_tools(installation):
     current = operations.inspect(installation, model=False)
     prompts = {
-        Tool.QEMU: "Install qemu-system-x86 with sudo apt-get for the microVM?",
+        Tool.QEMU: f"Install {QEMU_PACKAGES.get(os.uname().machine)} with sudo apt-get for the microVM?",
         Tool.KVM: "Give this account access to /dev/kvm with sudo usermod -aG kvm?",
         Tool.SESSION: "Continue setup in the kvm group for this session?",
         Tool.VFKIT: "Install vfkit with Homebrew for ansi's microVM?",

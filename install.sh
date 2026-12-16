@@ -3,7 +3,7 @@
 install_ansi_coworker() {
     set -eu
     umask 077
-    version=0.1.1
+    version=0.2.0
     setup=yes
     case "$*" in
         "") ;;
@@ -22,8 +22,8 @@ install_ansi_coworker() {
         exit 1
     fi
     case "$(uname -sm)" in
-        "Linux x86_64")
-            target=x86_64-unknown-linux-gnu
+        "Linux x86_64"|"Linux aarch64")
+            target=$(uname -m)-unknown-linux-gnu
             if [ "$setup" = yes ] && [ ! -c /dev/kvm ] &&
                 [ ! -f "$HOME/.local/state/ansi-coworker/receiver.env" ] &&
                 [ ! -f "$HOME/.local/state/ansi-linear/receiver.env" ]; then
@@ -31,7 +31,7 @@ install_ansi_coworker() {
                 exit 1
             fi ;;
         "Darwin arm64") target=aarch64-apple-darwin ;;
-        *) echo "Use Apple Silicon macOS or x86-64 Ubuntu with KVM." >&2; exit 1 ;;
+        *) echo "Use Apple Silicon macOS or x86-64 or ARM64 Ubuntu with KVM." >&2; exit 1 ;;
     esac
     prefix=$HOME/.local/opt/ansi-coworker/releases
     bin=$HOME/.local/bin

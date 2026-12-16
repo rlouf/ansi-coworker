@@ -67,7 +67,8 @@ jobs:
       fail-fast: false
       matrix:
         profile: [release, guest]
-    runs-on: ubuntu-24.04
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,6 +93,19 @@ jobs:
         run: |
           python3 -I src/ansi_coworker/bootstrap.py ansi "$RUNNER_TEMP/ansi-bin"
           echo "$RUNNER_TEMP/ansi-bin" >> "$GITHUB_PATH"
+      - name: Verify the native Linux boot bundle and optional tools
+        if: matrix.profile == 'release'
+        run: |
+          .venv/bin/python -I - <<'PY'
+          import os, subprocess
+          from pathlib import Path
+          from ansi_coworker import bootstrap
+          assert os.uname().machine == {"ARM64": "aarch64", "X64": "x86_64"}[os.environ["RUNNER_ARCH"]]
+          for name in ("boot", "uv", "cloudflared", "github-mcp-server"):
+              path = bootstrap.unpack(name, Path(os.environ["RUNNER_TEMP"]) / ("check-" + name))
+              if name != "boot":
+                  subprocess.run([path / name, "--version"], check=True)
+          PY
       - name: Prepare the sandbox for the walkthrough and installed receiver
         run: |
           sudo apt-get update -qq
@@ -120,20 +134,41 @@ jobs:
           make walkthrough | tee "$RUNNER_TEMP/walkthrough.log"
           (
             cd "$RUNNER_TEMP"
-            curl -fsSL --retry 3 -o lint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-            echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  lint.tgz' | sha256sum -c -
+            arch=amd64
+            sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+            if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+              arch=arm64
+              sha=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+            fi
+            curl -fsSL --retry 3 -o lint.tgz "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_$arch.tar.gz"
+            echo "$sha  lint.tgz" | sha256sum -c -
             tar -xzf lint.tgz actionlint
           )
           "$RUNNER_TEMP/actionlint" .github/workflows/*.yml config/packing-ci.yml
       - run: make test-runtime
         if: matrix.profile == 'release'
+      - name: Recover the installed receiver with the systemd user manager
+        if: matrix.profile == 'release' && runner.environment == 'github-hosted'
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u).service"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          dir=$(mktemp -d)
+          tar -xzf dist/*.tar.gz -C "$dir"
+          "$dir"/ansi-coworker-*/python/bin/python3 -IB tests/live/user_services.py
       - name: Verify the TLS route allowlist with a disposable CA
         if: matrix.profile == 'guest'
         run: |
           (
             cd "$RUNNER_TEMP"
-            curl -fsSL --retry 3 -o caddy.tar.gz https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz
-            echo '747df7ee74de188485157a383633a1a963fd9233b71fbb4a69ddcbcc589ce4e2cc82dacf5dbbe136cb51d17e14c59daeb5d9bc92487610b0f3b93680b2646546  caddy.tar.gz' | sha512sum -c -
+            arch=amd64
+            sha=747df7ee74de188485157a383633a1a963fd9233b71fbb4a69ddcbcc589ce4e2cc82dacf5dbbe136cb51d17e14c59daeb5d9bc92487610b0f3b93680b2646546
+            if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+              arch=arm64
+              sha=6ce061a690312ab38367df3c5d5f89a2e4a263e7300d300d87356211bb81e79b15933e6d6203e03fbf26f15cc0311f264805f336147dbdd24938d84b57a4421c
+            fi
+            curl -fsSL --retry 3 -o caddy.tar.gz "https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_$arch.tar.gz"
+            echo "$sha  caddy.tar.gz" | sha512sum -c -
             mkdir caddy-bin
             tar -xzf caddy.tar.gz -C caddy-bin caddy
           )
@@ -144,7 +179,9 @@ jobs:
         id: guest
         run: |
           if [ -c /dev/kvm ]; then
-            sudo apt-get install -y --no-install-recommends qemu-system-x86
+            package=qemu-system-x86
+            if [[ "$RUNNER_ARCH" == ARM64 ]]; then package=qemu-system-arm; fi
+            sudo apt-get install -y --no-install-recommends "$package"
             # udev can reset a one-time ACL between image preparation and
             # guest boot. Keep access with the KVM group on this hosted runner.
             sudo usermod -aG kvm "$(id -un)"
@@ -201,14 +238,20 @@ jobs:
             cp "$RUNNER_TEMP/walkthrough.log" "$scan/reports/"
           fi
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz
-          echo 'a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb  gitleaks.tgz' | sha256sum -c -
+          arch=x64
+          sha=a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+            arch=arm64
+            sha=eff65261156100e5d94a6b3dec313d532fddfe19ae1590bf7a2b4f2699128356
+          fi
+          curl -fsSL --retry 3 -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_$arch.tar.gz"
+          echo "$sha  gitleaks.tgz" | sha256sum -c -
           tar -xzf gitleaks.tgz gitleaks
           ./gitleaks dir --redact --no-banner "$scan"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
         with:
-          name: regression-${{ matrix.profile }}
+          name: regression-${{ matrix.profile }}-${{ matrix.os }}
           include-hidden-files: true
           path: |
             .state/test-results/offline.json
