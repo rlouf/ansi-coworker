@@ -159,7 +159,10 @@ def menu(label, options, *, default=None):
     """Offer more context on demand without advancing the interview."""
     tips = {}
     space()
-    for number, (title, detail, tip) in enumerate(options, 1):
+    for number, option in enumerate(options, 1):
+        if option is None:
+            continue  # Keep the other shortcuts stable when a provider is unavailable.
+        title, detail, tip = option
         choice(number, title, detail)
         tips[str(number)] = tip
         if detail:

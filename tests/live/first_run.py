@@ -121,6 +121,7 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
                     }
                 }
             )
+        self.assertTrue(request.headers.get("Authorization") == f"Bearer {self.model}")
         prompt = data["messages"][-1]["content"]
         if "ready" in prompt and "linear.request" not in prompt:
             return RuntimeExample.chunk(content="ready")
@@ -418,15 +419,12 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
 
         if Path("/run/systemd/system").is_dir():
             await expect("Startup [1] > ", "")
-        await expect("Provider [1/2] > ", "2")
-        await expect("Model ID [gpt-4.1] > ", "scripted")
-        await expect("OPENAI_API_KEY (hidden) > ", self.model)
+        await expect("Provider [1/2/4] > ", "4")
+        await expect("Endpoint URL > ", local)
+        await expect("Model ID > ", "scripted")
+        await expect("OPENAI_COMPATIBLE_API_KEY (hidden) > ", self.model)
         await expect("private host profile? [y/N] ", "y")
-        # ansi init supplies the endpoint. Redirect its generated profile
-        # while the wizard is parked at the explicit model probe prompt.
-        await expect("billable request? [y/N] ")
-        substitute(home / ".ansi/models.toml", "https://api.openai.com", local)
-        process.stdin.write(b"y\n")
+        await expect("billable request? [y/N] ", "y")
 
         for prompt, answer in (
             ("Public endpoint [1/2/3] > ", "3"),

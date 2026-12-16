@@ -163,6 +163,20 @@ class PublicExamples(unittest.TestCase):
             self.assertTrue(model["default"])
             self.assertNotIn("api_key", model)
 
+    def test_compatible_profile_with_pinned_cli(self):
+        contents = new_profile(
+            Installation(ROOT),
+            "OPENAI_COMPATIBLE_API_KEY",
+            "org/name:latest",
+            endpoint="https://models.example.org/v1",
+        )
+        (model,) = tomllib.loads(contents)["models"]
+        self.assertEqual(model["api"], "chat-completions")
+        self.assertEqual(model["url"], "https://models.example.org/v1/chat/completions")
+        self.assertEqual(model["api_key_env"], "OPENAI_COMPATIBLE_API_KEY")
+        self.assertEqual(model["model"], "org/name:latest")
+        self.assertNotIn("api_key", model)
+
     def test_model_template_with_pinned_cli(self):
         contents = (CONFIG / "models.toml.example").read_bytes()
         (profile,) = tomllib.loads(contents.decode())["models"]

@@ -98,6 +98,35 @@ print(target.bundle)
 print(target.tools_path())
 """
     assets, env["PATH"] = run(python, "-IB", "-c", probe).splitlines()
+    # Exercise the shipped wizard and CLI together without contacting a provider.
+    run(
+        python,
+        "-IB",
+        "-c",
+        """
+import json, os, tempfile
+from pathlib import Path
+from unittest.mock import patch
+from ansi_coworker import prerequisites, settings
+from ansi_coworker.install import Installation
+
+with tempfile.TemporaryDirectory() as tmp:
+    os.environ["HOME"] = str(Path(tmp).resolve())
+    target = Installation()
+    login = target.home / "custom codex" / "auth.json"
+    login.parent.mkdir(mode=0o700)
+    auth = json.dumps({"tokens": {"access_token": "fixture-token", "account_id": "test"}})
+    settings.save(login, auth)
+    os.environ["CODEX_HOME"] = str(login.parent)
+    with patch("click.termui.visible_prompt_func", side_effect=["3", "", "y", "n"]):
+        prerequisites.verify_model(target, always_on=True)
+    del os.environ["CODEX_HOME"]
+    (profile,) = Installation().ansi("ansi", "models", "--json", error="Cannot read profile")
+    assert profile["api"] == "codex-responses" and profile["auth"]["ready"]
+    assert settings.existing(target.runtime.read_text()) == {"CODEX_HOME": str(login.parent)}
+    assert login.read_text() == auth and "fixture-token" not in target.profile.read_text()
+""",
+    )
     assets = Path(assets)
     assert assets.is_relative_to(app)
     for name in ("live", "plugins"):

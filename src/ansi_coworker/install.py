@@ -14,6 +14,7 @@ from pathlib import Path
 from . import bootstrap, host
 from .bootstrap import COMMAND
 from .host import private_file, require
+from .provision import PROVIDERS, model_profiles
 from .settings import existing, save
 
 LISTENER = "liaison-listener"
@@ -257,8 +258,8 @@ class Installation:
             private_file(self.runtime)
             settings = existing(self.runtime.read_text())
             require(
-                settings.keys() <= {"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
-                "Only store model credentials in the wizard's runtime.env.",
+                settings.keys() <= {*PROVIDERS, "CODEX_HOME"},
+                "Only store model credentials and CODEX_HOME in the wizard's runtime.env.",
             )
             env.update(settings)
         # Never pass the calling shell's unrelated credentials to a daemon.
@@ -274,20 +275,30 @@ class Installation:
             "http_proxy",
             "https_proxy",
             "no_proxy",
-            "ANTHROPIC_API_KEY",
-            "OPENAI_API_KEY",
         }
+        models = []
         if self.profile.is_file():
             private_file(self.profile)
-            try:
-                models = tomllib.loads(self.profile.read_text()).get("models", [])
-                for model in models:
-                    name = model.get("api_key_env")
-                    if name and name.endswith(("_KEY", "_TOKEN")):
-                        allowed.add(name)
-            except (ValueError, AttributeError, TypeError):
-                raise ValueError("Check ~/.ansi/models.toml syntax.") from None
+            models = model_profiles(self.profile.read_text())
+        if not any(model.get("default") for model in models):
+            # ANSI can infer a default from the shell in the absence of one.
+            allowed.update(("ANTHROPIC_API_KEY", "OPENAI_API_KEY"))
+        for model in models:
+            name = model.get("api_key_env")
+            if isinstance(name, str) and name.endswith(("_KEY", "_TOKEN")):
+                allowed.add(name)
+            elif not name and model.get("api") == "anthropic-messages":
+                allowed.add("ANTHROPIC_API_KEY")
         runtime = {k: v for k, v in env.items() if k in allowed}
+        if codex_home := env.get("CODEX_HOME"):
+            directory = Path(codex_home)
+            require(
+                directory.is_absolute()
+                and codex_home.isprintable()
+                and not directory.resolve().is_relative_to(self.workspace.parent),
+                "Use an absolute CODEX_HOME outside the guest workspace.",
+            )
+            runtime["CODEX_HOME"] = codex_home
         if sys.platform == "darwin" and (binary := host.vfkit()):
             runtime["ANSI_VFKIT"] = binary
         runtime.update(
@@ -300,6 +311,9 @@ class Installation:
             MINIMAL_VM_INITRD=str(self.boot / "initramfs.cpio.gz"),
         )
         return runtime
+
+    def codex_home(self):
+        return Path(self.runtime_env().get("CODEX_HOME", self.home / ".codex"))
 
     def ansi(self, *args, **kwargs):
         return host.command(*args, cwd=self.bundle, env=self.runtime_env(), **kwargs)

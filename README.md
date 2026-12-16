@@ -15,9 +15,9 @@ reports back in Linear. You decide when to merge and close the issue.
 
 ## Interactive setup
 
-Run as a regular user with a model API key and Linear workspace admin
-access. Coworker includes its own Python, ansi runtime and Linux guest
-helper. You can start it from any directory.
+Run as a regular user with Linear workspace admin access and either a
+Codex subscription or a model API key. Coworker includes its own Python,
+ansi runtime and Linux guest helper. You can start it from any directory.
 
 **Apple Silicon Mac with macOS 13+**
 
@@ -43,8 +43,11 @@ and recovers from crashes. Use Tailscale Funnel or a stable HTTPS hostname.
 Press Enter for **On demand**, the default for trying Coworker.
 
 1. **Check the host and choose a model.** The wizard checks virtualization and asks
-   before installing missing tools. Keep your existing ansi model or
-   configure OpenAI or Anthropic. The optional model check may incur a charge.
+   before installing missing tools. Keep your existing ansi model or choose
+   Anthropic, OpenAI, Codex Subscription or an OpenAI-compatible endpoint.
+   For Codex, sign in with ChatGPT on the host as the user running setup.
+   Over SSH, run `codex login --device-auth` first. The optional model check
+   uses subscription quota or API credits.
 2. **Choose how Linear reaches ansi.** Select [Tailscale Funnel](docs/setup.md#tailscale-funnel)
    for a stable public `ts.net` URL without buying a domain. Setup recommends
    Funnel when it detects a usable installation and asks before publishing.

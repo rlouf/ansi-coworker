@@ -204,12 +204,27 @@ variables and absolute paths. For systemd, follow the
    ansi release with your approval. See the [pinned checksums](../src/ansi_coworker/bootstrap.py).
    The wizard checks vfkit on macOS. On Linux it offers to install QEMU
    on apt-based systems and grant the current user KVM access.
-2. **Model.** Keep an existing ansi default or choose Anthropic Messages
-   or OpenAI Chat Completions. Supply a model ID available to your account
-   and a key at the hidden prompt. You can check the model with a small
-   billable request. The runtime can also contact the model during startup.
-   It sees authorized issue content. See [other providers](adapt.md#change-the-model)
-   to use a custom profile.
+2. **Model.** Setup keeps your existing ansi default. On a new profile,
+   choose a provider and a model ID available to your account.
+
+   1. **Anthropic (API Key)** uses the Messages API.
+   2. **OpenAI (API Key)** uses Chat Completions with separate API billing.
+   3. **Codex Subscription** appears when ansi can read a ChatGPT login on
+      this host. Run `codex login status` as the user running setup. To sign
+      in over SSH, run `codex login --device-auth` and repeat setup. ansi
+      reads and refreshes the login in `~/.codex/auth.json` or
+      `$CODEX_HOME/auth.json`. A CLI installation alone, an API-key login
+      or a login stored only in the system keychain won't enable this option.
+   4. **OpenAI-compatible endpoint (API Key)** asks for a base URL such as
+      `https://gateway.example.com/v1` or `http://127.0.0.1:8000/v1`.
+      You can also paste the full Chat Completions URL. Check the displayed
+      destination, enter the server's model ID and supply its own key at the
+      hidden prompt. This option uses `OPENAI_COMPATIBLE_API_KEY` separately
+      from `OPENAI_API_KEY`. Use HTTPS for remote servers.
+
+   The optional model check and runtime startup can use subscription quota
+   or API credits. The provider sees authorized issue content. See
+   [other providers](adapt.md#change-the-model) to use a custom profile.
    If `~/.ansi/models.toml` is readable by others, interactive setup can
    offer to set its permissions to `0600` without changing the contents.
    Use `ls -ld ~/.ansi/models.toml` to check the owner, mode and link count
@@ -696,8 +711,9 @@ reuses completed directories and preserves existing workspace edits.
 Cancelling before startup completes stops processes created by that run.
 A temporary URL can change when you resume.
 
-The receiver reads `receiver.env` and the model key goes in `runtime.env`
-in that same private directory. The model profile is `~/.ansi/models.toml`.
+The receiver reads `receiver.env`. Setup stores API keys in `runtime.env`
+in that same private directory. For Codex it saves only a custom `CODEX_HOME`
+path if needed for restarts. The model profile is `~/.ansi/models.toml`.
 If you manage an existing model key externally, provide it again when
 starting the runtime. Never put secrets in issues, shell history, the
 checkout or the guest. The wizard accepts literal `KEY=value` assignments

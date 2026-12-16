@@ -30,11 +30,12 @@ from .bridge.linear import Config
 from .github_app import api
 from .host import private_file, require
 from .install import Check, HostCheck, Installation, Probe
-from .provision import Model, ModelFiles, Tool
+from .provision import Codex, Model, ModelFiles, Tool
 from .verification import verify
 
 __all__ = [
     "Action",
+    "Codex",
     "GitHub",
     "Inspection",
     "Linear",
@@ -274,7 +275,7 @@ class Action(Enum):
     UPDATE_HOOK = "update_hook"
 
 
-Request = Action | Linear | GitHub | Model | Tool | funnel.Route | routing.Proxy
+Request = Action | Linear | GitHub | Model | Codex | Tool | funnel.Route | routing.Proxy
 
 
 @dataclass(frozen=True, repr=False)
@@ -318,7 +319,7 @@ def plan(current: Inspection, action: Request) -> Plan:
             action in current.tools, "This installation does not need that host change."
         )
         return Plan(current, action, create=(action.value,))
-    if isinstance(action, Model):
+    if isinstance(action, (Model, Codex)):
         require(current.model, "Check the model settings.")
         action.validate(current.model)
         return Plan(current, action, create=("Model profile",) if action.name else ())
@@ -562,7 +563,7 @@ def apply(change: Plan, *, approved: bool, services=None):
             return routing.tunnel(services)
         if isinstance(action, Tool):
             provision.install_tool(action)
-        elif isinstance(action, Model):
+        elif isinstance(action, (Model, Codex)):
             action.save(target, change.before.model)
         elif isinstance(action, Linear):
             _apply_linear(change, services)

@@ -3,7 +3,7 @@
 install_ansi_coworker() {
     set -eu
     umask 077
-    version=0.2.0
+    version=0.2.1
     setup=yes
     case "$*" in
         "") ;;

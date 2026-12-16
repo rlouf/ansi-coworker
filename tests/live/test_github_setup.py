@@ -439,6 +439,9 @@ class GitHubSetup(unittest.TestCase):
             self.assertEqual(env[github_connection.TOKEN], TOKEN)
             self.assertEqual(env[github_connection.REPO], REPO)
             self.assertEqual(env["CODEX_HOME"], str(target.home / ".codex"))
+            custom = str(target.home / "other codex")
+            with patch.dict(os.environ, CODEX_HOME=custom):
+                self.assertEqual(self.connection.runtime(target)["CODEX_HOME"], custom)
             self.assertFalse(Path(env["HOME"]).is_relative_to(target.workspace.parent))
             (target.workspace / "plugins/github-reads").mkdir(parents=True)
             with self.assertRaisesRegex(ValueError, "manifest"):

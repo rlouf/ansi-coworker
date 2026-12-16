@@ -146,7 +146,7 @@ def runtime(target, env, connection):
     return dict(
         env,
         HOME=str(root),
-        CODEX_HOME=str(target.home / ".codex"),
+        CODEX_HOME=env.get("CODEX_HOME", str(target.home / ".codex")),
         # Older GitHub profiles also contain private builds of ansi. Always
         # select the paired release first, leaving those files untouched.
         PATH=os.pathsep.join((str(release), str(root / "bin"), env["PATH"])),

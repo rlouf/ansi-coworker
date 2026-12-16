@@ -143,7 +143,7 @@ class FirstUse(unittest.TestCase):
         ):
             prerequisites.verify_model(self.target)
         init.assert_called_once_with(
-            self.target, "ANTHROPIC_API_KEY", "claude-sonnet-4-6"
+            self.target, "ANTHROPIC_API_KEY", "claude-sonnet-4-6", endpoint=None
         )
         self.assertIn("Anthropic API key", self.output.getvalue())
         for file in (self.target.runtime, self.target.profile):
@@ -156,6 +156,181 @@ class FirstUse(unittest.TestCase):
         self.assertEqual(runtime["ANTHROPIC_API_KEY"], SIGNING)
         self.assertNotIn(SIGNING, self.target.profile.read_text())
         self.assertNotIn(SIGNING, managed.local_env(self.target).values())
+
+    def codex_login(self, home):
+        home.mkdir(mode=0o700)
+        settings.save(
+            home / "auth.json", json.dumps({"tokens": {"access_token": SECRET}})
+        )
+
+    def test_codex_is_recommended_only_for_a_chatgpt_login(self):
+        home = self.home / ".codex"
+        self.codex_login(home)
+        with (
+            patch.dict(os.environ, OPENAI_API_KEY=SIGNING),
+            patch(
+                "click.termui.visible_prompt_func", side_effect=["", "", "y", "n"]
+            ) as prompt,
+            patch.object(ui, "hidden", side_effect=AssertionError),
+            patch.object(provision.host, "model", return_value="liaison"),
+            patch.object(
+                provision,
+                "new_profile",
+                return_value='[[models]]\ndefault=true\napi="codex-responses"\n',
+            ) as init,
+        ):
+            prerequisites.verify_model(self.target, always_on=True)
+            self.assertNotIn("OPENAI_API_KEY", self.target.runtime_env())
+        self.assertIn("Provider [3]", prompt.call_args_list[0].args[0])
+        init.assert_called_once_with(
+            self.target, None, "gpt-5.3-codex", codex_home=home
+        )
+        output = unstyle(self.output.getvalue())
+        labels = [
+            "Anthropic (API Key)",
+            "OpenAI (API Key)",
+            "Codex Subscription",
+            "OpenAI-compatible endpoint (API Key)",
+        ]
+        self.assertEqual(sorted(labels, key=output.index), labels)
+        self.assertFalse(self.target.runtime.exists())
+        self.assertNotIn(SECRET, self.target.profile.read_text())
+        self.assertEqual(self.target.profile.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("CODEX_HOME", managed.local_env(self.target))
+
+    def test_cli_alone_and_api_key_files_do_not_offer_subscription(self):
+        home = self.home / ".codex"
+        home.mkdir()
+        for contents in (
+            None,
+            "bad",
+            "[]",
+            '{"tokens":null}',
+            '{"OPENAI_API_KEY":"fixture"}',
+        ):
+            if contents is not None:
+                settings.save(home / "auth.json", contents)
+            with (
+                self.subTest(contents=contents),
+                patch("shutil.which", return_value="/usr/bin/codex"),
+                patch("click.termui.visible_prompt_func", side_effect=["2", ""]),
+                patch.object(ui, "hidden", return_value=SIGNING),
+            ):
+                action = prerequisites.choose_provider(self.target)
+                self.assertEqual(action.variable, "OPENAI_API_KEY")
+        self.assertNotIn("Codex Subscription", self.output.getvalue())
+        self.assertIn("codex login --device-auth", self.output.getvalue())
+
+    def test_codex_custom_home_survives_restart_without_copying_tokens(self):
+        home = self.home / "other codex"
+        self.codex_login(home)
+        profile = '[[models]]\ndefault=true\napi="codex-responses"\n'
+        with (
+            patch.dict(os.environ, CODEX_HOME=str(home)),
+            patch(
+                "click.termui.visible_prompt_func", side_effect=["3", "my-model", "y"]
+            ),
+            patch.object(provision.host, "model", return_value="liaison"),
+            patch.object(provision, "new_profile", return_value=profile),
+        ):
+            prerequisites.model(self.target)
+        self.assertEqual(
+            settings.existing(self.target.runtime.read_text()),
+            {"CODEX_HOME": str(home)},
+        )
+        self.assertEqual(Installation().runtime_env()["CODEX_HOME"], str(home))
+        self.assertNotIn("CODEX_HOME", managed.local_env(self.target))
+        self.assertEqual(self.target.profile.read_text(), profile)
+        with (
+            patch.object(
+                provision.host,
+                "model",
+                side_effect=["liaison", ValueError("provider unavailable")],
+            ),
+            patch.object(ui, "confirm", return_value=True) as confirm,
+            self.assertRaisesRegex(ValueError, "codex login"),
+        ):
+            prerequisites.verify_model(self.target, always_on=True)
+        confirm.assert_called_once()
+        self.assertNotIn("Replace the model key", self.output.getvalue())
+
+    def test_codex_consent_and_disappearing_login_leave_no_profile(self):
+        home = self.home / ".codex"
+        self.codex_login(home)
+        with (
+            patch("click.termui.visible_prompt_func", side_effect=["3", "", "n"]),
+            self.assertRaisesRegex(ValueError, "No new model"),
+        ):
+            prerequisites.model(self.target)
+        current = operations.inspect(self.target, model=False)
+        plan = operations.plan(current, operations.Codex(home, "gpt-5.3-codex"))
+        (home / "auth.json").unlink()
+        with self.assertRaisesRegex(ValueError, "codex login"):
+            operations.apply(plan, approved=True)
+        self.assertFalse(self.target.runtime.exists())
+        self.assertFalse(self.target.profile.exists())
+
+    def test_compatible_endpoint_uses_its_own_key_and_model_id(self):
+        endpoint = "http://127.0.0.1:8000/v1/chat/completions"
+        with (
+            patch.dict(os.environ, OPENAI_API_KEY=SECRET),
+            patch(
+                "click.termui.visible_prompt_func",
+                side_effect=[
+                    "4",
+                    "http://remote.invalid",
+                    "http://127.0.0.1:8000/v1/",
+                    "org/name:latest",
+                    "y",
+                    "n",
+                ],
+            ),
+            patch.object(ui, "hidden", return_value=SIGNING) as key,
+            patch.object(provision.host, "model", return_value="liaison"),
+            patch.object(
+                provision,
+                "new_profile",
+                return_value='[[models]]\ndefault=true\napi_key_env="OPENAI_COMPATIBLE_API_KEY"\n',
+            ) as init,
+        ):
+            prerequisites.verify_model(self.target, always_on=True)
+            self.assertNotIn("OPENAI_API_KEY", self.target.runtime_env())
+        key.assert_called_once_with("OPENAI_COMPATIBLE_API_KEY (hidden)")
+        init.assert_called_once_with(
+            self.target, provision.COMPAT_KEY, "org/name:latest", endpoint=endpoint
+        )
+        self.assertIn(endpoint, self.output.getvalue())
+        self.assertEqual(
+            settings.existing(self.target.runtime.read_text()),
+            {provision.COMPAT_KEY: SIGNING},
+        )
+        self.assertEqual(Installation().runtime_env()[provision.COMPAT_KEY], SIGNING)
+        self.assertNotIn(SIGNING, managed.local_env(self.target).values())
+
+    def test_compatible_url_validation_and_normalization(self):
+        full = "https://api.example.org/v1/chat/completions"
+        for url in ("https://api.example.org", "https://api.example.org/v1/", full):
+            self.assertEqual(provision.compatible_url(url), full)
+        for url in (
+            "http://[::1]:8000",
+            "http://localhost:9000",
+            "https://api.example.org/custom/v1",
+        ):
+            self.assertTrue(provision.compatible_url(url).endswith("/chat/completions"))
+        for url in (
+            "",
+            "file:///tmp/x",
+            "http://remote.example/v1",
+            "https://user:pass@host",
+            "https://host?key=test",
+            "https://host/#key",
+            "https://[bad",
+            "https://host:99999",
+            "https://host name",
+            "https://host\\bad",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                provision.compatible_url(url)
 
     def test_permanent_tls_failure_and_retry(self):
         with (
