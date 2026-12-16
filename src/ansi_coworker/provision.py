@@ -121,18 +121,21 @@ class ModelFiles:
             target.runtime.read_text() if target.runtime.exists() else "",
         )
 
-    def variable(self):
+    def default_key(self):
         defaults = [
             m.get("api_key_env")
             for m in tomllib.loads(self.profile).get("models", [])
             if m.get("default")
         ]
+        return defaults[0] if len(defaults) == 1 else None
+
+    def variable(self):
+        key = self.default_key()
         require(
-            len(defaults) == 1
-            and defaults[0] in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"),
+            key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"),
             "Check the default model and credentials in ~/.ansi/models.toml.",
         )
-        return defaults[0]
+        return key
 
 
 @dataclass(frozen=True, repr=False)

@@ -2,7 +2,7 @@
 # Use the locked checkout and bootstrap uv on a fresh Linux host.
 set -eu
 umask 077
-root=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
+root=$(CDPATH='' cd -- "$(dirname "$0")" && pwd -P)
 if [ "$#" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
     set -- setup
 fi

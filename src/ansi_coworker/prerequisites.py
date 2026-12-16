@@ -3,7 +3,7 @@
 import os
 import re
 
-from . import bootstrap, operations, ui
+from . import bootstrap, operations, settings, ui
 from .host import QEMU_PACKAGES, require
 from .operations import Probe, Tool
 
@@ -88,8 +88,26 @@ def model(installation, *, replace=False):
     return updated
 
 
-def verify_model(installation):
+def service_model(current):
+    files = current.model
+    if (
+        files
+        and files.profile
+        and (key := files.default_key())
+        and os.getenv(key)
+        and not settings.existing(files.runtime).get(key)
+    ):
+        ui.note(
+            "Always on cannot read model keys from your shell. Save the key privately to use it after reboot."
+        )
+        return model(current.target, replace=True)
+    return current
+
+
+def verify_model(installation, *, always_on=False):
     current = model(installation)
+    if always_on:
+        current = service_model(current)
     if not ui.confirm("Check this model with a small, potentially billable request?"):
         ui.note("Check skipped. Startup can still use model credits.")
         return

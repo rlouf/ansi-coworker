@@ -231,6 +231,8 @@ def change_startup(current):
     )
     if not guided.startup(target):
         return
+    systemd.check_kvm()
+    prerequisites.service_model(current)
     guided.explain_startup()
     if not ui.confirm("Restart the agent with Always on? This can use model credits."):
         return

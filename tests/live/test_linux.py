@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import closing, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_setup import ANSWERS, ORIGIN, SECRET, SIGNING, TEAM
@@ -19,6 +20,7 @@ from ansi_coworker import (
     guided,
     host,
     managed,
+    prerequisites,
     provision,
     routing,
     settings,
@@ -140,6 +142,34 @@ class Startup(unittest.TestCase):
             control.run("setup")
         self.assertTrue(setup.call_args.kwargs["always_on"])
         self.assertFalse(self.unit.exists())
+
+    def test_check_systemd_kvm_access_before_interview(self):
+        with (
+            patch.object(host, "command", side_effect=ValueError("reboot")) as run,
+            patch.object(prerequisites, "verify_model") as model,
+            self.assertRaisesRegex(ValueError, "reboot"),
+        ):
+            guided.setup(self.target, always_on=True)
+        self.assertIn("systemd-run", run.call_args.args)
+        self.assertIn("/dev/kvm", run.call_args.args)
+        model.assert_not_called()
+        self.assertFalse(self.unit.exists())
+
+    def test_shell_only_model_key_needs_private_storage_for_boot(self):
+        profile = '[[models]]\ndefault=true\napi_key_env="OPENAI_API_KEY"\n'
+        snapshot = SimpleNamespace(
+            target=self.target, model=provision.ModelFiles(profile, "")
+        )
+        with (
+            patch.dict(os.environ, OPENAI_API_KEY=SECRET),
+            patch.object(prerequisites, "model") as model,
+        ):
+            prerequisites.service_model(snapshot)
+            model.assert_called_once_with(self.target, replace=True)
+            snapshot.model = provision.ModelFiles(profile, "OPENAI_API_KEY=saved\n")
+            self.assertIs(prerequisites.service_model(snapshot), snapshot)
+            model.assert_called_once()
+        self.assertNotIn(SECRET, self.output.getvalue())
 
     def test_stable_endpoint_menu_omits_temporary_tunnels(self):
         with (

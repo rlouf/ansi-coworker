@@ -331,7 +331,9 @@ def setup(target, *, always_on=False):
     existing = systemd.installed(target)
     always_on = always_on or existing
     if not services.running("runtime"):
-        prerequisites.verify_model(target)
+        if always_on:
+            systemd.check_kvm()
+        prerequisites.verify_model(target, always_on=always_on)
         if not target.listener_update():
             target.check_workspace(target.doctor_root())
     try:

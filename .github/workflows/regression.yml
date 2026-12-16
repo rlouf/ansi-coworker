@@ -147,9 +147,15 @@ jobs:
           "$RUNNER_TEMP/actionlint" .github/workflows/*.yml config/packing-ci.yml
       - run: make test-runtime
         if: matrix.profile == 'release'
-      - name: Recover the installed receiver with the systemd user manager
+      - name: Recover the installed user services after process loss
         if: matrix.profile == 'release' && runner.environment == 'github-hosted'
         run: |
+          if [ -c /dev/kvm ]; then
+            package=qemu-system-x86
+            if [[ "$RUNNER_ARCH" == ARM64 ]]; then package=qemu-system-arm; fi
+            sudo apt-get install -y --no-install-recommends acl "$package"
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
           sudo loginctl enable-linger "$(id -un)"
           sudo systemctl start "user@$(id -u).service"
           XDG_RUNTIME_DIR="/run/user/$(id -u)"

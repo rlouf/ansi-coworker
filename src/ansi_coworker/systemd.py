@@ -18,8 +18,7 @@ def available():
     return (
         sys.platform == "linux"
         and Path("/run/systemd/system").is_dir()
-        and shutil.which("systemctl")
-        and shutil.which("loginctl")
+        and all(shutil.which(tool) for tool in ("systemctl", "loginctl", "systemd-run"))
     )
 
 
@@ -31,7 +30,8 @@ def installed(target):
     path = template(target)
     if sys.platform != "linux" or not path.is_file() or path.is_symlink():
         return False
-    return path.read_text().startswith(MARKER)
+    with path.open("rb") as file:
+        return file.read(len(MARKER)) == MARKER.encode()
 
 
 def unit(role):
@@ -60,6 +60,24 @@ def check():
         "Always on requires the standard ~/.config directory.",
     )
     ctl("show", "-p", "Version", "--value")
+
+
+def check_kvm():
+    # A new SSH shell can see a newly granted kvm group while the long-lived
+    # user manager still has the old groups. Catch that before asking for keys.
+    host.command(
+        "systemd-run",
+        "--user",
+        "--quiet",
+        "--wait",
+        "--pipe",
+        "--collect",
+        "/usr/bin/test",
+        "-w",
+        "/dev/kvm",
+        raw=True,
+        error="Your systemd user services cannot access /dev/kvm. If you just joined the kvm group, reboot and repeat setup.",
+    )
 
 
 def contents(target):
@@ -107,6 +125,7 @@ def remove(target):
     if not installed(target):
         return
     path = template(target)
+    require(path.resolve() == path, f"Check symbolic links in {path} before removal.")
     host.private_file(path)
     ctl("disable", "--now", *map(unit, ROLES))
     path.unlink()
