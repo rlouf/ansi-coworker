@@ -152,10 +152,11 @@ jobs:
         run: |
           sudo loginctl enable-linger "$(id -un)"
           sudo systemctl start "user@$(id -u).service"
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export XDG_RUNTIME_DIR
           dir=$(mktemp -d)
-          tar -xzf dist/*.tar.gz -C "$dir"
-          "$dir"/ansi-coworker-*/python/bin/python3 -IB tests/live/user_services.py
+          tar -xzf dist/*.tar.gz -C "$dir" --strip-components=1
+          "$dir/python/bin/python3" -IB tests/live/user_services.py
       - name: Verify the TLS route allowlist with a disposable CA
         if: matrix.profile == 'guest'
         run: |

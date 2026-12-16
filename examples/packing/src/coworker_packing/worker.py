@@ -100,6 +100,14 @@ def sandbox(path):
     ]
     for target in [lib, stdlib, Path("/usr/bin/prlimit"), Path("/usr/bin/python3")]:
         args += ["--ro-bind", str(target), str(target)]
+    if lib.name == "aarch64-linux-gnu":
+        # ARM64 ELF binaries use /lib/ld-linux-aarch64.so.1. The host link
+        # lives outside the multiarch directory mounted above.
+        args += [
+            "--ro-bind",
+            "/lib/ld-linux-aarch64.so.1",
+            "/usr/lib/ld-linux-aarch64.so.1",
+        ]
     if Path("/usr/lib64").is_dir():
         args += [
             "--ro-bind",
