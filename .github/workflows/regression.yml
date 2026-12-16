@@ -147,15 +147,26 @@ jobs:
           "$RUNNER_TEMP/actionlint" .github/workflows/*.yml config/packing-ci.yml
       - run: make test-runtime
         if: matrix.profile == 'release'
-      - name: Recover the installed user services after process loss
-        if: matrix.profile == 'release' && runner.environment == 'github-hosted'
+      - name: Prepare KVM for the hosted runner and its service accounts
+        if: runner.environment == 'github-hosted'
         run: |
           if [ -c /dev/kvm ]; then
             package=qemu-system-x86
             if [[ "$RUNNER_ARCH" == ARM64 ]]; then package=qemu-system-arm; fi
-            sudo apt-get install -y --no-install-recommends acl "$package"
-            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+            sudo apt-get install -y --no-install-recommends "$package"
+            # udev can reset a one-time ACL after boot. The already-running
+            # user manager keeps its original groups. The host service uses kvm.
+            sudo usermod -aG kvm "$(id -un)"
+            printf 'KERNEL=="kvm", OWNER:="%s", GROUP:="kvm", MODE:="0660"\n' "$(id -un)" |
+              sudo tee /etc/udev/rules.d/99-ansi-kvm.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sudo udevadm settle
+            test -r /dev/kvm && test -w /dev/kvm
           fi
+      - name: Recover the installed user services after process loss
+        if: matrix.profile == 'release' && runner.environment == 'github-hosted'
+        run: |
           sudo loginctl enable-linger "$(id -un)"
           sudo systemctl start "user@$(id -u).service"
           XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -185,18 +196,6 @@ jobs:
         if: matrix.profile == 'guest'
         id: guest
         run: |
-          if [ -c /dev/kvm ]; then
-            package=qemu-system-x86
-            if [[ "$RUNNER_ARCH" == ARM64 ]]; then package=qemu-system-arm; fi
-            sudo apt-get install -y --no-install-recommends "$package"
-            # udev can reset a one-time ACL between image preparation and
-            # guest boot. Keep access with the KVM group on this hosted runner.
-            sudo usermod -aG kvm "$(id -un)"
-            echo 'KERNEL=="kvm", GROUP:="kvm", MODE:="0660"' | sudo tee /etc/udev/rules.d/99-ansi-kvm.rules
-            sudo udevadm control --reload-rules
-            sudo udevadm trigger --name-match=kvm
-            sudo udevadm settle
-          fi
           if [ -c /dev/kvm ] && sg kvm -c '.venv/bin/python -I tests/live/profiles.py vm-capable'; then
             sg kvm -c 'make test-vm'
             sg kvm -c '.venv/bin/python tests/live/first_run.py'
