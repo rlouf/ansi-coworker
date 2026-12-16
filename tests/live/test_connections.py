@@ -103,6 +103,7 @@ class Browser(unittest.IsolatedAsyncioTestCase):
                 url = await asyncio.wait_for(link, 2)
                 query = parse_qs(urlsplit(url).query)
                 self.assertEqual(query["actor"], ["app"])
+                self.assertIn("Invalid redirect URI", out.getvalue())
                 async with (
                     ClientSession(connector=UnixConnector(path=str(path))) as http,
                     http.get(
@@ -283,7 +284,13 @@ class Connections(unittest.TestCase):
             patch.object(ui, "hidden", side_effect=[SECRET, SIGNING]),
             patch(
                 "click.termui.visible_prompt_func",
-                side_effect=["client", "", "1", *(["y"] if approve else ["n", "2"])],
+                side_effect=[
+                    "1",
+                    "client",
+                    "",
+                    "1",
+                    *(["y"] if approve else ["n", "2"]),
+                ],
             ),
         ):
             return wizard.configure(target, select_endpoint=lambda _: REDIRECT)

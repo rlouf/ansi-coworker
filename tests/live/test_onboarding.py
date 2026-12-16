@@ -1,6 +1,7 @@
 """Regression cases for pauses, partial connections and small terminals."""
 
 import io
+import json
 import os
 import subprocess
 import tempfile
@@ -8,9 +9,10 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from click import unstyle
-from test_guided import QUICK
+from test_guided import FUNNEL, QUICK
 
 from ansi_coworker import (
     directory,
@@ -41,6 +43,116 @@ class Onboarding(unittest.TestCase):
         )
         self.assertIn("--github", result.stdout)
         self.assertFalse((self.home / ".local").exists())
+
+    def test_linear_creation_link_is_copyable_and_tracks_the_selected_route(self):
+        for redirect, color in [(FUNNEL, True), (QUICK, False)]:
+            path = self.home / "draft"
+            with (
+                self.subTest(redirect=redirect),
+                redirect_stdout(io.StringIO()) as out,
+                patch.object(out, "isatty", return_value=True),
+                patch.dict(
+                    os.environ,
+                    TERM="xterm-256color",
+                    COLUMNS="38",
+                    NO_COLOR="" if color else "1",
+                ),
+                patch(
+                    "click.termui.visible_prompt_func",
+                    side_effect=["2", *(["?"] if color else []), "test-client"],
+                ),
+                patch.object(
+                    ui, "hidden", side_effect=["oauth-secret", "signing-secret"]
+                ),
+            ):
+                draft = settings.Draft(path, "setup", "")
+                answers = wizard.interview(
+                    draft, {}, select_endpoint=lambda _, url=redirect: url
+                )
+                draft.clear()
+            text = out.getvalue()
+            link = wizard.app_url(redirect)
+            self.assertEqual(
+                [line.strip() for line in unstyle(text).splitlines()].count(link), 1
+            )
+            self.assertEqual("\x1b]8;" in text, color)
+            if color:
+                self.assertIn(";" + link + "\x1b\\", text)
+            self.assertNotIn("oauth-secret", text)
+            self.assertNotIn("signing-secret", text)
+            self.assertEqual(answers["LINEAR_CLIENT_ID"], "test-client")
+            form = urlsplit(link)
+            self.assertEqual(
+                (form.scheme, form.netloc, form.path),
+                ("https", "linear.app", "/settings/api/applications/new"),
+            )
+            query = parse_qs(form.query, strict_parsing=True)
+            self.assertEqual(list(query), ["manifest"])
+            (encoded,) = query["manifest"]
+            app = json.loads(encoded)
+            self.assertEqual(app["schemaVersion"], "1.0.0")
+            self.assertEqual(app["distribution"], "private")
+            self.assertTrue(app["developer"]["name"])
+            self.assertTrue(app["display"]["iconUrl"].endswith("/assets/ansi.png"))
+            self.assertEqual(
+                app["oauth"],
+                {
+                    "client_name": "ansi",
+                    "client_uri": "https://github.com/rlouf/ansi-coworker",
+                    "redirect_uris": [answers["LINEAR_REDIRECT_URI"]],
+                    "grant_types": ["authorization_code"],
+                },
+            )
+            self.assertEqual(
+                app["webhook"],
+                {
+                    "enabled": True,
+                    "url": redirect.replace("/oauth/callback", "/webhooks/linear"),
+                    "resourceTypes": [
+                        "AgentSessionEvent",
+                        "Issue",
+                        "PermissionChange",
+                        "OAuthAuthorization",
+                    ],
+                },
+            )
+
+    def test_new_app_after_a_failed_exchange_keeps_only_the_current_route(self):
+        path = self.home / "draft"
+        draft = settings.Draft(path, "setup", "")
+        fields = ["endpoint", "client_id", "client_secret", "webhook_secret"]
+        draft.repair = True
+        draft.checkpoint(
+            fields,
+            {
+                "LINEAR_REDIRECT_URI": QUICK,
+                "LINEAR_CLIENT_ID": "old-client",
+                "LINEAR_CLIENT_SECRET": "old-secret",
+                "LINEAR_WEBHOOK_SECRET": "old-signing",
+            },
+        )
+        with (
+            patch.object(ui, "ask", side_effect=["2", KeyboardInterrupt]),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            wizard.interview(draft, {}, select_endpoint=lambda _: FUNNEL)
+        resumed = settings.Draft(path, "setup", "")
+        self.assertEqual(resumed.resume({}), (fields, {"LINEAR_REDIRECT_URI": FUNNEL}))
+        self.assertFalse(resumed.repair)
+        text = self.output.getvalue()
+        self.assertIn(wizard.app_url(FUNNEL), text)
+        self.assertNotIn("trycloudflare", text)
+        self.assertNotIn("old-secret", text)
+        self.assertNotIn("old-signing", text)
+
+    def test_linear_manifest_rejects_noncanonical_saved_urls(self):
+        for url in (
+            QUICK + "?code=secret",
+            QUICK + "/",
+            "https://user:pass@example.org/oauth/callback",
+        ):
+            with self.assertRaises(ValueError):
+                wizard.app_url(url)
 
     def test_retry_only_transport_failures_during_handover(self):
         with (

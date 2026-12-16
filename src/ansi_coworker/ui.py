@@ -13,6 +13,7 @@ from rich.cells import cell_len
 from rich.console import Console
 from rich.control import Control, ControlType
 from rich.panel import Panel
+from rich.style import Style
 from rich.text import Text
 
 ACCENT = "bold #ffaf5f"
@@ -62,6 +63,17 @@ def private_link(url):
     """Single-use browser links must never be copied into redirected output."""
     with open("/dev/tty", "w") as terminal:
         print(url, file=terminal)
+
+
+def link(label, url, *, hint):
+    """Keep long public URLs copyable even without terminal hyperlink support."""
+    out = console()
+    if not out.is_terminal:
+        value(label, url)
+        return
+    style = Style(color="cyan", underline=True, link=url)
+    out.print(Text("  " + label, style), soft_wrap=True)
+    note(hint)
 
 
 def section(title, step=None):

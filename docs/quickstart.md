@@ -104,9 +104,11 @@ a private 9P Unix socket.
 
 ### Register the app
 
-In Linear's workspace API settings, create your own [OAuth app for an agent](https://linear.app/developers/agents).
-Name it **ansi**, optionally upload [the icon](../assets/ansi.png) and
-replace `ansi.example.org` with your hostname throughout.
+In [Linear API settings](https://linear.app/settings/api), open **OAuth
+applications** and select or create a private [OAuth app for an agent](https://linear.app/developers/agents).
+For a new app, use **ansi** and [the icon](../assets/ansi.png). Replace
+`ansi.example.org` with your hostname throughout. The [setup wizard](setup.md#connect-linear)
+can prefill these settings for a new app.
 
 | Setting | Value |
 | --- | --- |
@@ -114,10 +116,12 @@ replace `ansi.example.org` with your hostname throughout.
 | Webhook URL | `https://ansi.example.org/webhooks/linear` |
 | **Agent session events** | `AgentSessionEvent.created` starts a mention or delegation. `prompted` carries replies and Stop. |
 | **Issues** | `Issue` changes catch closure, removal and delegation changes. |
-| **Permission changes** | `PermissionChange` handles loss of team access. Keep the `OAuthApp` revocation event enabled as well. |
+| **Permission changes** | `PermissionChange` handles loss of team access. |
+| **OAuth authorization** (if shown) | The manifest requests `OAuthAuthorization`. Linear sends `OAuthApp` with action `revoked` when access ends. |
 
-Enable webhooks on the OAuth application. Ordinary comment webhooks are
-unnecessary. Use the [Caddy configuration](../deploy/Caddyfile) and
+Enable webhooks on the OAuth application. Find **Agent session events** at
+the bottom of the event list. You can skip workspace webhooks and ordinary
+comment events. Use the [Caddy configuration](../deploy/Caddyfile) and
 [HTTPS instructions](deployment.md#configure-https-and-authorize) for the
 proxy only. Forward just GET `/oauth/callback` and POST `/webhooks/linear`
 to `127.0.0.1:8787`. Preserve the signed bytes, `Linear-Signature` and

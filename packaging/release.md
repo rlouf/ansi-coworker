@@ -1,18 +1,19 @@
-Setup now offers **Codex Subscription** when it detects a file-backed ChatGPT
-login. On a remote host, run `codex login status` as the user running setup.
-Sign in with `codex login --device-auth` if needed. Coworker uses the existing
-login and remembers a custom Codex directory for **Always on**.
+Setup now asks whether to **use an existing Linear app** or **create a new app**.
+Choose the existing app if you already registered one. When resuming a draft,
+press Enter to keep the saved client ID and credentials.
 
-Alongside Anthropic and OpenAI, choose **OpenAI-compatible endpoint (API Key)**
-to configure the URL, model ID and a separate API key. The wizard shows the
-destination before you enter the key. Existing ansi model profiles are preserved.
+For a new app, open **Create ansi in Linear**. The private app form includes the
+icon, exact redirect URI, webhook URL and event subscriptions. If your terminal
+can't open the link, type `?` at the client ID prompt to print the full URL.
+
+If Linear reports an invalid redirect URI, [check the two URLs](https://github.com/rlouf/ansi-coworker/blob/v0.2.2/docs/setup.md#if-linear-reports-an-invalid-redirect-uri)
+on the existing OAuth app before authorizing again.
 
 ### Upgrading
 
 Let active work finish and run `ansi-coworker stop`. Keep the bridge database and
-ansi journal together. Follow the [upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.1/docs/setup.md#switch-launchers-or-upgrade).
-On an existing Linux installation, choose **Startup** in the setup dashboard
-to opt in. Stopping a temporary Cloudflare tunnel expires its URL.
+ansi journal together. Follow the [upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.2/docs/setup.md#switch-launchers-or-upgrade).
+Stopping a temporary Cloudflare tunnel expires its URL.
 
 ### Apple Silicon macOS
 
@@ -31,4 +32,4 @@ All three archives include Python and the ansi 0.11.0 CLI, runtime and guest hel
 For a manual install, verify the archive with its `.sha256` file, extract it
 and run `bin/ansi-coworker` inside the extracted folder. Keep the folder together.
 
-See the [setup and upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.1/docs/setup.md).
+See the [setup and upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.2/docs/setup.md).

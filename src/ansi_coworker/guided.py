@@ -19,27 +19,11 @@ from . import (
     wizard,
 )
 from .bootstrap import COMMAND
-from .bridge import linear, state
+from .bridge import state
 from .host import require
 
 QUESTION = "What is two plus three?"
 FOLLOWUP = "What do you get if you double that answer?"
-
-
-def approval(url):
-    ui.heading("Authorize ansi in your browser")
-    ui.note(
-        "Open the link below on any device. Sign in as a Linear admin and grant access only to your selected team."
-    )
-    ui.note(
-        "This lets you mention ansi and delegate issues to it. Return here after Linear confirms installation."
-    )
-    ui.note("Keep the link private. It works once and expires in 10 minutes.")
-    ui.rows([("Permissions", linear.SCOPES)])
-    print(flush=True)
-    # The one-use state must not be sent to a redirected stdout or logfile.
-    ui.private_link(url)
-    ui.ask("Press Enter after Linear confirms installation")
 
 
 def connect(services, config):
@@ -81,13 +65,13 @@ def connect(services, config):
     with closing(state.connect(target.state)) as db:
         while not (identity := managed.authorized(db)):
             with managed.authorization(db, config) as link:
-                approval(link)
+                wizard.endpoints(config.redirect)
+                wizard.linear_link(link, reconnect=True)
             if identity := managed.authorized(db):
                 break
             ui.warn(
                 "No grant recorded. Check the redirect URI, app secrets and team access."
             )
-            wizard.endpoints(config.redirect)
             choice = ui.ask(
                 "Enter for a new link, 'team' to correct the team, or 'q' to pause"
             )

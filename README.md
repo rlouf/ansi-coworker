@@ -54,9 +54,10 @@ Press Enter for **On demand**, the default for trying Coworker.
    In On demand mode you can also try a temporary Cloudflare tunnel without
    an account or bring your own HTTPS hostname. On a Mac, Funnel requires
    open-source `tailscaled` for Unix socket forwarding.
-3. **Connect Linear.** Create a [Linear agent app](docs/setup.md#connect-linear)
-   and copy the redirect and webhook URLs from the terminal into its settings.
-   Enter the client ID, client secret and webhook signing secret. Open the
+3. **Connect Linear.** [Use an existing OAuth app or create one](docs/setup.md#connect-linear).
+   For a new app, the wizard prefills both URLs and the webhook events.
+   Review and save the app in Linear, then enter its client ID, client secret
+   and webhook signing secret in the terminal. Open the
    private authorization link in your browser. Back in the terminal, select
    your team and the people allowed to use ansi **by name**. Include yourself.
    Review your choices and approve background startup.

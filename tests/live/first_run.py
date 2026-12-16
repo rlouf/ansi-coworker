@@ -430,18 +430,30 @@ class FirstRun(unittest.IsolatedAsyncioTestCase):
             ("Public endpoint [1/2/3] > ", "3"),
             ("Public HTTPS origin > ", "https://ansi.example.org"),
             ("HTTPS are ready > ", ""),
-            ("OAuth client ID > ", "client"),
-            ("OAuth client secret > ", self.secret),
-            ("Webhook signing secret > ", self.signing),
+            ("Linear app [1/2] > ", "2"),
+            ("OAuth client ID > ", "?"),
         ):
             await expect(prompt, answer)
+        form = await expect("OAuth client ID > ", "client")
+        (url,) = [
+            line.strip() for line in form.decode().splitlines() if "?manifest=" in line
+        ]
+        app = json.loads(parse_qs(urlsplit(url).query)["manifest"][0])
+        self.assertEqual(
+            app["webhook"]["url"], "https://ansi.example.org/webhooks/linear"
+        )
+        self.assertIn("AgentSessionEvent", app["webhook"]["resourceTypes"])
+        await expect("OAuth client secret > ", self.secret)
+        await expect("Webhook signing secret > ", self.signing)
         output = await expect("Waiting for browser approval")
         link = next(
             line
             for line in output.decode().splitlines()
             if line.startswith("https://linear.app/oauth/")
         )
-        nonce = parse_qs(urlsplit(link).query)["state"][0]
+        authorization = parse_qs(urlsplit(link).query)
+        self.assertEqual(authorization["redirect_uri"], app["oauth"]["redirect_uris"])
+        nonce = authorization["state"][0]
         async with public.get(
             "/oauth/callback", params={"state": nonce, "code": secrets.token_hex()}
         ) as response:

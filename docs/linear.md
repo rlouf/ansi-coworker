@@ -356,15 +356,16 @@ the watches. Repeat the watch command after re-enabling.
 
 ## Register the app
 
-1. In Linear's workspace API settings, create an [OAuth app](https://linear.app/developers/agents)
-   and name it **ansi** or choose a name of your own. For the app icon use
+1. In [Linear API settings](https://linear.app/settings/api), open an existing
+   [OAuth app](https://linear.app/developers/agents) or create a private one.
+   The [wizard](setup.md#connect-linear) can prefill the form. It uses **ansi** and
    [ansi.png](../assets/ansi.png), a 512 × 512 export of the
    [ansi symbol](https://github.com/rlouf/ansi/blob/v0.11.0/docs/logo/ansi-symbol-white.svg)
    on a dark background.
 2. Set the exact redirect URI to `https://ansi.example.org/oauth/callback`
    and the webhook URL to `https://ansi.example.org/webhooks/linear`, replacing
-   the hostname in both. Enable **Agent session events**, **Issues** and
-   permission changes. Keep revocation events enabled. Issue events can
+   the hostname in both. Enable webhooks on the app and check
+   [the event list](quickstart.md#register-the-app). Issue events can
    stop work on closure, removal or loss of delegation. Changes to a linked
    child can refresh its parent’s Work log. Neither path starts a model turn.
 3. Forward the paths below to the loopback receiver over HTTPS. Include

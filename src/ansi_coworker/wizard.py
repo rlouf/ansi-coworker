@@ -1,11 +1,14 @@
 """Interactive and unattended configuration for the single-user quickstart."""
 
 import asyncio
+import json
+from urllib.parse import urlencode
 
-from . import bootstrap, directory, settings, ui
+from . import directory, routing, settings, ui
 from .bootstrap import COMMAND
 from .host import require
 
+LINEAR_SETTINGS = "https://linear.app/settings/api"
 FIELDS = {
     "endpoint": "Public HTTPS origin",
     "client_id": "OAuth client ID",
@@ -56,33 +59,109 @@ def choose():
     return [fields[choice]] if choice else []
 
 
+def webhook_url(redirect):
+    return redirect.removesuffix(settings.CALLBACK) + routing.WEBHOOK
+
+
+def app_url(redirect):
+    """Linear's public creation form takes a manifest, never OAuth credentials."""
+    origin = redirect.removesuffix(settings.CALLBACK)
+    require(
+        settings.validate("endpoint", origin) == redirect,
+        "Check the saved Linear redirect URI or use --discard-draft to begin again.",
+    )
+    manifest = {
+        "schemaVersion": "1.0.0",
+        "distribution": "private",
+        "developer": {"name": "ansi-coworker"},
+        "display": {
+            "iconUrl": "https://raw.githubusercontent.com/rlouf/ansi-coworker/main/assets/ansi.png",
+        },
+        "oauth": {
+            "client_name": "ansi",
+            "client_uri": "https://github.com/rlouf/ansi-coworker",
+            "redirect_uris": [redirect],
+            "grant_types": ["authorization_code"],
+        },
+        "webhook": {
+            "enabled": True,
+            "url": webhook_url(redirect),
+            "resourceTypes": [
+                "AgentSessionEvent",
+                "Issue",
+                "PermissionChange",
+                "OAuthAuthorization",
+            ],
+        },
+    }
+    return (
+        LINEAR_SETTINGS
+        + "/applications/new?"
+        + urlencode({"manifest": json.dumps(manifest, separators=(",", ":"))})
+    )
+
+
 def endpoints(redirect):
     ui.value("Redirect URI", redirect)
     ui.space()
-    ui.value(
-        "Webhook URL", redirect.removesuffix(settings.CALLBACK) + "/webhooks/linear"
-    )
+    ui.value("Webhook URL", webhook_url(redirect))
 
 
-def app_instructions(redirect):
-    ui.heading("In Linear  →  Workspace settings  →  API")
-    ui.note("Create or edit the OAuth app named ansi.")
-    ui.value("App icon", bootstrap.RESOURCES / "assets/ansi.png")
-    ui.note("Enable webhooks on the app itself. Paste both addresses exactly as shown.")
-    print()
-    endpoints(redirect)
-    ui.heading("Enable these webhook events")
-    ui.rows(
+def choose_new_app(client):
+    ui.heading("Which Linear OAuth app should ansi use?")
+    choice = ui.menu(
+        "Linear app",
         [
-            ("Agent session events", "Mentions, delegation, replies and Stop"),
-            ("Issues", "Issue closure and changes to delegation"),
-            ("Permission changes", "Loss of team access"),
-        ]
+            (
+                "Use an existing app",
+                f"Continue with the saved client …{client[-6:]}."
+                if client
+                else "Keep its credentials and check its URLs.",
+                "Choose this to keep the same app when a tunnel address changes.",
+            ),
+            (
+                "Create a new app",
+                "Replace the app details in this draft with fresh credentials."
+                if client
+                else "Open a prefilled form for a private app in your workspace.",
+                "Review the icon, redirect URI, webhook URL and events in Linear before saving.",
+            ),
+        ],
+        default="1" if client else None,
     )
+    return choice == "2"
+
+
+def app_instructions(redirect, create_url):
+    if create_url:
+        ui.heading("Review the prefilled form as a workspace admin")
+        ui.space()
+        ui.link(
+            "Create ansi in Linear ↗",
+            create_url,
+            hint="Type ? at the client ID prompt to print the full link.",
+        )
+    else:
+        ui.heading("Edit your existing app under OAuth applications")
+        ui.value("Linear API settings", LINEAR_SETTINGS)
     ui.space()
     ui.note(
-        "Keep OAuth app revocation enabled and save the app. You’ll authorize it later."
+        "Check both URLs on the app. They must match exactly, with no trailing slash."
     )
+    ui.space()
+    endpoints(redirect)
+    if create_url:
+        ui.heading("Included webhook events")
+        ui.note(
+            "Agent session events, Issues, Permission changes and OAuth authorization."
+        )
+        ui.note("Save the private app in Linear to get its credentials.")
+    else:
+        ui.heading("Enable webhooks on the OAuth app")
+        ui.note(
+            "Select Issues, Permission changes and Agent session events at the bottom of the list. "
+            "Include OAuth authorization if shown. Save any changes."
+        )
 
 
 def interview(draft, current, *, only=None, select_endpoint=None):
@@ -117,7 +196,7 @@ def interview(draft, current, *, only=None, select_endpoint=None):
             draft.checkpoint(fields, changes)
         elif "endpoint" not in fields:
             endpoints(redirect)
-    if command == "setup" and settings.key("webhook_secret") in (current | changes):
+    if command == "setup" and settings.key("webhook_secret") in current:
         ui.ok("Using your saved webhook signing secret")
         ui.note(
             "If your tunnel URL changed, update both addresses on the same Linear app. Its signing secret still works."
@@ -129,6 +208,7 @@ def interview(draft, current, *, only=None, select_endpoint=None):
         ui.note(
             f"Current value is {describe(field, current.get(settings.key(field), ''))}. Enter keeps it."
         )
+    create_url = None
     for field in fields:
         name = settings.key(field)
         if name not in changes:
@@ -136,6 +216,9 @@ def interview(draft, current, *, only=None, select_endpoint=None):
             ui.note(HINTS[field])
         while name not in changes:
             raw = read_answer(field)
+            if field == "client_id" and raw == "?" and create_url:
+                ui.value("Copy this link into your browser", create_url)
+                continue
             if not raw and current.get(name):
                 return {}
             try:
@@ -152,7 +235,13 @@ def interview(draft, current, *, only=None, select_endpoint=None):
                 continue
             draft.checkpoint(fields, changes)
         if field == "endpoint":
-            app_instructions(changes[name])
+            if not current and choose_new_app(changes.get(settings.key("client_id"))):
+                create_url = app_url(changes[name])
+                # App credentials and team access belong to the previous draft.
+                changes = {name: changes[name]}
+                draft.repair = False
+                draft.checkpoint(fields, changes)
+            app_instructions(changes[name], create_url)
     return changes
 
 
@@ -194,17 +283,28 @@ def review(change, *, guided=False):
         ui.note("Your model profile, grants and board settings stay in place.")
 
 
-def linear_link(url):
+def linear_link(url, *, reconnect=False):
     from .bridge.linear import SCOPES
 
-    ui.heading("Authorize Linear to find your team")
+    ui.heading("Authorize ansi in Linear")
     ui.note(
-        "Open this private link as a workspace admin. Grant access only to the team you want. The link expires in ten minutes."
+        "Open the private link as a workspace admin. Grant access only to the team you want. "
+        "The link works once and expires in ten minutes."
     )
-    ui.note("You’ll choose who can use ansi before it accepts any issues.")
+    if not reconnect:
+        ui.note("You’ll choose who can use ansi before it accepts any issues.")
     ui.rows([("Permissions", SCOPES)])
+    ui.space()
+    ui.note(
+        "“Invalid redirect URI”? Save the exact Redirect URI shown above on the same "
+        "OAuth app, then reopen this link before it expires."
+    )
+    print(flush=True)
     ui.private_link(url)
-    ui.busy("Waiting for browser approval…")
+    if reconnect:
+        ui.ask("Press Enter after Linear confirms installation")
+    else:
+        ui.busy("Waiting for browser approval…")
 
 
 def select_members(entries, *, people=False):

@@ -335,14 +335,24 @@ endpoint and update both URLs in Linear.
 
 ## Connect Linear
 
-1. In workspace API settings, create or edit an [agent OAuth app](https://linear.app/developers/agents).
-   Name it **ansi** and optionally upload [the icon](../assets/ansi.png).
-   Copy both URLs shown in the terminal. Enable Agent session events,
-   Issues and Permission changes. Keep OAuth app revocation enabled.
-   See the [event checklist](quickstart.md#register-the-app).
+1. As a workspace admin, choose the [Linear OAuth app](https://linear.app/developers/agents)
+   after setup checks your public address.
+   - **Use an existing app** to keep an app you already created. Open
+     [Linear API settings](https://linear.app/settings/api), select the app under
+     **OAuth applications** and compare both URLs with the terminal. Enable
+     webhooks on the app itself and check the [event list](quickstart.md#register-the-app).
+     Save any changes.
+   - **Create a new app** to open a private app form. The wizard generates a
+     [manifest](https://linear.app/developers/oauth-app-manifests) with the name
+     **ansi**, icon, redirect URI, webhook URL and event subscriptions. Open
+     **Create ansi in Linear** and review the form before saving. If you can't
+     click the link over SSH, enter `?` at the client ID prompt to print the
+     full URL. It contains the public hostname and no credentials.
 2. Enter the OAuth client ID, the client secret and the separate webhook
    signing secret. The terminal hides both secrets. Reuse the saved secrets
-   when changing URLs on the same app.
+   when changing URLs on the same app. If you resume a draft with a saved
+   client ID, press Enter to keep it. Choosing a new app clears the draft's
+   app and access details and keeps the selected public address.
 3. Open the private one-use link within ten minutes. As an admin, authorize
    the app for the team you want. Linear requests
    `read,write,app:assignable,app:mentionable` for app identity, activities,
@@ -383,6 +393,16 @@ you update access. For `--prepare-only` or unattended configuration, use
 after starting the receiver as in the [manual guide](quickstart.md#connect-a-test-team).
 
 For board changes and project creation, see [adapt the agent](adapt.md).
+
+### If Linear reports an invalid redirect URI
+
+Linear checks the redirect URI before it contacts this computer. In
+[API settings](https://linear.app/settings/api), open the OAuth app for the
+client ID you entered. Add the wizard's exact **Redirect URI**, including
+`/oauth/callback` with no trailing slash. The separate **Webhook URL** ends
+in `/webhooks/linear`. If your tunnel changed, update both URLs. Save the
+app and reopen the private authorization link while it is valid. If it
+expired, run `ansi-coworker setup` again and reuse the existing app.
 
 ### If Linear creates a session but ansi never answers
 

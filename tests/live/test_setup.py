@@ -28,6 +28,7 @@ team_id = "{TEAM}"
 actor_ids = ["{OWNER}"]
 """
 ANSWERS = [ORIGIN, "client", TEAM, OWNER, SECRET, SIGNING]
+REUSE_APP = [ORIGIN, "1", *ANSWERS[1:]]
 
 
 class Setup(unittest.TestCase):
@@ -137,11 +138,19 @@ class Setup(unittest.TestCase):
                 return_value=ORIGIN + settings.CALLBACK,
             ),
         ):
-            fresh = self.cli(answers=["client", SECRET, None], tty=True, status=130)
+            fresh = self.cli(
+                answers=["1", "client", SECRET, None], tty=True, status=130
+            )
             self.assertIn("Host and model", fresh)
+            self.assertIn("Use an existing app", fresh)
+            self.assertIn("Create a new app", fresh)
+            self.assertIn("OAuth applications", fresh)
+            self.assertNotIn("/applications/new", fresh)
             self.assertEqual(self.target.draft.stat().st_mode & 0o777, 0o600)
-            resumed = self.cli(answers=[None], tty=True, status=130)
+            resumed = self.cli(answers=["", None], tty=True, status=130)
             self.assertIn("Resuming with 3 saved answers", resumed)
+            self.assertIn("saved client", resumed)
+            self.assertNotIn("/applications/new", resumed)
             self.assertEqual(self.hidden, 1)
             self.assertFalse(self.target.receiver.exists())
 
@@ -159,7 +168,7 @@ class Setup(unittest.TestCase):
         self.assertNotIn("packing-list", (root / "skills/answer/SKILL.md").read_text())
 
     def test_guidance_before_credentials_and_review(self):
-        output = self.cli("setup", "--prepare-only", answers=[*ANSWERS, "n"])
+        output = self.cli("setup", "--prepare-only", answers=[*REUSE_APP, "n"])
         self.assertIn("Agent session events", output)
         self.assertIn("36-character ID", output)
         self.assertIn("your Linear user profile", output)
@@ -173,14 +182,15 @@ class Setup(unittest.TestCase):
         journal.write_bytes(b"private journal")
         os.environ["ANSI_SESSION_STORE"] = str(journal)
         private = self.target.state / "journal/ansi.sqlite"
-        for answer in ANSWERS:
+        for i, answer in enumerate(ANSWERS):
+            answers = ["1", answer] if i else [answer]
             output = self.cli(
-                "setup", "--prepare-only", answers=[answer, None], status=130
+                "setup", "--prepare-only", answers=[*answers, None], status=130
             )
             self.assertIn("Paused", output)
             self.assertFalse(self.target.receiver.exists())
             self.assertEqual(self.target.draft.stat().st_mode & 0o777, 0o600)
-        review = self.cli("setup", "--prepare-only", answers=["y"])
+        review = self.cli("setup", "--prepare-only", answers=["1", "y"])
         self.assertIn(str(private), review)
         self.assertEqual(private.parent.stat().st_mode & 0o777, 0o700)
         # Receiver activation and the first runtime launch can be separate commands.
@@ -357,7 +367,7 @@ class Setup(unittest.TestCase):
                 raise KeyboardInterrupt
 
         with patch("os.replace", committed):
-            self.cli("setup", "--prepare-only", answers=[*ANSWERS, "yes"], status=130)
+            self.cli("setup", "--prepare-only", answers=[*REUSE_APP, "yes"], status=130)
         self.assertTrue(self.target.draft.exists())
         self.assertIn(
             "Nothing changed", self.cli("setup", "--prepare-only", answers=[])
@@ -421,12 +431,12 @@ class Setup(unittest.TestCase):
                 "Preview only", self.cli("setup", "--config", "./install.toml")
             )
         self.assertFalse(self.target.state.exists())
-        self.cli("setup", "--prepare-only", answers=["invalid", *ANSWERS, "n"])
+        self.cli("setup", "--prepare-only", answers=["invalid", *REUSE_APP, "n"])
         self.assertEqual(self.hidden, 2)
         self.assertFalse(self.target.draft.exists())
         self.assertFalse(self.target.receiver.exists())
         self.assertFalse(self.calls)
-        self.cli("setup", "--prepare-only", answers=[*ANSWERS, "yes"])
+        self.cli("setup", "--prepare-only", answers=[*REUSE_APP, "yes"])
         original = self.target.receiver.read_text()
         self.target.receiver.unlink()
         self.cli("setup", *self.args, "--apply")

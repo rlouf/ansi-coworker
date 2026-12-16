@@ -92,8 +92,8 @@ restricted to trusted administrators.
 ### Configure the app and model
 
 1. [Register the Linear app](linear.md#register-the-app) with your hostname,
-   exact callback and webhook URLs, Agent session events, Issues, permission
-   changes and revocations. Use the already installed `/etc/ansi-linear/receiver.env`
+   exact callback and webhook URLs and [app webhook events](quickstart.md#register-the-app).
+   Use the already installed `/etc/ansi-linear/receiver.env`
    in place of the interactive guide's shell file. Run
    `sudoedit /etc/ansi-linear/receiver.env` and fill in the required values
    from [the template](../config/linear.env.example). Use the actual team

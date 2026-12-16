@@ -83,7 +83,8 @@ class PublicExamples(unittest.TestCase):
             with self.subTest(path=path.relative_to(ROOT)):
                 text = path.read_text()
                 if re.search(
-                    r"https?://linear\.app/(?!developers/|docs/|example/|oauth/)", text
+                    r"""https?://linear\.app/(?!developers/|docs/|example/|oauth/|settings/api(?=["')\s]|$))""",
+                    text,
                 ):
                     self.fail(
                         "Use public documentation or a synthetic Linear workspace"
