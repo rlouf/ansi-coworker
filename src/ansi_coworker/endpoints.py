@@ -163,9 +163,11 @@ def choose(services, previous, *, persistent=False):
                 except ValueError as exc:
                     ui.warn(str(exc))
             ui.value("Caddy template for your proxy", proxy)
-            ui.note(
-                "Route only GET /oauth/callback and POST /webhooks/linear to 127.0.0.1:8787."
-            )
+            gh = change.before.github
+            routes = "GET /oauth/callback and POST /webhooks/linear"
+            if gh and gh.signing:
+                routes += " plus POST /webhooks/github"
+            ui.note(f"Route only {routes} to 127.0.0.1:8787.")
             ui.ask("Press Enter when DNS and HTTPS are ready")
     if previous and redirect != previous and not routing.temporary(previous):
         ui.warn("Update BOTH URLs in your Linear app after this step.")
