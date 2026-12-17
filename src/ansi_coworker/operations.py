@@ -556,7 +556,8 @@ def apply(change: Plan, *, approved: bool, services=None):
         if isinstance(action, funnel.Route):
             return funnel.publish(target, action)
         if isinstance(action, routing.Proxy):
-            return action.write(target)
+            gh = change.before.github
+            return action.write(target, feedback=bool(gh and gh.signing))
         if action is Action.LOGIN:
             return funnel.sudo("up")
         if action is Action.TUNNEL:

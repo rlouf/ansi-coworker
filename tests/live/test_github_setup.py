@@ -530,9 +530,15 @@ class GitHubAPI(unittest.IsolatedAsyncioTestCase):
                     )
                     async with TestServer(app) as local:
                         url = str(local.make_url("/oauth/callback"))
-                        self.assertEqual(
-                            await routing.github_ping(url, HOOK), not linear_only
-                        )
-                        self.assertFalse(await routing.github_ping(url, "wrong"))
+                        if linear_only:
+                            with self.assertRaisesRegex(
+                                routing.MissingGithubRoute, "404.*altered.*401"
+                            ):
+                                await routing.github_ping(url, HOOK)
+                            await routing.github_ping(url, HOOK, closed=True)
+                        else:
+                            self.assertTrue(await routing.github_ping(url, HOOK))
+                            with self.assertRaisesRegex(ValueError, "401.*signed.*200"):
+                                await routing.github_ping(url, "wrong")
             self.assertIsNone(db.execute("SELECT 1 FROM inbox").fetchone())
             self.assertIsNone(db.execute("SELECT 1 FROM deliveries").fetchone())

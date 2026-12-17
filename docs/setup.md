@@ -633,8 +633,26 @@ For an App, choose **Verify PR feedback** in `ansi-coworker setup` to
 compare the registered webhook URL and events with this installation.
 You can approve an update to a stale URL. A successful signed route check
 shows when the receiver was reachable. Confirm GitHub delivery separately
-under **Recent Deliveries**. If you use your own proxy, enable both
-GitHub blocks in the Caddy template. If an older Quick Tunnel blocks the
+under **Recent Deliveries**.
+
+Run `ansi-coworker doctor --only feedback --only signature` to check the
+App settings and public route without changing either. The receiver should
+reject an altered request with HTTP 401 and accept a signed ping with HTTP
+200. A 404 can mean the proxy has no route for `POST /webhooks/github`.
+The HTTPS check alone does not test GitHub signatures.
+
+If you use the older `coworker-linear-proxy.service` user service, run
+`ansi-coworker setup --github` and press Enter to keep your settings.
+For a matching Caddy template, setup offers to enable the route, validates
+the proposed file, saves a private backup and restarts the proxy. It checks
+Linear and GitHub and restores the previous file if restart or verification
+fails. Turning off feedback or disconnecting also offers to close the route.
+
+For a custom proxy, forward `POST /webhooks/github` to the same receiver as
+Linear. In the [Caddy template](../deploy/Caddyfile), uncomment the
+`@github` and `handle @github` blocks only. Keep the explanatory line
+commented. Validate the active file and restart the proxy because the
+template disables Caddy’s admin API. If an older Quick Tunnel blocks the
 webhook, run `ansi-coworker stop` and repeat setup, then update both Linear
 URLs and the GitHub webhook URL.
 

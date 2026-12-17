@@ -4,7 +4,7 @@ import asyncio
 import re
 from pathlib import Path
 
-from . import github_connection, manifest, routing, settings, ui
+from . import github_connection, manifest, proxy, routing, settings, ui
 from .bootstrap import COMMAND
 from .bridge.github_policy import REPOSITORY
 from .github_app import App, GitHubError
@@ -300,36 +300,29 @@ def instructions(connection, redirect, *, verified=False):
 
 
 def check_feedback(current):
-    while not signed_route(current):
-        if not routing.socket_path(current.target, current.config.redirect):
-            ui.note(
-                "Using the Caddy template? Enable both GitHub blocks and reload Caddy."
-            )
+    while not signed_route(current, repair=True):
         if not ui.confirm("Retry the signed GitHub webhook check now?"):
             return False
     return True
 
 
-def signed_route(current):
+def signed_route(current, *, repair=False):
     from . import operations
 
     (result,) = operations.verify(current, only=[operations.Probe.SIGNATURE])
     target, redirect = current.target, current.config.redirect
-    if result.ok:
-        routing.record_check(target, redirect, current.github.signing)
-        ui.ok("Signed GitHub webhook reached the receiver")
-        return True
-    routing.clear_check(target)
-    ui.warn(result.detail)
-    if routing.temporary(redirect):
-        ui.note(
-            f"For an older tunnel, run {COMMAND} stop and repeat setup. Update both Linear URLs and the GitHub webhook URL."
-        )
-    else:
-        ui.note(
-            "Check POST /webhooks/github in your HTTPS proxy, then retry setup --github."
-        )
-    return False
+    if not result.ok:
+        routing.clear_check(target)
+        ui.warn(result.detail)
+        if not (
+            repair
+            and result.repair == "github_route"
+            and proxy.offer(current, enable=True)
+        ):
+            return False
+    routing.record_check(target, redirect, current.github.signing)
+    ui.ok("Signed GitHub webhook reached the receiver")
+    return True
 
 
 def setup(target):
@@ -365,6 +358,8 @@ def setup(target):
                 "Remove saved GitHub credentials and restart active services?"
             ):
                 operations.apply(change, approved=True)
+                if existing.signing:
+                    proxy.offer(current, enable=False)
                 ui.ok(
                     "Disconnected GitHub. Uninstall the App or revoke the token and webhook on GitHub."
                 )
@@ -446,6 +441,8 @@ def setup(target):
         return
     operations.apply(change, approved=True)
     ui.ok("GitHub settings saved")
+    if existing and existing.signing and not connection.signing:
+        proxy.offer(current, enable=False)
     if not current.runtime:
         ui.note(f"Run {COMMAND} setup to start the agent.")
     verified = (

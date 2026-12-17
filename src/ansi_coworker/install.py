@@ -62,7 +62,7 @@ class Probe(StrEnum):
     PROFILE = "Default model"
     MODEL = "Live model"
     SERVICES = "Receiver and listener"
-    HTTPS = "HTTPS"
+    HTTPS = "HTTPS (Linear routes and access restrictions)"
     LINEAR = "Linear grant"
     DELIVERY = "Linear session delivery"
     GITHUB = "GitHub"

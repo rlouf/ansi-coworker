@@ -259,7 +259,7 @@ async def probe(
     async with site:
         loop = asyncio.get_running_loop()
         deadline = None
-        if path and (not active or handover):
+        if handover or (path and not active):
             deadline = loop.time() + (HANDOVER_WAIT if active else TUNNEL_WAIT)
         while True:
             try:
@@ -294,7 +294,11 @@ async def probe(
             await asyncio.sleep(RETRY_INTERVAL)
 
 
-async def github_ping(redirect, signing):
+class MissingGithubRoute(ValueError):
+    """The public endpoint rejected POST before validating the signature."""
+
+
+async def github_ping(redirect, signing, *, closed=False):
     body = json.dumps({"probe": secrets.token_hex(16)}).encode()
     headers = {
         "X-GitHub-Event": "ping",
@@ -303,16 +307,46 @@ async def github_ping(redirect, signing):
         + hmac.digest(signing.encode(), body, hashlib.sha256).hex(),
         "Content-Type": "application/json",
     }
-    async with ClientSession(timeout=ClientTimeout(total=5)) as http:
-        url = redirect.removesuffix(CALLBACK) + "/webhooks/github"
-        # A proxy can return a generic 200 for unrecognized paths.
-        for data, status in ((body + b" ", 401), (body, 200)):
-            async with http.post(
-                url, data=data, headers=headers, allow_redirects=False
-            ) as response:
-                if response.status != status:
-                    return False
-        return True
+    url = redirect.removesuffix(CALLBACK) + "/webhooks/github"
+    # A generic 200 alone does not establish that signatures are checked.
+    tests = [(body + b" ", 401, "altered"), (body, 200, "signed")]
+    if closed:
+        tests = [(body + b" ", 404, "disabled")]
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=5)) as http:
+            for data, expected, label in tests:
+                async with http.post(
+                    url, data=data, headers=headers, allow_redirects=False
+                ) as response:
+                    status = response.status
+                    if status == expected:
+                        continue
+                    # Never display arbitrary headers, bodies or redirect locations.
+                    server = (
+                        " (Caddy)"
+                        if response.headers.get("Server", "").lower() == "caddy"
+                        else ""
+                    )
+                    detail = (
+                        f"POST /webhooks/github returned HTTP {status}{server} "
+                        f"for the {label} request. Expected HTTP {expected}."
+                    )
+                    if status in (404, 405) and not closed:
+                        raise MissingGithubRoute(detail)
+                    if status == 401 and expected == 200:
+                        detail += " Check the receiver secret and preserve the raw body and X-Hub-Signature-256."
+                    elif status >= 500:
+                        detail += " Check the proxy connection to the receiver."
+                    elif 300 <= status < 400:
+                        detail += " Forward the webhook without redirects."
+                    elif expected == 401 and 200 <= status < 300:
+                        detail += " The endpoint accepted an altered request. Check signature enforcement."
+                    raise ValueError(detail)
+    except (ssl.SSLError, ClientError, TimeoutError) as error:
+        raise ValueError(
+            f"POST /webhooks/github failed. {_connection_failure(error)}."
+        ) from None
+    return True
 
 
 def last_check(target, redirect, signing):
@@ -354,6 +388,37 @@ def verify(
     )
 
 
+def github_routes(original, template, enable):
+    # Match the entire allowlist tail. The Funnel listener can differ from
+    # the public HTTPS template. Never rewrite a customized route or upstream.
+    lines = original.splitlines(keepends=True)
+    reference = template.splitlines()
+    start = reference.index("\t@callback {")
+    first = reference.index("\t# @github {")
+    end = reference.index("\thandle {")
+    offset = len(lines) - len(reference)
+    if offset + start < 0:
+        return None
+    prefix = lines[: offset + start]
+    if sum(line.startswith("}") for line in prefix) > 1:
+        return None
+    for i in range(start, len(reference)):
+        expected = reference[i].strip()
+        line = lines[i + offset]
+        if first <= i < end:
+            directive = expected.removeprefix("# ")
+            if line.strip() != (expected if enable else directive.strip()):
+                return None
+            indent = line[: len(line) - len(line.lstrip())]
+            if enable:
+                lines[i + offset] = indent + line.lstrip().removeprefix("# ")
+            else:
+                lines[i + offset] = reference[i] + "\n"
+        elif line.strip() != expected:
+            return None
+    return "".join(lines)
+
+
 @dataclass(frozen=True)
 class Proxy:
     redirect: str
@@ -366,13 +431,16 @@ class Proxy:
         )
         require(not temporary(self.redirect), "Choose a permanent hostname.")
 
-    def write(self, target):
+    def write(self, target, *, feedback=False):
         require(
             not funnel.selected(target, self.redirect),
             "This address belongs to the guided Funnel. Choose a different hostname.",
         )
         proxy = target.state / "Caddyfile"
         template = (target.bundle / "deploy/Caddyfile").read_text()
+        if feedback:
+            template = github_routes(template, template, True)
+            require(template, "Check the bundled GitHub proxy template.")
         hostname = self.redirect.removesuffix(CALLBACK).removeprefix("https://")
         settings.save(proxy, template.replace("ansi.example.org", hostname))
         return proxy

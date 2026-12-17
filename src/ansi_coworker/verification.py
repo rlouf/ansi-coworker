@@ -186,10 +186,7 @@ def _signature(current):
         and not current.stale,
         "Enable GitHub feedback and start the receiver first.",
     )
-    require(
-        asyncio.run(routing.github_ping(current.config.redirect, gh.signing)),
-        "Check your public GitHub webhook route.",
-    )
+    asyncio.run(routing.github_ping(current.config.redirect, gh.signing))
 
 
 def verify(current, *, only=None, probe_model=False) -> tuple[Check, ...]:
@@ -221,6 +218,11 @@ def verify(current, *, only=None, probe_model=False) -> tuple[Check, ...]:
     for name in dict.fromkeys(only):
         try:
             detail = probes[name](current)
+        except routing.MissingGithubRoute as exc:
+            from . import proxy
+
+            hint = proxy.guidance(current)
+            results.append(Check(name, False, f"{exc} {hint}", repair="github_route"))
         except WrongWebhook as exc:
             results.append(Check(name, False, str(exc), repair="update_hook"))
         except (ValueError, GitHubError) as exc:

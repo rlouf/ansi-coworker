@@ -179,7 +179,7 @@ def check(current, *, only=None, probe_model=False):
 
 
 def feedback(current):
-    github_setup.signed_route(current)
+    github_setup.signed_route(current, repair=True)
     if not current.github.app:
         return
     (result,) = operations.verify(current, only=[Probe.FEEDBACK])

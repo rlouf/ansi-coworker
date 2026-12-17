@@ -4,6 +4,7 @@ import asyncio
 import os
 import ssl
 import tempfile
+import unittest
 from pathlib import Path
 
 from aiohttp import ClientSession, TCPConnector
@@ -11,11 +12,15 @@ from aiohttp.test_utils import unused_port
 from fixture import Example, event
 
 
-async def proxy(test, upstream, *, trust=None):
+async def proxy(test, upstream, *, trust=None, github=False):
     home = Path(test.enterContext(tempfile.TemporaryDirectory()))
     port = unused_port()
     name = f"127.0.0.1:{port}"
     template = (Path(__file__).resolve().parents[2] / "deploy/Caddyfile").read_text()
+    if github:
+        from ansi_coworker import routing
+
+        template = routing.github_routes(template, template, True)
     config = template.replace("admin off", "admin off\n\tskip_install_trust")
     config = config.replace(
         "ansi.example.org {", name + " {\n\tbind 127.0.0.1\n\ttls internal"
@@ -85,3 +90,29 @@ class Routes(Example):
         question["agentSession"]["sourceCommentId"] = "mention"
         await self.deliver(question)
         await self.activity("thought")
+
+
+class GithubRoutes(unittest.IsolatedAsyncioTestCase):
+    async def test_repaired_template_forwards_only_post(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestServer
+
+        async def handler(request):
+            return web.Response(status=401)
+
+        receiver = web.Application()
+        receiver.router.add_post("/webhooks/github", handler)
+        receiver.router.add_post("/webhooks/linear", handler)
+        async with TestServer(receiver) as local:
+            client = await proxy(
+                self, local.make_url("/").host_port_subcomponent, github=True
+            )
+            for method, path, expected in (
+                ("POST", "/webhooks/github", 401),
+                ("POST", "/webhooks/linear", 401),
+                ("GET", "/webhooks/github", 404),
+                ("POST", "/webhooks/github/extra", 404),
+                ("GET", "/admin", 404),
+            ):
+                async with client.request(method, path) as response:
+                    self.assertEqual(response.status, expected)
