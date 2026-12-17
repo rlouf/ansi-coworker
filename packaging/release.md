@@ -1,23 +1,24 @@
-Setup now asks whether to **use an existing Linear app** or **create a new app**.
-Choose the existing app if you already registered one. When resuming a draft,
-press Enter to keep the saved client ID and credentials.
+### Diagnose and repair GitHub webhooks
 
-For a new app, open **Create ansi in Linear**. The private app form includes the
-icon, exact redirect URI, webhook URL and event subscriptions. If your terminal
-can't open the link, type `?` at the client ID prompt to print the full URL.
+If Linear works but PR comments do not reach Coworker, run
+`ansi-coworker doctor --only feedback --only signature`. The check now
+shows the HTTP status returned by the public endpoint and what the
+receiver should have returned. It leaves your configuration unchanged.
 
-If Linear reports an invalid redirect URI, [check the two URLs](https://github.com/rlouf/ansi-coworker/blob/v0.2.2/docs/setup.md#if-linear-reports-an-invalid-redirect-uri)
-on the existing OAuth app before authorizing again.
+For the older `coworker-linear-proxy.service` on Linux, run
+`ansi-coworker setup --github` and press Enter to keep your GitHub settings.
+If the route is missing and the Caddy configuration matches the template,
+setup offers to enable it. With your approval, it validates the change,
+backs up the file, restarts the proxy and checks both Linear and GitHub.
+If restart or verification fails, setup attempts to restore the previous
+configuration. Turning off PR feedback also offers to close the route.
 
-On ARM64 Ubuntu, setup installs `ipxe-qemu` with QEMU and checks for
-`efi-virtio.rom` before first boot. For a minimal QEMU installation that
-already failed to start, run `sudo apt-get install ipxe-qemu` followed by
-`ansi-coworker start`. Your Linear app and settings stay in place.
+For other proxies, see the [GitHub webhook guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.3/docs/setup.md#manage-github).
 
 ### Upgrading
 
 Let active work finish and run `ansi-coworker stop`. Keep the bridge database and
-ansi journal together. Follow the [upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.2/docs/setup.md#switch-launchers-or-upgrade).
+ansi journal together. Follow the [upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.3/docs/setup.md#switch-launchers-or-upgrade).
 Stopping a temporary Cloudflare tunnel expires its URL.
 
 ### Apple Silicon macOS
@@ -37,4 +38,4 @@ All three archives include Python and the ansi 0.11.0 CLI, runtime and guest hel
 For a manual install, verify the archive with its `.sha256` file, extract it
 and run `bin/ansi-coworker` inside the extracted folder. Keep the folder together.
 
-See the [setup and upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.2/docs/setup.md).
+See the [setup and upgrade guide](https://github.com/rlouf/ansi-coworker/blob/v0.2.3/docs/setup.md).
